@@ -1,0 +1,206 @@
+warning: Couldn't find general-purpose registers in core file.
+warning: Couldn't find general-purpose registers in core file.
+#0  <unavailable> in ?? ()
+
+===== controller =====
+$1 = LINE_STOPPED
+$2 = LINE_STOP_ROUTE
+$3 = LINE_START_ACCEPTED
+$4 = {
+  valid = true,
+  reason = LINE_STOP_ROUTE,
+  state_before_stop = LINE_JUNCTION,
+  route_state = ROUTE_FAILED,
+  route_state_before_update = ROUTE_RECOVERING,
+  route_failure = ROUTE_FAILURE_EXIT_LOST,
+  speed_fault = SPEED_FAULT_NONE,
+  speed_fault_wheel = 0 '\000',
+  observation = {
+    kind = GRAY_AMBIGUOUS,
+    raw_mask = 28 '\034',
+    line_mask = 227 '\343',
+    selected_mask = 0 '\000',
+    white_count = 5 '\005',
+    region_count = 2 '\002',
+    position = 0,
+    prefilter_mask = 227 '\343',
+    seam_mask = 0 '\000'
+  },
+  counts = {
+    left = 12759,
+    right = 53538
+  },
+  sample_ms = 10384,
+  reliable_age_ms = 1715,
+  route_phase_age_ms = 125,
+  route_index = 1,
+  junctions_seen = 2,
+  final_segment_active = true,
+  final_segment_progress_cm = 367.464294,
+  dt_s = 0.00499999989,
+  base = 15.436882,
+  left_target_cm_s = 14.873764,
+  right_target_cm_s = 16,
+  left_speed_cm_s = 96.6611786,
+  right_speed_cm_s = 94.7934189,
+  distance_cm = 494.204285,
+  route_progress_cm = 367.464294,
+  clear_progress_cm = 12.2568054,
+  turn_rad = 0.0219583511,
+  actual_turn_rad = -0.0878334045,
+  exit_candidate_age_ms = 0,
+  exit_candidate_progress_cm = 0,
+  exit_candidate_pending = false,
+  exit_confirm_samples = 0 '\000',
+  handoff_early = false,
+  segment_start_progress_cm = 0,
+  turn_exit_branch = false,
+  exit_line_mask = 0 '\000',
+  exit_recovery_active = false,
+  exit_lateral_error_cm = 0,
+  component_recovery_age_ms = 0,
+  component_recovery_progress_cm = 0,
+  braking_accel_cm_s2 = -95.7725983,
+  braking_required_cm_s2 = inf,
+  braking_reverse_ms = 0,
+  braking_imu_used = false,
+  braking_reverse_active = false,
+  heading_source = HEADING_ENCODER,
+  heading_fallback_reason = HEADING_FALLBACK_STARTUP,
+  heading_fallback_ms = 914
+}
+
+===== route =====
+$5 = ROUTE_FAILED
+$6 = ROUTE_FAILURE_EXIT_LOST
+$7 = 1
+$8 = 5
+$9 = 2
+$10 = 126.740005
+$11 = 457.453796
+$12 = 481.947479
+$13 = 1.64907861
+$14 = 1.75887036
+$15 = false
+$16 = false
+$17 = false
+$18 = 0
+$19 = 0
+$20 = 1.5985744
+$21 = 70
+$22 = 0
+$23 = 0
+$24 = 0
+$25 = 0
+$26 = 0
+$27 = 10259
+$28 = 17
+$29 = false
+$30 = 96.6611786
+$31 = 94.7934189
+$32 = {
+  calibration = {
+    left_diameter_cm = 6.5,
+    right_diameter_cm = 6.5,
+    left_counts_per_rev = 780,
+    right_counts_per_rev = 780,
+    track_cm = 14,
+    left_sign = 1,
+    right_sign = -1,
+    confirmed = true
+  },
+  previous = {
+    left = 14399,
+    right = 51998
+  },
+  ready = true,
+  primed = true,
+  left_cm_per_count = 0.0399244055,
+  right_cm_per_count = 0.0399244055,
+  distance_cm = 557.683777,
+  heading_rad = 1.89062047,
+  left_speed_cm_s = -4.20389539e-45,
+  right_speed_cm_s = 4.20389539e-45,
+  left_distance_cm = 574.869995,
+  right_distance_cm = 540.495911,
+  x_cm = 92.9472656,
+  y_cm = 447.495453,
+  sensor_x_cm = 85.4016724,
+  sensor_y_cm = 470.278442,
+  sensor_distance_cm = 594.895447,
+  left_delta = 0,
+  right_delta = 0
+}
+
+===== turn exit diag =====
+$33 = {
+  valid = true,
+  handed_off = true,
+  capture_seen = true,
+  line_confirmed_exit = false,
+  capture_ms = 7154,
+  capture_turn_rad = 0.786111474,
+  capture_left_target_cm_s = 116.289276,
+  capture_right_target_cm_s = 23.7107239,
+  capture_mask = 3 '\003',
+  clearing_ms = 7329,
+  handoff_ms = 7364,
+  clearing_turn_rad = 1.61394501,
+  minimum_turn_rad = 1.61394501,
+  handoff_turn_rad = 1.68860352,
+  clearing_mask = 0 '\000',
+  handoff_mask = 0 '\000'
+}
+$34 = {
+  valid = false,
+  handed_off = false,
+  capture_seen = false,
+  line_confirmed_exit = false,
+  capture_ms = 0,
+  capture_turn_rad = 0,
+  capture_left_target_cm_s = 0,
+  capture_right_target_cm_s = 0,
+  capture_mask = 0 '\000',
+  clearing_ms = 0,
+  handoff_ms = 0,
+  clearing_turn_rad = 0,
+  minimum_turn_rad = 0,
+  handoff_turn_rad = 0,
+  clearing_mask = 0 '\000',
+  handoff_mask = 0 '\000'
+}
+
+===== heading =====
+$35 = HEADING_ENCODER
+$36 = HEADING_FALLBACK_STARTUP
+$37 = 914
+warning: Couldn't find general-purpose registers in core file.
+warning: Couldn't find general-purpose registers in core file.
+#0  <unavailable> in ?? ()
+type = struct {
+/*      0      |       4 */    uint32_t ms;
+/*      4      |       4 */    float dt_s;
+/*      8      |       4 */    float heading_rad;
+/*     12      |       4 */    float distance_cm;
+/*     16      |       4 */    float left_speed_cm_s;
+/*     20      |       4 */    float right_speed_cm_s;
+/*     24      |       4 */    uint32_t route_index;
+/*     28      |       2 */    uint16_t junctions_seen;
+/*     30      |       4 */    EncoderCounts counts;
+/*     34      |       1 */    uint8_t raw_mask;
+/*     35      |       1 */    uint8_t line_mask;
+/*     36      |       1 */    uint8_t prefilter_mask;
+/*     37      |       1 */    uint8_t observation;
+/*     38      |       1 */    uint8_t route_before;
+/*     39      |       1 */    uint8_t route_after;
+/*     40      |       1 */    uint8_t evidence;
+/*     41      |       1 */    uint8_t sides;
+/*     42      |       1 */    uint8_t rejection;
+/*     43      |       1 */    uint8_t heading_source;
+/*     44      |       1 */    uint8_t candidate_samples;
+/*     45      |       1 */    uint8_t stop_reason;
+/* XXX  2-byte padding   */
+
+                               /* total size (bytes):   48 */
+                             }
+$1 = {hexagon = {state = HEXAGON_OFF, phase_ms = 0, action_ms = 0, line_ms = 0, branch_ms = 0, center_ms = 0, phase_cm = 0, line_cm = 0, branch_cm = 0, center_cm = 0, hold_heading = 0, line_samples = 0 '\000', branch_samples = 0 '\000', center_samples = 0 '\000', line_seen = false, use_line = false, center_pending = false, exit_armed = false, target_heading = 0, turning = false, turn_index = 0 '\000', vertex_x_cm = 0, vertex_y_cm = 0, leg_from_x_cm = 0, leg_from_y_cm = 0, leg_start_cm = 0, cross_cm = 0}, navigation_warning = ROUTE_FAILURE_ENTRY_SPEED, navigation_recoveries = 1, next_segment_origin_cm = 126.740005, next_segment_ms = 7329, next_segment_origin_valid = false, junctions_seen = 2, passing_junction = false, final_segment_active = true, search_pending = false, final_segment_origin_cm = 126.740005, search_origin_cm = 0, search_ms = 0, last_sample_ms = 10379, measured_left_cm_s = 96.6611786, measured_right_cm_s = 94.7934189, steps = 0x800c114 <route>, count = 5, index = 1, state = ROUTE_FAILED, failure = ROUTE_FAILURE_EXIT_LOST, origin_cm = 126.740005, entry_cm = 457.453796, entry_heading = 1.64907861, clear_cm = 481.947479, approach_center_cm = 235.853271, action_start_heading = 1.75887036, turn_approach_origin_cm = 136.960678, turn_approaching = false, turn_rewind_active = false, turn_rewind_pending = false, turn_rewind_ms = 0, short_link_tracking = false, short_link_active = false, short_link_heading = 0, short_link_forward_cm = 0, short_link_lateral_cm = 0, short_link_pivot_lead_cm = 0, short_link_last_cm = 0, short_link_last_heading = 0, short_link_ms = 0, segment_ms = 7329, phase_ms = 10259, approach_center_ms = 8624, exit_candidate_ms = 0, exit_candidate_cm = 0, exit_candidate_pending = false, repeat_action = LEFT, repeat_count = 0, completed_laps = 0, candidate_count = 0 '\000', exit_count = 0 '\000', approach_center_count = 0 '\000', have_approach_center = false, valid = true, stop_pending = false, callback_dispatched = false, corner_arc_complete = false, arc_active = false, arc_just_exited = false, arc_roll_cm = 0, arc_progress_rad = 0, arc_radius_err_cm = 0, arc_desired_heading_rad = 1.5985744, arc_outer_cm_s = 70, arc_diff_cm_s = 0, arc_diff_slew_cm_s = 0, arc_lateral_cm = 0, arc_along_cm = 0, arc_across_cm = 0, arc_heading_err_rad = 0, arc_yaw_rate_rad_s = 0, arc_last_heading = 1.5985744, arc_exit_lead_rad = 0, last_arc_ms = 7494, turn_capturing = false, lap_boundary = false, capture_line_seen = false, line_exit_confirmed = false, capture_line_samples = 0 '\000', capture_line_ms = 10259, capture_line_cm = 481.947479, line_exit_heading_rad = 1.62712014, stop_callback = 0x8005365 <route_stop_callback>, callback_context = 0x0, turn_ended_on_line = false, next_junction_samples = 0 '\000', turn_branch_samples = 0 '\000', turn_branch_sides = 0 '\000', next_junction_ms = 0, next_junction_cm = 0, candidate_separated = false, line_confirmed_exit_used = false, candidate_kind = JUNCTION_EVIDENCE_NONE, last_confirmed_kind = JUNCTION_EVIDENCE_CENTER_BRANCH, candidate_reject = JUNCTION_REJECT_NONE, candidate_sides = 0 '\000', next_junction_sides = 0 '\000', previous_line_mask = 0 '\000', smooth_edge_sides = 0 '\000', previous_line_valid = false, previous_line_position = 0, candidate_restarts = 0, smooth_edge_rejections = 1, component_recovery_active = false, component_recovery_used = false, component_recovery_line_samples = 0 '\000', component_recovery_ms = 7499, component_recovery_cm = 137.280075, component_recovery_heading = 1.75887036, start_x_cm = 0, start_y_cm = 110, start_heading_rad = -1.57079637, pose_mode = true, pose_valid = true, pose_cross_valid = true, pose_gap_bar_cm = 34.98526, pose_bearing_rad = -1.19216955, pose_axle_x_cm = 385.48291, pose_axle_y_cm = 4.1703248, pose_cross_cm = 4.1703248, pose_cross_bar_cm = 6.57207203, pose_seg_heading_rad = 1.57079637, pose_trigger_late_cm = 0, turn_approach_cm = 17, post_turn_slow = false, post_turn_samples = 3 '\003', waypoint_x_cm = {-4.80825292e-06, 375, 375, 0, 1.31173692e-06, 0 <repeats 27 times>}, waypoint_y_cm = {0, 0, 220, 219.999969, 109.999969, 0 <repeats 27 times>}}

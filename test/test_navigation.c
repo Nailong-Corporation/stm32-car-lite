@@ -56,14 +56,17 @@ static void test_counts(void)
   junction(&p,&d,&t,mirror?0x1f:0xf8,0);
   CHECK(p.junctions_seen==2 && p.state==ROUTE_EXECUTING);
   CHECK(route_current_action(&p)==(mirror?LEFT:RIGHT));
-  /* An ordinary turn hands control to a proven line before estimated 90deg. */
+  /* A proven early line cannot hand control away before the full net angle. */
   float sign=mirror?-1:1;
   CHECK(p.turn_approaching);
   d+=GRAY_FORWARD_OFFSET_CM-WHEEL_TRACK_CM*.5f+.1f;
   route_update(&p,mask(0x18),d,0,t);
   CHECK(!p.turn_approaching && p.state==ROUTE_EXECUTING);
   update(&p,&d,&t,0x18,sign*.8f,20);CHECK(p.state==ROUTE_EXECUTING);
-  update(&p,&d,&t,0x18,sign*(JUNCTION_TURN_TARGET_RAD-.01f),15);CHECK(p.state==ROUTE_CLEARING);
+  update(&p,&d,&t,0x18,sign*(JUNCTION_TURN_TARGET_RAD-.01f),15);
+  CHECK(p.state==ROUTE_EXECUTING && !p.turn_capturing && !p.capture_line_seen);
+  update(&p,&d,&t,0,sign*JUNCTION_TURN_TARGET_RAD,1);
+  CHECK(p.state==ROUTE_CLEARING && p.turn_exit_search && p.index==0 && !p.line_exit_confirmed);
   update(&p,&d,&t,0x18,sign*(JUNCTION_TURN_TARGET_RAD+.01f),15);
   CHECK(p.state==ROUTE_CLEARING);
   clear(&p,&d,&t,sign*(JUNCTION_TURN_TARGET_RAD+.01f));
@@ -153,33 +156,41 @@ static void test_angles_and_failures(void)
  t+=JUNCTION_ACTION_TIMEOUT_MS;route_update(&p,mask(0x18),d,-.5f,t);
  CHECK(p.failure==ROUTE_FAILURE_ACTION_TIMEOUT); /* Online timeout cannot waive angle. */
 }
-/* Fast sweep through the exit: full angle + three adjacent 5 ms center samples,
- * without the former 50 ms delay; index remains locked until clearance. */
+/* Full angle starts a bounded straight search; only three fresh centered
+ * samples restore line control, and ordinary clearance still locks the index. */
 static void test_fast_exit(void)
 {
  for(unsigned mirror=0;mirror<2;++mirror) {
   RouteStep s[]={{1,50,mirror?RIGHT:LEFT,200,0,false,0, 0},{1,50,STOP,200,0,false,0, 0}};
   RoutePlanner p;float d=0;uint32_t t=0;float sign=mirror?1:-1;
+  float h=sign*JUNCTION_TURN_TARGET_RAD;
   init(&p,s,2);junction_approach(&p,&d,&t,0xff,0);
-  update(&p,&d,&t,0x18,sign*1.76f,2);
-  CHECK(p.state==ROUTE_EXECUTING && p.exit_count==2);
-  update(&p,&d,&t,0x18,sign*1.80f,1);
-  CHECK(p.state==ROUTE_CLEARING && p.index==0 && p.line_exit_confirmed);
+  update(&p,&d,&t,0x18,h*.96f,20);
+  CHECK(p.state==ROUTE_EXECUTING && !p.turn_capturing && !p.capture_line_seen && p.exit_count==0);
+  update(&p,&d,&t,0,h,1);
+  CHECK(p.state==ROUTE_CLEARING && p.turn_exit_search && p.index==0 && !p.line_exit_confirmed);
   CHECK(p.clear_cm==d);
-  clear(&p,&d,&t,sign*1.80f);CHECK(p.state==ROUTE_FOLLOW && p.index==1);
+  update(&p,&d,&t,0x18,h,2);
+  CHECK(p.turn_exit_search && p.capture_line_samples==2 && p.index==0);
+  update(&p,&d,&t,0x18,h,1);
+  CHECK(!p.turn_exit_search && p.line_exit_confirmed && p.index==0);
+  CHECK(p.clear_cm==d);
+  clear(&p,&d,&t,h);CHECK(p.state==ROUTE_FOLLOW && p.index==1);
   init(&p,s,2);d=0;t=0;junction_approach(&p,&d,&t,0xff,0);
-  update(&p,&d,&t,0x18,sign*1.76f,2);
-  update(&p,&d,&t,0,sign*1.76f,1);
-  update(&p,&d,&t,0x18,sign*1.76f,2);CHECK(p.state==ROUTE_EXECUTING);
-  update(&p,&d,&t,0xff,sign*1.76f,1);
-  update(&p,&d,&t,0x18,sign*1.76f,2);CHECK(p.state==ROUTE_EXECUTING);
+  update(&p,&d,&t,0,h,1);
+  const uint8_t interruptions[]={0,0xff,0x81,0x03};
+  for(unsigned i=0;i<sizeof(interruptions);++i) {
+   update(&p,&d,&t,0x18,h,2);
+   CHECK(p.turn_exit_search && p.capture_line_samples==2);
+   update(&p,&d,&t,interruptions[i],h,1);
+   CHECK(p.turn_exit_search && p.capture_line_samples==0 && p.index==0);
+  }
+  update(&p,&d,&t,0x18,h,2);
   t+=CONTROL_MAX_INTERVAL_MS+1;
-  update(&p,&d,&t,0x18,sign*1.76f,1);
-  CHECK(p.state==ROUTE_EXECUTING && p.component_recovery_active &&
-        p.component_recovery_line_samples==0); /* gap breaks recovery confirmation */
-  init(&p,s,2);d=0;t=0;junction_approach(&p,&d,&t,0xff,0);
-  update(&p,&d,&t,0x18,sign*JUNCTION_TURN_TARGET_RAD*.96f,4);
-  CHECK(p.state==ROUTE_CLEARING); /* Ordinary turn: the line completes capture. */
+  update(&p,&d,&t,0x18,h,1);
+  CHECK(p.turn_exit_search && p.capture_line_samples==0);
+  update(&p,&d,&t,0x18,h,3);
+  CHECK(!p.turn_exit_search && p.line_exit_confirmed && p.index==0);
  }
 }
 /* Once the exit is confirmed, lateral PID motion must not erase junction
@@ -191,7 +202,7 @@ static void test_clearance_lateral_motion(void)
                  {4,50,LEFT,200,0,false,0, 0},{1,50,STOP,200,0,false,0, 0}};
   RoutePlanner p;float d=0;uint32_t t=0;float h=mirror?1.84f:-1.84f;
   init(&p,s,3);junction_approach(&p,&d,&t,0xff,0);
-  update(&p,&d,&t,0x08,h,3);
+  update(&p,&d,&t,0x08,h,4);
   CHECK(p.state==ROUTE_CLEARING && p.line_exit_confirmed && p.index==0);
   /* Sweep through center and both edges, as seen after the real first turn. */
   const uint8_t sweep[]={0x08,0x10,0x20,0x40,0x80,0x04,0x02,0x01};
@@ -213,7 +224,7 @@ static void test_clearance_lateral_motion(void)
   const uint8_t invalid[]={0x00,0xff,0x81};
   for(unsigned i=0;i<3;++i) {
    init(&p,s,3);d=0;t=0;junction_approach(&p,&d,&t,0xff,0);
-   update(&p,&d,&t,0x08,h,3);
+   update(&p,&d,&t,0x08,h,4);
    update(&p,&d,&t,0x04,h,20);
    update(&p,&d,&t,invalid[i],h,1);
    CHECK(p.state==ROUTE_CLEARING && !p.exit_candidate_pending && p.exit_count==0);
@@ -231,12 +242,12 @@ static void test_clearance_lateral_motion(void)
    CHECK(p.index==1 && p.state==ROUTE_FOLLOW);
   }
   init(&p,s,3);d=0;t=0;junction_approach(&p,&d,&t,0xff,0);
-  update(&p,&d,&t,0x08,h,3);
+  update(&p,&d,&t,0x08,h,4);
   t+=JUNCTION_CLEAR_TIMEOUT_MS;
   route_update(&p,mask(0x04),d,h,t);
   CHECK(p.failure==ROUTE_FAILURE_ACTION_TIMEOUT && p.index==0);
   init(&p,s,3);d=0;t=0;junction_approach(&p,&d,&t,0xff,0);
-  update(&p,&d,&t,0x08,h,3);
+  update(&p,&d,&t,0x08,h,4);
   d=p.clear_cm+JUNCTION_CLEAR_MAX_CM+.01f;
   update(&p,&d,&t,0x04,h,1);
   CHECK(p.failure==ROUTE_FAILURE_ACTION_TIMEOUT && p.index==0);
@@ -407,7 +418,7 @@ static void test_adjacent_graphic_guards(void)
   * no forward progress and interrupted branch evidence cannot hand off. */
  for(unsigned scenario=0;scenario<6;++scenario) {
   RoutePlanner p;init(&p,s,3);float d=0;uint32_t t=0;float h=-1.65f;
-  junction_approach(&p,&d,&t,0xff,0);update(&p,&d,&t,0x18,h,3);
+  junction_approach(&p,&d,&t,0xff,0);update(&p,&d,&t,0x18,h,4);
   CHECK(p.state==ROUTE_CLEARING && p.line_exit_confirmed);
   if(scenario!=0) update(&p,&d,&t,0x18,h,8);
   if(scenario==3) t+=CONTROL_MAX_INTERVAL_MS+1;
@@ -420,7 +431,7 @@ static void test_adjacent_graphic_guards(void)
  }
  /* A stationary new branch expires instead of extending the old action. */
  RoutePlanner p;init(&p,s,3);float d=0;uint32_t t=0;
- junction_approach(&p,&d,&t,0xff,0);update(&p,&d,&t,0x18,-1.65f,3);
+ junction_approach(&p,&d,&t,0xff,0);update(&p,&d,&t,0x18,-1.65f,4);
  update(&p,&d,&t,0x18,-1.65f,8);
  for(unsigned i=0;i<22 && p.state!=ROUTE_FAILED;++i) {
   t+=5;route_update(&p,mask(0x31),d,-1.65f,t);
@@ -441,12 +452,17 @@ static void test_line_exit_guards(void)
                  {1,50,STOP,50,0,false,0, 0}};
   RoutePlanner p;init(&p,s,2);float d=0;uint32_t t=0;
   junction_approach(&p,&d,&t,0xff,0);
-  /* ±90°（含自定义 -90°）先进入 EXECUTING；只有接近目标角并捕获出口线
-   * 才进入 CLEARING，半程角度不足以提前完成。 */
+  /* LEFT and CUSTOM -90 require the full net angle, then fresh line proof. */
   update(&p,&d,&t,0x08,custom?-.736f:-.6f,4);
   CHECK(p.state==ROUTE_EXECUTING && !p.line_exit_confirmed);
-  update(&p,&d,&t,0x08,custom?-1.50f:-1.50f,6);
-  CHECK(p.state==ROUTE_CLEARING && p.line_exit_confirmed);
+  update(&p,&d,&t,0x08,-1.50f,6);
+  CHECK(p.state==ROUTE_EXECUTING && !p.turn_capturing && !p.capture_line_seen);
+  update(&p,&d,&t,0,-JUNCTION_TURN_TARGET_RAD,1);
+  CHECK(p.state==ROUTE_CLEARING && p.turn_exit_search && !p.line_exit_confirmed);
+  update(&p,&d,&t,0x08,-JUNCTION_TURN_TARGET_RAD,2);
+  CHECK(p.turn_exit_search && p.index==0);
+  update(&p,&d,&t,0x08,-JUNCTION_TURN_TARGET_RAD,1);
+  CHECK(p.state==ROUTE_CLEARING && !p.turn_exit_search && p.line_exit_confirmed);
  }
  /* Non-90 custom angles keep the exact-angle exit contract. */
  RouteStep c135[]={{1,50,CUSTOM_TURN,50,-135.0f,false,0, 0},{1,50,STOP,50,0,false,0, 0}};

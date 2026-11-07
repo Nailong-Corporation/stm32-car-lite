@@ -31,7 +31,16 @@ static void arm_radius(RoutePlanner *p,int sign,int next_sign,float radius)
   sample(p,i>=98?0x18:0,radius*JUNCTION_TURN_TARGET_RAD/100,sign*JUNCTION_TURN_TARGET_RAD*i/100);
   if(i<100)CHECK(p->index==0 && !p->short_link_active);
  }
+ CHECK(p->index==0 && p->state==ROUTE_CLEARING && p->turn_exit_search && !p->short_link_active);
+ CHECK(!p->line_exit_confirmed && p->capture_line_samples==0);
+ /* Pre-angle exit frames grant nothing: three fresh centered frames are required. */
+ for(int i=0;i<2;i++) {
+  sample(p,0x18,0,sign*JUNCTION_TURN_TARGET_RAD);
+  CHECK(p->index==0 && p->turn_exit_search && !p->short_link_active);
+ }
+ sample(p,0x18,0,sign*JUNCTION_TURN_TARGET_RAD);
  CHECK(p->index==1 && p->state==ROUTE_EXECUTING && p->turn_approaching && p->short_link_active);
+ CHECK(!p->turn_exit_search);
  CHECK(p->junctions_seen==0); /* No synthetic node count. */
  CHECK(fabsf(p->short_link_forward_cm-radius)<.01f);
  CHECK(fabsf(fabsf(p->short_link_lateral_cm)-radius)<.01f);
@@ -48,13 +57,15 @@ static void test_mirrors(void)
   while(p.turn_approaching)sample(&p,0,.08f,axis);
   CHECK(p.state==ROUTE_EXECUTING && p.index==1 && !p.short_link_active);
   CHECK(p.short_link_forward_cm>=23 && p.short_link_forward_cm<23.1f);
-  /* Arriving at the next angle with no sensor line never claims success. */
+  /* The next full angle starts straight search; no line cannot finish it. */
   float final=axis+next_sign*JUNCTION_TURN_TARGET_RAD;
   for(int i=0;i<35;i++)sample(&p,0,.01f,final);
-  CHECK(p.index==1 && p.state==ROUTE_EXECUTING && p.turn_rewind_active);
-  for(int i=0;i<3;i++)sample(&p,0x18,.08f,final-next_sign*JUNCTION_EXIT_REWIND_RAD);
-  CHECK(p.state==ROUTE_CLEARING && p.index==1 && p.line_exit_confirmed);
-  for(int i=0;i<40;i++)sample(&p,0x18,.08f,final-next_sign*JUNCTION_EXIT_REWIND_RAD);
+  CHECK(p.index==1 && p.state==ROUTE_CLEARING && p.turn_exit_search && !p.turn_rewind_active);
+  for(int i=0;i<2;i++)sample(&p,0x18,.08f,final);
+  CHECK(p.turn_exit_search && !p.line_exit_confirmed && p.index==1);
+  sample(&p,0x18,.08f,final);
+  CHECK(p.state==ROUTE_CLEARING && p.index==1 && p.line_exit_confirmed && !p.turn_exit_search);
+  for(int i=0;i<40;i++)sample(&p,0x18,.08f,final);
   CHECK(p.index==2 && p.state==ROUTE_FOLLOW && !p.stop_pending);
  }
 }
@@ -71,9 +82,19 @@ static void test_gates(void)
  for(int i=0;i<4;i++)sample(&p,0,0,axis);
  CHECK(p.state==ROUTE_BRAKING);route_set_speed(&p,0,0);sample(&p,0,0,axis);
  CHECK(p.state==ROUTE_EXECUTING && !p.turn_approaching && p.index==1);
- /* No exit after the pivot still uses the ordinary action deadline. */
- for(int i=0;i<700 && p.state==ROUTE_EXECUTING;i++)sample(&p,0,0,axis+JUNCTION_TURN_TARGET_RAD);
+ /* Remaining below target cannot use an online timeout exemption. */
+ for(int i=0;i<700 && p.state==ROUTE_EXECUTING;i++)sample(&p,0x18,0,axis+JUNCTION_TURN_TARGET_RAD-.01f);
  CHECK(p.state==ROUTE_FAILED && p.failure==ROUTE_FAILURE_ACTION_TIMEOUT && p.index==1);
+ /* At full angle the independent straight-search deadline takes ownership. */
+ arm(&p,1,1);
+ while(p.turn_approaching)sample(&p,0,.08f,axis);
+ sample(&p,0,0,axis+JUNCTION_TURN_TARGET_RAD);
+ CHECK(p.state==ROUTE_CLEARING && p.turn_exit_search && p.index==1);
+ for(int i=0;i<2;i++)sample(&p,0x18,0,axis+JUNCTION_TURN_TARGET_RAD);
+ CHECK(p.turn_exit_search && p.capture_line_samples==2);
+ now=p.phase_ms+COMPONENT_RECOVERY_TIMEOUT_MS-5;
+ sample(&p,0x18,0,axis+JUNCTION_TURN_TARGET_RAD);
+ CHECK(p.state==ROUTE_FAILED && p.failure==ROUTE_FAILURE_EXIT_RECAPTURE && p.index==1);
  arm(&p,1,1);sample(&p,0,.08f,axis+.31f);
  CHECK(p.state==ROUTE_FAILED && p.failure==ROUTE_FAILURE_EXIT_RECAPTURE);
  arm(&p,1,1);now+=CONTROL_MAX_INTERVAL_MS;sample(&p,0,.08f,axis);
@@ -105,4 +126,4 @@ static void test_validation(void)
  steps[1].angle_deg=90;steps[0].action=STRAIGHT;route_init(&p,steps,3,NULL,NULL);CHECK(!p.valid);
 }
 int main(void)
-{test_mirrors();test_gates();test_validation();printf("PASS: explicit short links, projection, mirrored turns, entry speed, rewind, deadlines and STOP exclusion (%u checks)\n",checks);}
+{test_mirrors();test_gates();test_validation();printf("PASS: explicit short links, projection, mirrored turns, entry speed, straight exit search, deadlines and STOP exclusion (%u checks)\n",checks);}

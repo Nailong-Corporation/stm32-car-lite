@@ -63,10 +63,9 @@ static void prepare_capture(LineFollow *f,EncoderCounts *c,uint32_t *t,const Rou
  start(f,c,t,s,2);f->startup_elapsed_s=1;
  f->base=f->left_target_cm_s=f->right_target_cm_s=16;
  f->route.state=ROUTE_EXECUTING;f->route.phase_ms=*t;
- /* Start just inside the exit-alignment band: a captured center line may
-  * then complete the action, matching the current 90-degree contract. */
+ /* Persistent early centered lines cannot capture before the full target. */
  f->route.entry_heading=f->route.action_start_heading=
-     -sign*(JUNCTION_TURN_TARGET_RAD-JUNCTION_EXIT_ALIGNMENT_RAD);
+     -sign*(JUNCTION_TURN_TARGET_RAD-.01f);
 }
 static void test_continuous_handoff(void)
 {
@@ -75,6 +74,20 @@ static void test_continuous_handoff(void)
   RouteStep s[]={{1,50,mirror?RIGHT:LEFT,50,0,false,0, 0},{1,50,STOP,50,0,false,0, 0}};
   LineFollow f;EncoderCounts c;uint32_t t;prepare_capture(&f,&c,&t,s,sign);
   const uint8_t sweep[]={0x04,0x08,0x10,0x10};
+  for(unsigned i=0;i<4;++i) {
+   uint8_t line=mirror?(uint8_t)(sweep[i]==0x04?0x20:sweep[i]==0x08?0x10:0x08):sweep[i];
+   tick(&f,&c,&t,8,8,line,false);
+  }
+  CHECK(f.route.state==ROUTE_EXECUTING && !f.route.turn_capturing && !f.route.capture_line_seen);
+  f.route.entry_heading=f.route.action_start_heading=-sign*JUNCTION_TURN_TARGET_RAD;
+  tick(&f,&c,&t,8,8,0,false);
+  CHECK(f.route.state==ROUTE_CLEARING && f.route.turn_exit_search && f.route.index==0);
+  CHECK(f.state==LINE_JUNCTION && !f.route.line_exit_confirmed);
+  NEAR(f.left_target_cm_s,f.right_target_cm_s);
+  for(unsigned i=0;i<2;++i) tick(&f,&c,&t,8,8,0x18,false);
+  CHECK(f.route.turn_exit_search && !f.route.line_exit_confirmed);
+  tick(&f,&c,&t,8,8,0x18,false);
+  CHECK(!f.route.turn_exit_search && f.route.line_exit_confirmed && f.route.index==0);
   for(unsigned i=0;i<4;++i) {
    uint8_t line=mirror?(uint8_t)(sweep[i]==0x04?0x20:sweep[i]==0x08?0x10:0x08):sweep[i];
    tick(&f,&c,&t,8,8,line,false);
@@ -125,7 +138,11 @@ static void test_reverse_evidence_at_handoff(void)
  for(unsigned mirror=0;mirror<2;++mirror) {
   RouteStep s[]={{1,50,mirror?RIGHT:LEFT,50,0,false,0, 0},{1,50,STOP,50,0,false,0, 0}};
   LineFollow f;EncoderCounts c;uint32_t t;prepare_capture(&f,&c,&t,s,mirror?1:-1);
+  f.route.entry_heading=f.route.action_start_heading=-(mirror?1:-1)*JUNCTION_TURN_TARGET_RAD;
+  tick(&f,&c,&t,0,0,0,false);
+  CHECK(f.route.turn_exit_search && !f.route.line_exit_confirmed);
   for(unsigned i=0;i<2;++i) tick(&f,&c,&t,0,0,0x18,false);
+  CHECK(f.route.turn_exit_search && f.route.capture_line_samples==2);
   if(mirror) {f.odometry.left_speed_cm_s=-.7f;f.speed.left_reverse_s=.045f;}
   else {f.odometry.right_speed_cm_s=-.7f;f.speed.right_reverse_s=.045f;}
   tick(&f,&c,&t,0,0,0x18,false);
@@ -145,9 +162,16 @@ static void test_real_imu_handoff(void)
   line_follow_init(&f,calibration(),s,2,NULL,NULL);f.route.repeat_count=1;
   for(unsigned i=0;i<3;++i) {t+=5;line_follow_update_heading(&f,mask(0x18),c,t,.005f,i==2,true,0);}
   f.startup_elapsed_s=1;f.route.state=ROUTE_EXECUTING;f.route.phase_ms=t;
-  f.route.entry_heading=f.route.action_start_heading=
-      -sign*(JUNCTION_TURN_TARGET_RAD-JUNCTION_EXIT_ALIGNMENT_RAD);
+  f.route.entry_heading=f.route.action_start_heading=-sign*JUNCTION_TURN_TARGET_RAD;
   f.base=f.left_target_cm_s=f.right_target_cm_s=16;
+  t+=5;c.left+=8;c.right+=8;
+  line_follow_update_heading(&f,mask(0),c,t,.005f,false,true,0);
+  CHECK(f.route.turn_exit_search && f.route.state==ROUTE_CLEARING && f.route.index==0);
+  for(unsigned i=0;i<3;++i) {
+   t+=5;c.left+=8;c.right+=8;
+   line_follow_update_heading(&f,mask(0x18),c,t,.005f,false,true,0);
+   CHECK(i==2?!f.route.turn_exit_search:f.route.turn_exit_search);
+  }
   const uint8_t sequence[]={0x04,0x08,0x10,0x10};
   for(unsigned i=0;i<4;++i) {
    uint8_t m=mirror?(uint8_t)(sequence[i]==4?0x20:sequence[i]==8?0x10:0x08):sequence[i];

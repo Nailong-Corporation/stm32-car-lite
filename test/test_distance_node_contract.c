@@ -1,4 +1,4 @@
-/* Latest user contract: maximum node count OR distance; always confirm a node. */
+/* Latest user contract: count OR distance arms the next confirmed grey node. */
 #define main historical_navigation_main
 #include "test_navigation.c"
 #undef main
@@ -15,7 +15,7 @@ int main(void)
  CHECK(p.state==ROUTE_FOLLOW && p.junctions_seen==0);
  update(&p,&d,&t,0,0,1);
  CHECK(p.state==ROUTE_FOLLOW && p.junctions_seen==0);
- /* A following confirmed node acts even though the maximum count is not met. */
+ /* Distance reached: the next confirmed node turns despite count below four. */
  junction(&p,&d,&t,0xff,0);
  CHECK(p.state==ROUTE_EXECUTING && p.junctions_seen==1 && !p.passing_junction);
  /* Count includes the candidate node and can win before distance. */
@@ -37,6 +37,6 @@ int main(void)
  CHECK(p.junctions_seen==1 && p.state==ROUTE_CLEARING && p.passing_junction);
  update(&p,&d,&t,0x24,0,8);
  CHECK(p.junctions_seen==1);
- printf("PASS: distance OR maximum count, confirmed node required, resistor counted once (%u checks)\n",checks);
+ printf("PASS: count OR distance arms the next confirmed node, confirmed node required, resistor counted once (%u checks)\n",checks);
  return 0;
 }

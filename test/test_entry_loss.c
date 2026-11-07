@@ -6,20 +6,35 @@
 
 /* Real table, controller/odometry/speed loops; synthetic encoder increments
  * model feedback, not physical inertia. Observations are already classified. */
+static void pass_preceding_nodes(LineFollow *f,EncoderCounts *c,uint32_t *t)
+{
+ /* The current first row may require several nodes. Prove and clear each
+  * preceding node rather than treating the first graphic as the target. */
+ for(unsigned i=0;i<4;++i) tick(f,c,t,10,10,0x18,false);
+ for(unsigned seen=1;seen<route[0].junction_count;++seen) {
+  for(unsigned i=0;i<JUNCTION_CONFIRM_SAMPLES;++i) tick(f,c,t,10,10,0x1f,false);
+  CHECK(f->route.state==ROUTE_CLEARING && f->route.passing_junction);
+  CHECK(f->route.junctions_seen==seen && f->route.index==0);
+  for(unsigned i=0;i<40;++i) tick(f,c,t,10,10,0x18,false);
+  CHECK(f->route.state==ROUTE_FOLLOW && !f->route.passing_junction);
+  CHECK(f->route.junctions_seen==seen && f->route.index==0);
+ }
+}
 static void braking_entry(LineFollow *f,EncoderCounts *c,uint32_t *t)
 {
  start(f,c,t,route,route_count);
+ pass_preceding_nodes(f,c,t);
  /* Spin the wheels fast enough that the measured entry speed is clearly above
   * the configured entry cap (the rolling-corner rows cap at CORNER_ARC_SPEED). */
  for(unsigned i=0;i<30;++i) tick(f,c,t,90,90,0x18,false);
  CHECK(f->odometry.left_speed_cm_s>route_entry_speed_limit(&f->route));
  tick(f,c,t,10,10,0x1f,false);
  CHECK(f->route.state==ROUTE_CANDIDATE && f->abnormal);
- /* The current table uses CUSTOM_TURN -90 for the first action, so the
+ /* The current table uses CUSTOM_TURN for the first action, so the
   * two-frame LEFT/RIGHT early confirmation does not apply; use the normal
   * three-frame strong-candidate gate. */
  for(unsigned i=1;i<JUNCTION_CONFIRM_SAMPLES;++i) tick(f,c,t,10,10,0x1f,false);
- CHECK(f->route.state==ROUTE_BRAKING && f->route.junctions_seen==1);
+ CHECK(f->route.state==ROUTE_BRAKING && f->route.junctions_seen==route[0].junction_count);
  CHECK(f->left_target_cm_s==0 && f->right_target_cm_s==0 && !f->command.enabled);
 }
 static void test_budget(void)
@@ -33,7 +48,7 @@ static void test_budget(void)
  CHECK(f.route.state==ROUTE_RECOVERING &&
        f.route.navigation_warning==ROUTE_FAILURE_ENTRY_SPEED);
  CHECK(t-entered>=INTERFERENCE_TIMEOUT_MS);
- CHECK(f.route.index==0 && f.route.junctions_seen==1 && !f.route.line_exit_confirmed);
+ CHECK(f.route.index==0 && f.route.junctions_seen==route[0].junction_count && !f.route.line_exit_confirmed);
 }
 static void test_loss_ready(void)
 {
@@ -43,7 +58,7 @@ static void test_loss_ready(void)
  for(unsigned i=0;i<600 && f.route.state==ROUTE_BRAKING;++i) tick(&f,&c,&t,0,0,0,false);
  CHECK(f.route.state==ROUTE_RECOVERING && f.state!=LINE_STOPPED);
  CHECK(f.route.navigation_warning==ROUTE_FAILURE_ENTRY_SPEED);
- CHECK(f.route.index==0 && f.route.junctions_seen==1 && !f.route.line_exit_confirmed);
+ CHECK(f.route.index==0 && f.route.junctions_seen==route[0].junction_count && !f.route.line_exit_confirmed);
  uint32_t recovered=t;
  while(t-recovered<NAVIGATION_RECOVERY_MS-5U) {
   /* 2 counts / 5ms = 4cm/s in this synthetic calibration, below 12cm. */
@@ -84,7 +99,7 @@ static void test_reacquire_and_guards(void)
  CHECK(f.route.state==ROUTE_RECOVERING);
  float origin=f.route.origin_cm;
  for(unsigned i=0;i<80 && f.route.state==ROUTE_RECOVERING;++i) tick(&f,&c,&t,5,5,0x18,false);
- CHECK(f.route.state==ROUTE_FOLLOW && f.route.index==0 && f.route.junctions_seen==1);
+ CHECK(f.route.state==ROUTE_FOLLOW && f.route.index==0 && f.route.junctions_seen==route[0].junction_count);
  NEAR(f.route.origin_cm,origin);
  for(unsigned i=0;i<5;++i) tick(&f,&c,&t,5,5,0x18,false);
  CHECK(f.route.state==ROUTE_FOLLOW); /* Reacquisition alone does not turn. */
@@ -96,11 +111,12 @@ static void test_reacquire_and_guards(void)
   tick(&f,&c,&t,40,40,0x1f,false);CHECK(f.route.state==ROUTE_BRAKING);
  }
  for(unsigned i=0;i<30 && f.route.state==ROUTE_BRAKING;++i) tick(&f,&c,&t,0,0,0x1f,false);
- CHECK(f.route.state==ROUTE_EXECUTING && f.route.junctions_seen==1);
+ CHECK(f.route.state==ROUTE_EXECUTING && f.route.junctions_seen==route[0].junction_count);
  /* The 17 cm wheel-axle approach runs straight before the pivot starts. */
  for(unsigned i=0;i<120 && f.route.turn_approaching;++i) tick(&f,&c,&t,20,20,0x1f,false);
  CHECK(!f.route.turn_approaching);
- CHECK(f.left_target_cm_s<f.right_target_cm_s);
+ if(route_turn_target_rad(&f.route)<0) CHECK(f.left_target_cm_s<f.right_target_cm_s);
+ else CHECK(f.left_target_cm_s>f.right_target_cm_s);
  /* Unconfirmed loss still uses ordinary 400ms budget and never counts. */
  start(&f,&c,&t,route,route_count);
  for(unsigned i=0;i<90 && f.state!=LINE_STOPPED;++i) tick(&f,&c,&t,0,0,0,false);
@@ -123,6 +139,7 @@ static void test_filtered_entry(void)
   line_follow_update(&f,o,c,t,.005f,i==2);
  }
  CHECK(f.state==LINE_TRACKING && f.route.state==ROUTE_FOLLOW);
+ pass_preceding_nodes(&f,&c,&t);
  /* CUSTOM_TURN uses the normal three-frame strong gate; the sensor filter
   * also delays the first 0x1f by one period, so the entry needs one extra. */
  for(unsigned i=0;i<4;++i) {
@@ -132,14 +149,14 @@ static void test_filtered_entry(void)
   line_follow_update(&f,o,c,t,.005f,false);
   CHECK(f.route.state==(i==0?ROUTE_FOLLOW:i<3?ROUTE_CANDIDATE:ROUTE_BRAKING));
  }
- CHECK(f.route.junctions_seen==1 && f.left_target_cm_s==0 && f.right_target_cm_s==0);
+ CHECK(f.route.junctions_seen==route[0].junction_count && f.left_target_cm_s==0 && f.right_target_cm_s==0);
  /* Sensor majority also delays loss by one period; it does not renew node proof. */
  for(unsigned i=0;i<600 && f.route.state==ROUTE_BRAKING;++i) {
   t+=5;
   GrayObservation o=gray_sensor_update(&sensor,raw_for_line(0),true,0);
   line_follow_update(&f,o,c,t,.005f,false);
  }
- CHECK(f.route.state==ROUTE_RECOVERING && f.route.junctions_seen==1);
+ CHECK(f.route.state==ROUTE_RECOVERING && f.route.junctions_seen==route[0].junction_count);
  CHECK(f.state!=LINE_STOPPED && f.route.index==0);
 }
 int main(int argc,char **argv)

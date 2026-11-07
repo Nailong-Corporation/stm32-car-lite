@@ -4,6 +4,22 @@
 
 static const float weights[8] = {-7.0f, -5.0f, -3.0f, -1.0f, 1.0f, 3.0f, 5.0f, 7.0f};
 
+/* Three outer channels may contain one contiguous region of one or two bits. */
+static bool narrow_outer_group(uint8_t mask)
+{
+    return mask == 1U || mask == 2U || mask == 4U || mask == 3U || mask == 6U;
+}
+
+bool gray_is_parallel_pair(GrayObservation observation)
+{
+    uint8_t mask = observation.line_mask;
+    if (observation.region_count != 2U || (mask & 0x18U) != 0U) return false;
+    /* These outer groups also guarantee opposite signed centres and a gap.
+     * A central line plus one lateral T branch cannot satisfy this condition. */
+    return narrow_outer_group(mask & 0x07U) &&
+           narrow_outer_group((uint8_t)(mask >> 5U));
+}
+
 /**
  * @brief 清空灰度传感器的滤波历史、写入位置和有效样本数量。
  */
@@ -15,7 +31,7 @@ void gray_sensor_init(GraySensor *sensor)
 /**
  * @brief 按目标线掩码统计连续区域，并计算选中区域的加权横向位置。
  * line_mask 的 1 表示目标线；无目标线或歧义观测不提供普通 PID 位置。
- * 多区域可按 previous 的连续性选区，但上层仍会将多区域按干扰处理。
+ * 可信双线取两区域中心平均；其他两区域可按 previous 的连续性选区。
  */
 GrayObservation gray_classify(uint8_t line_mask, bool have_previous, float previous)
 {
@@ -45,8 +61,15 @@ GrayObservation gray_classify(uint8_t line_mask, bool have_previous, float previ
         positions[i] /= (float)widths[i];
         if (widths[i] > SENSOR_MAX_REGION_WIDTH) wide = true;
     }
+    if (gray_is_parallel_pair(result)) {
+        result.kind = GRAY_VALID;
+        result.selected_mask = line_mask;
+        /* Each physical line gets equal weight, even when one covers two bits. */
+        result.position = (positions[0] + positions[1]) * 0.5f;
+        return result;
+    }
     result.kind = GRAY_AMBIGUOUS;
-    if (wide) return result;
+    if (wide || result.region_count > 2U) return result;
     unsigned selected = 0;
     if (result.region_count > 1) {
         /* 印刷空心元件/极板间隙：两侧外边成组且中心两级全空，无法判断
@@ -96,10 +119,13 @@ GrayObservation gray_sensor_update(GraySensor *sensor, uint8_t raw_mask,
     }
     uint8_t prefilter=filtered;
 #if FLOOR_SEAM_FILTER_ENABLED
-    /* 只保留有相邻目标通道的像素：一个连续区域的长度 >=2 时整段保留。
-     * 不按位置挑选多区域，也不把多区域交给普通位置 PID。 */
-    uint8_t neighbors=(uint8_t)((filtered << 1U) | (filtered >> 1U));
-    filtered &= neighbors;
+    /* Preserve the complete reliable pair, including either one-bit edge.
+     * All other shapes still lose isolated pixels under the floor-seam filter. */
+    GrayObservation unfiltered = gray_classify(prefilter, false, 0.0f);
+    if (!gray_is_parallel_pair(unfiltered)) {
+        uint8_t neighbors=(uint8_t)((filtered << 1U) | (filtered >> 1U));
+        filtered &= neighbors;
+    }
 #endif
     GrayObservation result = gray_classify(filtered, have_previous, previous);
     result.raw_mask = raw_mask;

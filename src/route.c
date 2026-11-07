@@ -113,6 +113,7 @@ static void reset_evidence(RoutePlanner *p, uint32_t now)
     p->arc_last_heading=p->entry_heading;p->arc_exit_lead_rad=0.0f;
     p->turn_rewind_active=p->turn_rewind_pending=false;
     p->line_exit_confirmed=p->turn_ended_on_line=p->capture_line_seen=false;
+    p->turn_exit_search=false;
     p->capture_line_samples=0;
     p->next_junction_samples=0;p->candidate_separated=false;
     p->turn_branch_samples=0;p->turn_branch_sides=0;
@@ -289,6 +290,14 @@ float route_entry_speed_limit(const RoutePlanner *p)
 static bool entry_speed_ready(const RoutePlanner *p)
 {
     float limit=route_entry_speed_limit(p);
+    /* 圆弧行的外轮目标本来就是 limit*(1+track/2R)≈1.54*limit，用“两轮都≤limit”
+     * 的门槛与自己下发的指令矛盾，会让车在弯前继续滑行到停不下来。 */
+    if(p->index<p->count &&
+       corner_arc_row(&p->steps[p->index],
+                      p->index+1<p->count?&p->steps[p->index+1]:NULL)) {
+        float mean=.5f*(fabsf(p->measured_left_cm_s)+fabsf(p->measured_right_cm_s));
+        return mean<=limit;
+    }
     return fabsf(p->measured_left_cm_s)<=limit && fabsf(p->measured_right_cm_s)<=limit;
 }
 static void accept_target(RoutePlanner *p,float d,float h,uint32_t now)
@@ -389,7 +398,7 @@ static bool next_segment_sensor_ready(const RoutePlanner *p,float d)
 static bool component_recovery(RoutePlanner *p,GrayObservation o,float d,float h,
                                uint32_t now,bool adjacent,bool eligible)
 {
-    bool graphic=o.white_count>=2 && (o.region_count>1 ||
+    bool graphic=!gray_is_parallel_pair(o) && o.white_count>=2 && (o.region_count>1 ||
         o.white_count>JUNCTION_STRAIGHT_EXIT_MAX_WIDTH);
     if(!p->component_recovery_active && !p->component_recovery_used && eligible && graphic && adjacent) {
         p->component_recovery_active=p->component_recovery_used=true;
@@ -413,8 +422,9 @@ static bool component_recovery(RoutePlanner *p,GrayObservation o,float d,float h
         p->component_recovery_active=false;
         return false;
     }
-    bool line=route_is_narrow_line(o) && o.white_count<=JUNCTION_STRAIGHT_EXIT_MAX_WIDTH &&
-        fabsf(o.position)<=JUNCTION_CENTER_LIMIT;
+    bool line=gray_is_parallel_pair(o) || (route_is_narrow_line(o) &&
+        o.white_count<=JUNCTION_STRAIGHT_EXIT_MAX_WIDTH &&
+        fabsf(o.position)<=JUNCTION_CENTER_LIMIT);
     if(!line || !adjacent) p->component_recovery_line_samples=0;
     if(line && adjacent && p->component_recovery_line_samples<LINE_CONFIRM_SAMPLES)
         ++p->component_recovery_line_samples;
@@ -589,7 +599,8 @@ float route_planning_entry_speed_limit(const RoutePlanner *p)
 }
 static void refresh_distance(RoutePlanner *p,float d,uint32_t now)
 {
-    RouteStep s=p->steps[route_planning_index(p)];
+    size_t planning=route_planning_index(p);
+    RouteStep s=p->steps[planning];
     if(s.segment_length_cm>0 && d-route_planning_origin(p)>=s.segment_length_cm &&
        !p->search_pending) {
         p->search_pending=true;p->search_ms=now;p->search_origin_cm=d;
@@ -603,8 +614,8 @@ float route_cruise_speed(const RoutePlanner *p)
 bool route_target_ready(const RoutePlanner *p,float d,bool next)
 {
     RouteStep s=p->steps[p->index];
-    /* 最多路口数与总段距离任一满足后，仍须由调用方确认真实灰度节点。
-     * 距离本身不触发动作；计数包含当前正在确认的节点。 */
+    /* Count OR distance arms the next confirmed grey node. Distance alone
+     * never starts a turn or synthesizes a junction; count includes this node. */
     bool count_ready=s.junction_count>0 &&
         (uint32_t)p->junctions_seen+(next?1U:0U)>=s.junction_count;
     bool distance_ready=s.segment_length_cm>0 && d-p->origin_cm>=s.segment_length_cm;
@@ -613,6 +624,13 @@ bool route_target_ready(const RoutePlanner *p,float d,bool next)
 bool route_recover_navigation(RoutePlanner *p,float d,float h,uint32_t now)
 {
     if(p->state!=ROUTE_FAILED) return false;
+    /* An unfinished turn is never converted into straight-line soft recovery.
+     * That conversion looked like a successful early turn exit on hardware. */
+    if((p->failure==ROUTE_FAILURE_ACTION_TIMEOUT ||
+        p->failure==ROUTE_FAILURE_TURN_LIMIT || p->failure==ROUTE_FAILURE_WRONG_WAY) &&
+       !p->passing_junction &&
+       route_current_action(p)!=STRAIGHT && !p->line_exit_confirmed &&
+       !p->turn_exit_search) return false;
     switch(p->failure) {
     case ROUTE_FAILURE_CONFIRM_TIMEOUT: case ROUTE_FAILURE_ACTION_TIMEOUT:
     case ROUTE_FAILURE_TURN_LIMIT: case ROUTE_FAILURE_WRONG_WAY:
@@ -792,10 +810,12 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
     if(p->state==ROUTE_FOLLOW || p->state==ROUTE_CANDIDATE || p->state==ROUTE_CLEARING)
         refresh_distance(p,d,now);
     if(p->state==ROUTE_FOLLOW || p->state==ROUTE_CANDIDATE) {
-        /* Parallel pose trigger: the table corner is known in track coordinates,
-         * so encoders+IMU can hand the row over even when a printed symbol
-         * hides the wire or the leg is shorter than the 24 cm look-ahead. */
-        if(p->pose_mode && p->state==ROUTE_FOLLOW) {
+        if(p->state==ROUTE_FOLLOW) p->pose_trigger_late_cm=0.0f;
+        /* Explicit geometric maneuvers (rolling arc, short link, ring) use
+         * waypoints. Grey-led pivots must not invent nodes from drifting pose. */
+        if(p->pose_mode && p->state==ROUTE_FOLLOW &&
+           (s.short_link_cm>0.0f || s.action==HEXAGON ||
+            (s.junction_count==0 && corner_arc_row(&s,p->index+1<p->count?&p->steps[p->index+1]:NULL)))) {
             float wx=p->waypoint_x_cm[p->index],wy=p->waypoint_y_cm[p->index];
             float wh=h-(float)M_PI*.5f;
             float sx=axle_x_cm+GRAY_FORWARD_OFFSET_CM*cosf(wh);
@@ -912,7 +932,8 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
         p->last_confirmed_kind=p->candidate_kind;
         if(p->junctions_seen<UINT16_MAX) ++p->junctions_seen; /* Saturate; lock until clearance. */
         bool pose_matches=true;
-        if(p->pose_mode) {
+        if(p->pose_mode && (s.short_link_cm>0.0f || s.action==HEXAGON ||
+           (s.junction_count==0 && corner_arc_row(&s,p->index+1<p->count?&p->steps[p->index+1]:NULL)))) {
             float gate=s.action==HEXAGON?ROUTE_WAYPOINT_RING_CONFIRM_CM:ROUTE_WAYPOINT_GATE_CM;
             float wh=h-(float)M_PI*.5f;
             float sx=axle_x_cm+GRAY_FORWARD_OFFSET_CM*cosf(wh);
@@ -994,24 +1015,6 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
         corner_arc_update(p,h,axle_x_cm,axle_y_cm,arc_dt);
         p->last_arc_ms=now;
     }
-    if(p->pose_mode && action!=STRAIGHT && !p->passing_junction) {
-        if(arc_row) {
-            /* 滚动转弯按自己的切线交出，不用“轴距角点 14 cm”的枢轴交接
-             * （那个会提前 ~7° 接管）；且只在 EXECUTING 内，否则会每帧重置 CLEARING 计时。 */
-            if(p->state==ROUTE_EXECUTING && p->corner_arc_complete) {
-                p->line_exit_confirmed=true;p->line_exit_heading_rad=h;
-                p->arc_just_exited=true;
-                enter_clear(p,d,now);return;
-            }
-        } else {
-            float gap=hypotf(axle_x_cm-p->waypoint_x_cm[p->index],
-                             axle_y_cm-p->waypoint_y_cm[p->index]);
-            if(gap<=ROUTE_WAYPOINT_EXIT_CM && turn>=target-ROUTE_WAYPOINT_EXIT_ANGLE_RAD) {
-                p->line_exit_confirmed=true;p->line_exit_heading_rad=h;
-                enter_clear(p,d,now);return;
-            }
-        }
-    }
     if(action!=STRAIGHT && (turn < -JUNCTION_WRONG_WAY_RAD ||
        turn>route_turn_threshold_rad(p,JUNCTION_TURN_MAX_RAD))) {
         fail(p,turn<0?ROUTE_FAILURE_WRONG_WAY:ROUTE_FAILURE_TURN_LIMIT);return;
@@ -1033,18 +1036,17 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
             }
             return;
         }
-        bool narrow=route_is_narrow_line(o);
-        bool ordinary_rewind=ordinary_right_angle(s);
-        if(!p->turn_rewind_active && ordinary_rewind) {
-            if(!narrow && turn>=target-0.03f && adjacent) {
-                if(!p->turn_rewind_pending) {p->turn_rewind_pending=true;p->turn_rewind_ms=now;}
-                if((uint32_t)(now-p->turn_rewind_ms)>=150U) p->turn_rewind_active=true;
-            } else p->turn_rewind_pending=false;
+        /* The target angle alone ends rotation. A resistor cap seen before
+         * that angle is not an exit; a blank exit after it is allowed. */
+        if(turn>=target) {
+            p->turn_exit_search=true;
+            p->line_exit_confirmed=false;
+            p->line_exit_heading_rad=p->entry_heading+route_turn_target_rad(p);
+            p->arc_just_exited=arc_row;
+            enter_clear(p,d,now);
+            p->turn_ended_on_line=false;
+            return;
         }
-        /* Ordinary turns keep their angle/exit contract through gray loss.
-         * Only the action bound aborts to RECOVERING; HEXAGON is separate. */
-        if(component_recovery(p,o,d,h,now,adjacent,!narrow && p->capture_line_seen &&
-           turn>=target*(1.0f-JUNCTION_EXIT_ANGLE_MARGIN_RATIO))) return;
         /* 30–40 cm 短段：前探头在转弯途中就会越过下一个节点。这里只记录
          * “转过 45° 之后”出现的带中心支路证据，作为下一段相邻交接的种子，
          * 避免把本路口自身的转角读数重复计入。 */
@@ -1056,47 +1058,41 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
                 if(p->turn_branch_samples<UINT8_MAX) ++p->turn_branch_samples;
             }
         }
-        p->turn_capturing=narrow && turn>=route_turn_threshold_rad(p,JUNCTION_CAPTURE_MIN_RAD);
-        if(p->turn_capturing) {
-            if(!adjacent) p->capture_line_samples=0;
-            if(p->capture_line_samples<LINE_CONFIRM_SAMPLES) ++p->capture_line_samples;
-            if(!p->capture_line_seen || p->capture_line_samples>=LINE_CONFIRM_SAMPLES) {
-                p->capture_line_ms=now;p->capture_line_cm=d;
-            }
-            p->capture_line_seen=true;
-        } else p->capture_line_samples=0;
-        if(turn>=target) p->corner_arc_complete=true;
-        /* 普通转弯找到连续居中窄出口即继续巡线；非90°自定义角保留角度门禁。
-         * ±90° CUSTOM_TURN 与 LEFT/RIGHT 几何相同，捕到出口线后必须停止
-         * 继续强转并交回位置 PID，否则会越过出口线、丢线。 */
-        bool ordinary_exit=s.action!=CUSTOM_TURN ||
-            fabsf(fabsf(route_turn_target_rad(p))-JUNCTION_TURN_TARGET_RAD)<0.0001f;
-        bool angle_full=turn>=target;
-        float alignment=p->turn_rewind_active?fmaxf(JUNCTION_EXIT_ALIGNMENT_RAD,JUNCTION_EXIT_REWIND_RAD+0.03f):JUNCTION_EXIT_ALIGNMENT_RAD;
-        bool line_ready=ordinary_exit && turn>=target-alignment && p->turn_capturing &&
-            o.white_count<=JUNCTION_STRAIGHT_EXIT_MAX_WIDTH;
-        bool exit=narrow && fabsf(o.position)<=JUNCTION_CENTER_LIMIT &&
-            (line_ready || angle_full || turn>=target-JUNCTION_EXIT_ANGLE_MARGIN_RATIO*target);
-        if(!exit || !adjacent) {p->exit_count=0;p->exit_candidate_pending=false;}
-        if(exit && !p->exit_candidate_pending) {
-            p->exit_candidate_pending=true;p->exit_candidate_ms=now;p->exit_candidate_cm=d;
+        p->turn_capturing=false;
+        p->capture_line_samples=0;
+        p->exit_count=0;p->exit_candidate_pending=false;
+        return;
+    }
+    if(p->turn_exit_search) {
+        /* A fixed one-shot straight search, not another turn and not a node.
+         * Check expiry before accepting a line on the deadline frame. */
+        if((uint32_t)(now-p->phase_ms)>=COMPONENT_RECOVERY_TIMEOUT_MS ||
+           fabsf(d-p->clear_cm)>=COMPONENT_RECOVERY_MAX_CM) {
+            fail(p,ROUTE_FAILURE_EXIT_RECAPTURE);return;
         }
-        if(exit && p->exit_count<LINE_CONFIRM_SAMPLES) ++p->exit_count;
-        if(p->exit_count>=LINE_CONFIRM_SAMPLES &&
-           (line_ready || angle_full || ((uint32_t)(now-p->exit_candidate_ms)>=2U*JUNCTION_EXIT_CONFIRM_MS &&
-                           d-p->exit_candidate_cm>=2.0f*JUNCTION_EXIT_CONFIRM_CM))) {
-            p->line_confirmed_exit_used=line_ready && !angle_full;
-            p->line_exit_confirmed=true;p->line_exit_heading_rad=h;enter_clear(p,d,now);
-        }
+        bool line=route_is_narrow_line(o) &&
+            o.white_count<=JUNCTION_STRAIGHT_EXIT_MAX_WIDTH &&
+            fabsf(o.position)<=JUNCTION_CENTER_LIMIT;
+        if(!line || !adjacent) p->capture_line_samples=0;
+        if(line && adjacent && p->capture_line_samples<LINE_CONFIRM_SAMPLES)
+            ++p->capture_line_samples;
+        if(p->capture_line_samples<LINE_CONFIRM_SAMPLES) return;
+        p->turn_exit_search=false;p->line_exit_confirmed=true;
+        p->capture_line_seen=true;p->capture_line_ms=now;p->capture_line_cm=d;
+        p->phase_ms=now;p->clear_cm=d;
+        p->exit_count=0;p->exit_candidate_pending=false;
+        p->turn_ended_on_line=true;
+        if(p->short_link_tracking) enter_clear(p,d,now);
         return;
     }
     if((uint32_t)(now-p->phase_ms)>=JUNCTION_CLEAR_TIMEOUT_MS || d-p->clear_cm>JUNCTION_CLEAR_MAX_CM) {
         fail(p,ROUTE_FAILURE_ACTION_TIMEOUT);return;
     }
-    /* Pose mode: the corner is known, so the clearance dedup cannot gain any
-     * information; a couple of cm keeps the order without letting the outgoing
-     * line loss stop a short leg. */
-    if(p->pose_mode && d-p->clear_cm>=ROUTE_CLEAR_POSE_CM) {
+    /* A completed turn may use pose clearance for a short outgoing leg.
+     * Straight passage over a printed symbol must prove the narrow exit first:
+     * two cm alone can still be inside the same resistor's hollow body. */
+    if(p->pose_mode && !p->passing_junction && route_current_action(p)!=STRAIGHT &&
+       d-p->clear_cm>=ROUTE_CLEAR_POSE_CM) {
         complete_clear(p,d,now);return;
     }
     /* A turn has already confirmed its exit, so lateral recovery is allowed.

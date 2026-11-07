@@ -129,16 +129,13 @@
  * 2026-11-02 更换 6.5 cm 轮后保留此系数和每圈计数 1560，均需按新轮重测。
  * 此系数只在每计数轮程处乘一次，里程、反馈轮速和编码器估计航向共用。
  */
-/* 2026-11-07 电机换成 MG310（减速比 1:20 → 1:10，供电 7.4 V → 12 V）：
- * 编码器在电机轴上，输出轮一圈的四倍频计数随减速比减半 1560 → 780；
- * 每计数里程 = πD / counts × SCALE，故 SCALE 同步减半 3.05 → 1.525，
- * 两者乘积不变 → 里程/航向标定不受影响（这是一次纯标定记账，不是重新调参）。 */
-#define ODOMETRY_DISTANCE_SCALE       1.525f
-/* 2026-10-29：本轮编码器估计97.59°，用户目测约75°，暂取75/97.59≈0.77。
- * 只修正轮差到航向的比例，不改直线距离/轮速；目测初值，非精确转角标定。
+#define ODOMETRY_DISTANCE_SCALE       0.95f
+/* 2026-11-07 ST-Link：当前0.77系数下退出测得90.0528°，用户确认实际约75°。
+ * 新系数=0.77*75/90.0528≈0.641；只修正编码器轮差估角，不改直线距离/轮速。
+ * 此为目测修正，非精密标定；IMU可用时仍直接采用IMU航向，不乘此系数。
  * 主机理想几何回归可显式置1，生产固件仅使用本头文件默认值。 */
 #ifndef ODOMETRY_HEADING_SCALE
-#define ODOMETRY_HEADING_SCALE        0.77f
+#define ODOMETRY_HEADING_SCALE        0.641f
 #endif
 #define LEFT_WHEEL_DIAMETER_CM        6.5f /* 左轮有效直径，单位 cm（2026-11-02 用户更新为 65mm）。 */
 #define RIGHT_WHEEL_DIAMETER_CM       6.5f /* 右轮有效直径，单位 cm（2026-11-02 用户更新为 65mm）。 */
@@ -155,8 +152,8 @@
 #define CORNER_RADIUS_CM             24.0f
 #define CORNER_MAX_HALF_RATIO         0.8f /* 圆弧航向修正有界，保证两轮目标均为正。 */
 #define CORNER_HEADING_KP            8.0f /* 编码器轨迹航向误差到轮速半差。 */
-#define ENCODER_LEFT_SIGN             1    /* 2026-10-29 电机极性反转后启动快照左原始计数 +1，旧 -1 触发反向停车；轮向待复测。 */
-#define ENCODER_RIGHT_SIGN           -1    /* 2026-10-29 与测距工程一致：右原始计数 0→65535，乘 -1 后为正反馈；实车轮向仍待核对。 */
+#define ENCODER_LEFT_SIGN            -1    /* 2026-11-09 两轮电机极性同时反转，左符号由 +1 同步翻为 -1，维持正转正计数。 */
+#define ENCODER_RIGHT_SIGN            1    /* 2026-11-09 两轮电机极性同时反转，右符号由 -1 同步翻为 +1，维持正转正计数。 */
 
 /* ==================== 四、编码器采样与轮速量程 ====================
  * 输入滤波作用于定时器硬件，轮速低通作用于软件换算后的 cm/s 测量值。
@@ -173,7 +170,7 @@
  * 仅编码器模式使用；误差为目标速度减实测速度，单位 cm/s，最终输出为 PWM 指令。
  * 左右轮分别保存 PID 历史，前馈与 PID 相加后按 0～MOTOR_PWM_LIMIT 做抗饱和限幅。
  */
-#define SPEED_KP                     2.0f  /* 速度比例系数。 */
+#define SPEED_KP                     1.2f  /* 速度比例系数。 */
 #define SPEED_KI                     8.0f  /* 速度积分系数，实际积分使用 dt。 */
 #define SPEED_KD                     0.0f  /* 速度微分系数初值，当前为 0。 */
 #define SPEED_INTEGRAL_LIMIT         10.0f /* 速度误差积分的绝对值上限，积分单位为 cm。 */
@@ -306,13 +303,21 @@
 #define CORNER_ARC_RADIUS_CM        13.0f
 #endif
 #ifndef CORNER_ARC_SPEED_CM_S
-#define CORNER_ARC_SPEED_CM_S       70.0f
+/* 2026-11-07 实车：R=13 cm 时 70 cm/s 需要 3.8 m/s² 侧向加速度，实测车在 106 cm/s
+ * 进弯根本咬不住弧线（首弯交接时残余角速度 2.1 rad/s、之后还多转约 6.7°）。
+ * 先降到 60 cm/s（2.8 m/s²），配合保守弯前减速窗口。 */
+#define CORNER_ARC_SPEED_CM_S       60.0f
 #endif
 #ifndef CORNER_ARC_HEADING_KP
 #define CORNER_ARC_HEADING_KP       22.0f
 #endif
 #ifndef CORNER_ARC_EXIT_DAMPING
 #define CORNER_ARC_EXIT_DAMPING     2.5f
+#endif
+/* 2026-11-07 实车弯前规划用保守减速度：现场 RAM 快照 braking_accel_cm_s2≈-95.8，
+ * 而 BRAKING_SAFE_DECEL_CM_S2=250 只适用于仿真/反向制动车型。窗口按 v²/(2a) 计算。 */
+#ifndef CORNER_ENTRY_DECEL_CM_S2
+#define CORNER_ENTRY_DECEL_CM_S2   100.0f
 #endif
 #ifndef CORNER_ARC_DIFF_SLEW_CM_S2
 #define CORNER_ARC_DIFF_SLEW_CM_S2  900.0f
@@ -329,11 +334,15 @@
 #ifndef CORNER_ARC_EXIT_ANGLE_RAD
 #define CORNER_ARC_EXIT_ANGLE_RAD   0.05f
 #endif
+/* 2026-11-07 实车回放：真实轨迹在圆弧出弯侧外偏 7 cm（差速 slew + 速度环 + 5 ms
+ * 延迟造成，不是噪声），3 cm 的横向门槛让几何出弯永远无法成立，只能退到
+ * “航向过 90°”兜底 → 出弯已 +2.4°，再叠 2.1 rad/s 残余角速度 → 首弯过转 6.7°。
+ * 放宽到 8 cm 让切点几何重新生效（回放交出点为 77°）。 */
 #ifndef CORNER_ARC_EXIT_TOL_CM
-#define CORNER_ARC_EXIT_TOL_CM      3.0f
+#define CORNER_ARC_EXIT_TOL_CM      8.0f
 #endif
 #ifndef CORNER_ARC_EXIT_ALONG_TOL_CM
-#define CORNER_ARC_EXIT_ALONG_TOL_CM 6.0f
+#define CORNER_ARC_EXIT_ALONG_TOL_CM 8.0f
 #endif
 
 /* 转弯已确认出口后再次丢线时，把保持航向向弯内侧回一点：枢轴可能早于真实
@@ -425,10 +434,12 @@
  * Mirrors /Users/zhendong/Documents/stm32car_simulator src/sim/config.ts.
  * The route table stores geometry lengths reduced by the 5 cm distance margin;
  * the absolute corner waypoint is recovered from the start pose plus the
- * cumulative (length, angle) chain.  The 8-channel bar still confirms every
- * corner it can see; the pose check runs in parallel so a printed symbol that
- * hides the wire (Q22 transistor) or a leg shorter than the 24 cm look-ahead
- * cannot stall the run (user-approved 2026-11-07 "grey first, pose fallback").
+ * cumulative (length, angle) chain. Ordinary positive-count rows require the
+ * configured number of confirmed grey nodes; distance only plans speed and
+ * drifting pose cannot authorize or veto these turns. Explicit short links,
+ * HEXAGON and count-zero geometric rows retain their waypoint entry.
+ * Straight symbol passage requires a confirmed narrow
+ * exit before unlocking the count, including when pose navigation is enabled.
  * Host regression builds pass -DPOSE_NAV_ENABLED=0 to keep the legacy
  * grey-only contract; production keeps 1. */
 #ifndef POSE_NAV_ENABLED

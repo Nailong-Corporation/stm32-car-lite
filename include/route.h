@@ -122,6 +122,7 @@ typedef struct {
     uint32_t last_arc_ms;
     bool turn_capturing, lap_boundary; /* 出口线捕获 / 非末轮 STOP 的闭合动作。 */
     bool capture_line_seen, line_exit_confirmed;
+    bool turn_exit_search; /* Full angle reached; bounded straight recovery before count unlock. */
     uint8_t capture_line_samples;
     uint32_t capture_line_ms;
     float capture_line_cm;

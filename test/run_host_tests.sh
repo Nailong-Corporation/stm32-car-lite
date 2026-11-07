@@ -3,6 +3,10 @@ set -eu
 project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 test_binary=$(mktemp "${TMPDIR:-/tmp}/car_stm32_test.XXXXXX")
 trap 'rm -f "$test_binary"' EXIT HUP INT TERM
+# Production pose navigation must not invent ordinary nodes or unlock a symbol early.
+sh "$project_dir/test/run_pose_node_authorization_tests.sh"
+sh "$project_dir/test/run_turn_angle_exit_tests.sh"
+sh "$project_dir/test/run_parallel_lines_tests.sh"
 # Latest user distance/count rule and generated route distance margins.
 sh "$project_dir/test/run_distance_node_contract_tests.sh"
 # Short-turn approach and intermediate-node loss caps, both polarities/headings.

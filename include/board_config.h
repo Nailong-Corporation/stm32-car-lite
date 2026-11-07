@@ -14,9 +14,10 @@
 #define MOTOR_RIGHT_IN2 GPIO_PIN_15
 #define MOTOR_STBY_PORT GPIOB
 #define MOTOR_STBY_PIN GPIO_PIN_5
-/* 2026-10-29 按用户更正：电机极性左 -1（IN1 低）、右 +1（IN1 高）。 */
-#define MOTOR_LEFT_FORWARD_IN1_HIGH 0
-#define MOTOR_RIGHT_FORWARD_IN1_HIGH 1
+/* 2026-11-09 按用户要求两轮电机极性同时反转：左 +1（IN1 高）、右 -1（IN1 低），
+ * 原左低/右高作废。编码器符号随轮向同步翻转，保持“正目标→正反馈”。 */
+#define MOTOR_LEFT_FORWARD_IN1_HIGH 1
+#define MOTOR_RIGHT_FORWARD_IN1_HIGH 0
 #define MOTOR_PWM_PORT GPIOA
 #define MOTOR_PWM_PINS (GPIO_PIN_6 | GPIO_PIN_7)
 #define MOTOR_LEFT_CHANNEL TIM_CHANNEL_1
