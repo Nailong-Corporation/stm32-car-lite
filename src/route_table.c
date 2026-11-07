@@ -17,10 +17,10 @@
 
 const RouteStep route[] = {
 #if (ROUTE_SCHEME_SELECT == 0)
-    { 1, 50.0f, CUSTOM_TURN,  50,   -90.0f,true ,   55.0f, 0.0f}, /* 调试 0；几何 60 - 5 = 55 cm */
-    { 4, 50.0f, CUSTOM_TURN, 200,   -90.0f,true ,  175.0f, 0.0f}, /* 调试 1；几何 180 - 5 = 175 cm */
-    { 2, 50.0f, CUSTOM_TURN, 200,   -90.0f,true ,   55.0f, 0.0f}, /* 调试 2；几何 60 - 5 = 55 cm */
-    { 3, 50.0f, STOP       , 200,     0.0f,false,  195.0f, 0.0f}, /* 调试 3；几何 200 - 5 = 195 cm */
+    { 1, 50.0f, CUSTOM_TURN,  50,   90.0f,false ,   55.0f, 0.0f}, /* 调试 0；几何 60 - 5 = 55 cm */
+    { 4, 50.0f, CUSTOM_TURN, 80,   -90.0f,false ,  200.0f, 0.0f}, /* 调试 1；几何 180 - 5 = 175 cm */
+    { 2, 50.0f, CUSTOM_TURN, 80,   -90.0f,false ,   55.0f, 0.0f}, /* 调试 2；几何 60 - 5 = 55 cm */
+    { 3, 50.0f, STOP       , 80,     0.0f,false,  195.0f, 0.0f}, /* 调试 3；几何 200 - 5 = 195 cm */
 
 #elif (ROUTE_SCHEME_SELECT == 1)
     /* 正式赛道：走虚线、全元件（调试中） */

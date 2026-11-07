@@ -931,16 +931,33 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
         if(p->candidate_count<samples || d-p->entry_cm<distance) return;
         p->last_confirmed_kind=p->candidate_kind;
         if(p->junctions_seen<UINT16_MAX) ++p->junctions_seen; /* Saturate; lock until clearance. */
+        bool special_row=s.short_link_cm>0.0f || s.action==HEXAGON ||
+           (s.junction_count==0 && corner_arc_row(&s,p->index+1<p->count?&p->steps[p->index+1]:NULL));
         bool pose_matches=true;
-        if(p->pose_mode && (s.short_link_cm>0.0f || s.action==HEXAGON ||
-           (s.junction_count==0 && corner_arc_row(&s,p->index+1<p->count?&p->steps[p->index+1]:NULL)))) {
+        if(p->pose_mode && special_row) {
             float gate=s.action==HEXAGON?ROUTE_WAYPOINT_RING_CONFIRM_CM:ROUTE_WAYPOINT_GATE_CM;
             float wh=h-(float)M_PI*.5f;
             float sx=axle_x_cm+GRAY_FORWARD_OFFSET_CM*cosf(wh);
             float sy=axle_y_cm+GRAY_FORWARD_OFFSET_CM*sinf(wh);
             pose_matches=hypotf(sx-p->waypoint_x_cm[p->index],sy-p->waypoint_y_cm[p->index])<=gate;
         }
-        p->passing_junction=!route_target_ready(p,d,false) || !pose_matches;
+        /* 2026-11-08：普通行也允许“灰度确认的节点正好落在本行已知角点”时
+         * 直接授权动作。表长/计数会因前视 24 cm、转弯出口前伸和元件漏计而
+         * 在最后一个角点前失效（实车右上角 9/11、仿真 342/370）；几何节点
+         * 仍是真实灰度节点，不恢复纯位姿盲转。 */
+        bool pose_node_ready=false;
+        if(p->pose_mode && s.action!=STRAIGHT && !special_row) {
+            float wh=h-(float)M_PI*.5f;
+            float sx=axle_x_cm+GRAY_FORWARD_OFFSET_CM*cosf(wh);
+            float sy=axle_y_cm+GRAY_FORWARD_OFFSET_CM*sinf(wh);
+            float dx=p->waypoint_x_cm[p->index]-sx;
+            float dy=p->waypoint_y_cm[p->index]-sy;
+            float along=dx*cosf(wh)+dy*sinf(wh);
+            float lateral=-dx*sinf(wh)+dy*cosf(wh);
+            pose_node_ready=fabsf(along)<=ROUTE_WAYPOINT_CONFIRM_CM &&
+                fabsf(lateral)<=ROUTE_WAYPOINT_GATE_CM;
+        }
+        p->passing_junction=!(route_target_ready(p,d,false)||pose_node_ready) || !pose_matches;
         p->search_pending=false;
         if(p->passing_junction) { begin_action(p,d,h,now);enter_clear(p,d,now);return; }
         /* 直行过口无强转风险，不设入口轮速门禁；转弯/STOP 仍先降速到位。 */
@@ -1037,11 +1054,16 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
             return;
         }
         /* The target angle alone ends rotation. A resistor cap seen before
-         * that angle is not an exit; a blank exit after it is allowed. */
-        if(turn>=target) {
+         * that angle is not an exit; a blank exit after it is allowed.
+         * A rolling arc also ends on its own tangent geometry: the encoder
+         * heading lags the real yaw, so waiting for the measured angle would
+         * over-rotate past the outgoing line and lose it. */
+        if(turn>=target || (arc_row && p->corner_arc_complete)) {
             p->turn_exit_search=true;
             p->line_exit_confirmed=false;
-            p->line_exit_heading_rad=p->entry_heading+route_turn_target_rad(p);
+            p->line_exit_heading_rad=(arc_row && p->corner_arc_complete)
+                ? p->arc_desired_heading_rad
+                : p->entry_heading+route_turn_target_rad(p);
             p->arc_just_exited=arc_row;
             enter_clear(p,d,now);
             p->turn_ended_on_line=false;

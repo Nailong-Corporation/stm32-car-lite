@@ -1,0 +1,2 @@
+Assertion failed: (p.junctions_seen==1 && p.state==ROUTE_CLEARING && p.passing_junction), function main, file test_pose_node_authorization.c, line 46.
+/Users/zhendong/Documents/PlatformIO/Projects/car_stm32/test/run_pose_node_authorization_tests.sh: line 7: 54108 Abort trap: 6           "$test_binary"
