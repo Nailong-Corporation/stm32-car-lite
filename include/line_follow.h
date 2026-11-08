@@ -131,6 +131,10 @@ typedef struct {
     MotorCommand command; /* Final PWM output in either mode. */
     bool have_reliable, abnormal;
     uint8_t valid_count;
+    /* 只统计“单条窄线”的连续帧，专供 START 门禁。valid_count 还包含平行双线
+     * （gray_is_parallel_pair），二者曾出现“valid_count>=3 但仍 REJECTED_LINE”
+     * 的自相矛盾；这里让启动判据与跟踪确认判据各自独立、语义一致。 */
+    uint8_t single_line_count;
     float reliable_position, base, correction, left_target_cm_s, right_target_cm_s;
     float hold_heading_rad, abnormal_origin_cm;
     /* 印刷元件穿越窗口：首次出现元件图形特征时锁存，允许有界保持直行；

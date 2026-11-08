@@ -28,16 +28,17 @@ int main(void)
     request_start(&f, 0x18);
     assert(f.start_result == LINE_START_ACCEPTED);
     assert(f.state == LINE_TRACKING && f.command.enabled);
-    /* 板上复现：START 已接受，左计数 0→1；生产符号必须使反馈为正。 */
+    /* 生产符号决定“前进=正轮速”：2026-11-09 两轮电机极性反转后
+     * ENCODER_LEFT_SIGN=-1、ENCODER_RIGHT_SIGN=+1，所以左轮前进的原始计数是
+     * -1（65535），右轮前进是 +1。这里喂“前进”计数，断言轮速与命令均为正，
+     * 反向保护保持开启（错误方向必须仍被拦下）。 */
     line_follow_update_heading(&f, gray_classify(0x10, true, 0),
-                               (EncoderCounts){1, 0}, 11 * CONTROL_PERIOD_MS,
+                               (EncoderCounts){65535, 0}, 11 * CONTROL_PERIOD_MS,
                                .005f, false, true, 0.0f);
     assert(f.odometry.left_speed_cm_s > 0.0f);
     assert(f.state == LINE_TRACKING && f.command.enabled);
-    /* 最新板上快照：左正计数、右 0→65535；右侧应按测距工程符号产生正反馈。
-     * 不关闭反向保护，继续使用真实生产标定与灰度启动门禁。 */
     line_follow_update_heading(&f, gray_classify(0x10, true, 0),
-                               (EncoderCounts){16, 65535}, 12 * CONTROL_PERIOD_MS,
+                               (EncoderCounts){65535, 16}, 12 * CONTROL_PERIOD_MS,
                                .005f, false, true, 0.0f);
     assert(f.odometry.left_speed_cm_s > 0.0f);
     assert(f.odometry.right_speed_cm_s > 0.0f);
@@ -51,6 +52,11 @@ int main(void)
     line_follow_init(&f, calibration, route, route_count, NULL, NULL);
     request_start(&f, 0x23);
     assert(f.observation.region_count == 2);
+    /* 0x23 现在是“平行双线”（gray_is_parallel_pair）：valid_count 会数到 3，
+     * 但 START 只认单线计数，所以仍是 REJECTED_LINE——不再出现
+     * “valid_count>=3 却拒绝”的语义矛盾（2026-11-08 修复）。 */
+    assert(f.valid_count == LINE_CONFIRM_SAMPLES);
+    assert(f.single_line_count == 0);
     assert(f.start_result == LINE_START_REJECTED_LINE);
     assert(f.state == LINE_IDLE && !f.command.enabled && !f.stop_snapshot.valid);
     GraySensor recovery;

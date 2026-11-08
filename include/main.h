@@ -61,6 +61,16 @@ typedef struct {
     JunctionReject route_candidate_reject;
     uint8_t route_candidate_sides;
     uint32_t route_candidate_restarts, route_smooth_edge_rejections;
+    /* 2026-11-08：控制周期耗时改用 DWT 周期计数器精确测量（task_duration_ms 仍保留
+     * 兼容，但可能被 1 ms 量化；诊断以 task_duration_us 为准）。
+     * task_overrun_peak_us/task_timing_fault_us 只在复位或接受 START 时清零。 */
+    uint32_t task_duration_us;
+    uint32_t task_overrun_peak_us;
+    uint32_t task_timing_fault_us;
+    /* 最近一次 START 请求帧的观测快照：拒绝 START 不产生 stop_snapshot，
+     * 没有这份快照就无法事后区分“超宽/两区/无线/单线但故障锁存”。 */
+    GrayObservation start_observation;
+    uint8_t start_valid_count;
 } ControlDiagnostics;
 
 /* Debugger access only. 0 = none, 1 = one-shot start, 2 = stop. No ISR writes. */

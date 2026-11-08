@@ -3,6 +3,8 @@ set -eu
 project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 test_binary=$(mktemp "${TMPDIR:-/tmp}/car_stm32_test.XXXXXX")
 trap 'rm -f "$test_binary"' EXIT HUP INT TERM
+# Control-cycle timing guard: one over-budget cycle must not latch a fault (2026-11-08).
+sh "$project_dir/test/run_timing_guard_tests.sh"
 # Production pose navigation must not invent ordinary nodes or unlock a symbol early.
 sh "$project_dir/test/run_pose_node_authorization_tests.sh"
 sh "$project_dir/test/run_turn_angle_exit_tests.sh"

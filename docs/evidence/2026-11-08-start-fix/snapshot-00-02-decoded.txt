@@ -1,0 +1,33 @@
+# 2026-11-08 00:02 snapshot decoded with docs/evidence/2026-11-07-start-on-black/read-time.elf
+# core: docs/evidence/2026-11-07-start-on-black/ram.core
+$1 = LINE_STOPPED
+$2 = LINE_STOP_FAULT
+$3 = LINE_START_REJECTED_FAULT
+$4 = 3
+$5 = 3
+$6 = 24 '\030'
+$7 = 24 '\030'
+$8 = 40 '('
+$9 = GRAY_AMBIGUOUS
+$10 = 0
+$11 = 0 '\000'
+$12 = 1185375
+$13 = 1
+$14 = -1.0570153
+$15 = HEADING_IMU
+$16 = true
+$17 = LINE_STOP_FAULT
+$18 = LINE_TRACKING
+$19 = 2864
+$20 = 0.000999999931
+$21 = 0
+$22 = 0.00199999986
+$23 = SPEED_FAULT_NONE
+$24 = {kind = GRAY_VALID, raw_mask = 8 '\b', line_mask = 8 '\b', selected_mask = 8 '\b', white_count = 1 '\001', region_count = 1 '\001', position = -1, prefilter_mask = 8 '\b', seam_mask = 0 '\000'}
+$25 = ROUTE_FOLLOW
+$26 = 2864
+$27 = 0
+$28 = 0.00499999989
+$29 = {left = 0, right = 0, enabled = false}
+$30 = {left = 65485, right = 65400}
+$31 = 1185380

@@ -163,6 +163,7 @@ void line_follow_stop(LineFollow *f, LineStopReason reason)
     f->held_pwm_correction = 0.0f;
     f->have_reliable = f->abnormal = false;
     f->valid_count = 0;
+    f->single_line_count = 0;
     pid_reset(&f->pid);
 #if ENCODER_CONTROL_ENABLED
     speed_control_reset(&f->speed);
@@ -312,9 +313,13 @@ static void open_loop_update(LineFollow *f, GrayObservation obs, uint32_t now_ms
     bool narrow = route_is_narrow_line(obs) || gray_is_parallel_pair(obs);
     if (!narrow) f->valid_count = 0;
     else if (f->valid_count < LINE_CONFIRM_SAMPLES) ++f->valid_count;
+    if (route_is_narrow_line(obs)) {
+        if (f->single_line_count < LINE_CONFIRM_SAMPLES) ++f->single_line_count;
+    } else f->single_line_count = 0;
     bool stable = f->valid_count >= LINE_CONFIRM_SAMPLES;
+    bool start_stable = f->single_line_count >= LINE_CONFIRM_SAMPLES;
     if (f->state == LINE_IDLE || f->state == LINE_STOPPED) {
-        if (!start_request || !start_allowed(f, stable)) return;
+        if (!start_request || !start_allowed(f, start_stable)) return;
         f->start_result = LINE_START_ACCEPTED;
         f->state = LINE_TRACKING;
         f->stop_reason = LINE_STOP_NONE;
@@ -439,9 +444,15 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
     if (narrow) {
         if (f->valid_count < LINE_CONFIRM_SAMPLES) ++f->valid_count;
     } else f->valid_count = 0;
+    /* START 必须压在单条窄线上：平行双线（电阻/极板图形）可以继续跟踪确认，
+     * 但不计入启动判据，消除“valid_count>=3 却 REJECTED_LINE”的语义矛盾。 */
+    if (route_is_narrow_line(obs)) {
+        if (f->single_line_count < LINE_CONFIRM_SAMPLES) ++f->single_line_count;
+    } else f->single_line_count = 0;
     bool stable = f->valid_count >= LINE_CONFIRM_SAMPLES;
+    bool start_stable = f->single_line_count >= LINE_CONFIRM_SAMPLES;
     if (f->state == LINE_IDLE || f->state == LINE_STOPPED) {
-        if (!start_request || !start_allowed(f, stable)) return;
+        if (!start_request || !start_allowed(f, start_stable)) return;
 #if PRESET_ROUTE_ENABLED
         if (!f->route.valid) {
             line_follow_stop(f, LINE_STOP_ROUTE);

@@ -1,5 +1,47 @@
 # 项目协作约定
 
+## 2026-11-08 黑线无法启动：控制周期计时误锁故障（当前最新，启动/计时规则以本条为准）
+
+- 用户报告“小车在黑线上无法启动，ST-Link 已连接”：按启动键完全没反应（电机不响不动），
+  车摆在黑线上、约 2–3 路见黑。要求检查并修复。下方 2026-11-09 路径表记录仍有效，但
+  启动门禁/计时保护以本条为准。
+- **本次没有新的硬件读数**：两次 `openocd -c init`（用户“重连”前后各一次）都在
+  `stlink_usb_usb_open(): open failed`（-4）；stlink 9 组 VID/PID 全未匹配；`ioreg`/`system_profiler`
+  无 0x0483 设备，USB 树与重连前逐项相同，无 VCP 串口、无进程占用 → ST-Link 没枚举在这台 Mac。
+  未 halt/读写内存/寄存器、未 reset、未发 START、未烧录，车保持原状。
+- **离线解码上一次会话 00:02 的现场核心**（`docs/evidence/2026-11-07-start-on-black/read-time.elf` +
+  `ram.core`，本次结果存 `docs/evidence/2026-11-08-start-fix/snapshot-00-02-decoded.txt`）：
+  `state=LINE_STOPPED`、`stop_reason=LINE_STOP_FAULT`、`start_result=REJECTED_FAULT`、
+  `button_press_count=start_request_count=3`、`start_raw_mask=start_line_mask=0x18`（灰度门禁本可通过）、
+  `stop_snapshot.valid=true`、`state_before_stop=TRACKING`、`sample_ms=route.segment_ms=2864`、
+  目标 0/0.002 cm/s、`speed_fault=NONE`、`observation=GRAY_VALID 0x08`。
+  → **START 被接受后在同一控制周期锁存 LINE_STOP_FAULT；此后每次 START 都被 locked() 拒绝，
+  电机从未使能**，所以现象是“按了没反应”，不是灰度拒绝。
+- 根因：旧实现用 `HAL_GetTick()` 的 1 ms 分辨率判断“控制计算耗时达到 5 ms”，无容错且故障不可解除；
+  接受 START 的周期最重（`route_start` 重算 27 行 waypoint、首次位姿、清 trace），
+  真实 4.x ms 跨 tick 边界即被读成 5 ms 并永久锁故障。
+- 修复：新增 `include/timing_guard.h`/`src/timing_guard.c`，`main.c` 用 `DWT->CYCCNT`（1/64 µs）
+  精确测量并写 `g_diagnostics.task_duration_us`；**单周期 ≥5 ms 只记录、连续 2 周期超预算或单次
+  ≥10 ms 才锁存**；只在 TRACKING/GAP_HOLD/JUNCTION（受控行驶）arm，IDLE/STOPPED 只留峰值
+  `task_overrun_peak_us`，触发值 `task_timing_fault_us`；被拒 START 新增请求帧快照
+  `start_observation`/`start_valid_count`。另修真 bug：`valid_count` 含平行双线但
+  `start_allowed` 只认单线，新增 `LineFollow.single_line_count` 供启动门禁（不放宽任何既有门禁）。
+- 验证：`pio run`（clean）SUCCESS，Flash 52444 B / RAM 10884 B，无新增告警；新增
+  `test/test_timing_guard.c`（9 组场景，ASan/UBSan）与 `run_timing_guard_tests.sh` PASS；
+  `test/test_configured_start.c` 修正 2026-11-09 极性反转后过期断言并新增“0x23 平行双线
+  valid_count=3 / single_line_count=0 → REJECTED_LINE”断言 PASS。逐脚本回归与“回退本次改动文件、
+  保留工作树 WIP”的基线逐项相同：`run_hexagon_entry/parallel_lines/pass_heading/short_link/
+  turn_angle_exit/timing_guard` PASS，`run_distance_node_contract/maneuver_loss/total_distance/
+  smooth_center_branch/pose_node_authorization` FAIL（既有红测，源于未提交的
+  `src/route.c` pose_node_ready 与 `src/route_table.c` 手工调试值未同步测试，本次未改）。
+- 边界：**未烧录、未实车验证**（ST-Link 不在这台 Mac）。上板后若仍不能启动，读
+  `state/start_result/stop_reason/task_duration_us/task_overrun_peak_us/task_timing_fault_us/
+  start_observation`：`task_timing_fault_us>0` 说明计时保护仍触发；`REJECTED_LINE` 看
+  mask/宽度/极性；`start_result=NONE` 且按键计数不涨看按键/时序。若实测启动周期真的接近 5 ms，
+  下一步是把运行期 IMU 的两次 I²C 事务（INT_STATUS + 14 字节 burst）合并成一次 15 字节 burst，
+  把最坏阻塞从 4 ms 降到 2 ms（本轮未改）。
+- 证据：`docs/evidence/2026-11-08-start-fix/README.md`（现场、证据链、修复、验证边界）。
+
 ## 2026-11-09 路径表扩到 8 组（当前最新）
 
 - 用户要求新增 4 组路径：走虚线不进六边形环岛（普通版）+ 前三组（1 走虚线含环岛 / 2 不走虚线 /
@@ -233,7 +275,7 @@
 - 固件模式以 `include/motion_config.h` 为准，颜色以 `include/control_config.h` 为准，不增加通过编译环境覆盖模式的入口。当前编码器/路径均为 1、巡黑线为 0、标定确认已按用户要求设为 1；轮径 4.8 cm、每圈计数 1560、实测轮距 14.5 cm、方向 -1/+1，左侧依据启动后原始计数 65527 的回绕现象修正，修正后实车待复测。主机测试仍独立覆盖三个模式组合。
 - 上电为 `IDLE`，PB10 接地按键一次按下请求启动/停止；启动必须有连续有效白线。不增加自动启动。
 - 停车通过 STBY 拉低进入待机，不能称为已验证短刹；左右单轮零 PWM 与全车停车的电气行为不同。
-- 控制周期 5 ms，PID 使用实际间隔；单次间隔大于 15 ms 或控制计算耗时达到 5 ms 锁定故障停车，需复位。
+- 控制周期 5 ms，PID 使用实际间隔；单次控制间隔大于 15 ms 锁定故障停车。控制计算耗时用 DWT 周期计数器精确测量（`g_diagnostics.task_duration_us`）：单周期 ≥5 ms 只记录，连续 2 周期超预算或单次 ≥10 ms 才锁存故障，且只在受控行驶时 arm（2026-11-08 修正，详见文首新条目）。
 - IWDG 提供任务卡死后的复位退路，实际 LSI 超时和硬件复位停车效果待验证；不得冻结看门狗后宣称调试暂停会安全停车。
 - 2026-10-23 用户要求 START 后 1 s 加速、提高路径目标及优化直角转弯；当前保留用户表内 40 cm/s 并同步轮目标上限至 40 cm/s，按实际 dt 用 1 s 启动包络规划目标，未证明实测轮速达成时间。在路口距离窗口起点前 5 cm 按速度平方随剩余距离插值开始减速，到窗口起点基础目标不超过 10 cm/s，转弯仍不超过 6 cm/s；转弯/连续中心出口线确认后进入离口即按 160 cm/s² 向下一项目标加速（6→40 目标约 0.213 s），保留 3 cm 去重后再推进路径索引与重建里程基准；下一段低速及短段减速包络仍生效；转弯内轮目标 0、外轮目标 12 cm/s，1.25 rad 后外轮降到 6 cm/s，0.70 rad 后若出现单一窄出口线则用位置 PID + ±90° 航向捕获，基础目标上限 6 cm/s；至少 1.35 rad 且连续中心线才退出。未倒转、不烧录。
 - 丢线/干扰从最后稳定观测起 400 ms 停车；编码器模式另有进入异常后 8 cm 上限，任一先到即停。孤立有效帧与原因切换不能续时，先检查截止时限再接受恢复。路口确认 100 ms、至少 3 帧且前进 0.1 cm；动作与离口累计 4500 ms。整段行驶不设时间限制，不保留固定或按长度计算的超时预算，route_elapsed_ms 仅供诊断；距离窗口仍独立生效。route_failure 区分越窗、候选/动作超时及异常转角，旧编号 3 停用，其余编号保持；此次直线停车尚无快照，不能将源码修复视为实车根因已确认。明确 START 仍重置路径到第 0 项。

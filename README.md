@@ -551,7 +551,7 @@ MPU6050 启动时待机校准；不合格窗口不用于积分。运行缺 DATA_
 
 普通巡线可靠线反馈位置 PID，异常冻结位置 PID，编码器模式用最近航向保持并持续尝试回线。路径模式从最后可靠线起 400 ms 或异常进入后 8 cm 任一到期停车；孤立帧不能续时。转向与确认路口的有界穿越使用独立动作/离口期限，绝不无期限保持。PWM 模式的历史差值衰减仅是开环策略。
 
-5 ms 固定调度，PID 使用实际 dt；单次间隔大于 15 ms 或控制计算耗时达到 5 ms 锁定停车。IWDG 为卡死后的复位退路，硬件超时与复位停车效果未验证。上电默认 IDLE，PB10 接地按键请求启动/停止，调试入口 `g_control_request=1/2` 为一次启动/停止请求。
+5 ms 固定调度，PID 使用实际 dt；单次控制间隔大于 15 ms 锁定停车。控制计算耗时由 DWT 周期计数器（`DWT->CYCCNT`，1/64 µs）精确测量并写入 `g_diagnostics.task_duration_us`：单个周期达到 5 ms 预算只记录并允许下一周期补回节拍，连续 2 个周期超预算或单次达到 10 ms 才锁存 `LINE_STOP_FAULT`；IDLE/STOPPED 的偶发慢周期只留峰值（`task_overrun_peak_us`）不锁死，避免一次 I²C 抖动把车锁成 `REJECTED_FAULT`（2026-11-08 现场：START 被接受的同一周期误锁故障，之后按启动键完全没反应）。触发锁存的耗时写入 `task_timing_fault_us`。IWDG 为卡死后的复位退路，硬件超时与复位停车效果未验证。上电默认 IDLE，PB10 接地按键请求启动/停止，调试入口 `g_control_request=1/2` 为一次启动/停止请求；被拒 START 的观测帧另存于 `start_observation`/`start_valid_count`/`start_raw_mask`/`start_line_mask`。
 
 停车前快照 `g_diagnostics.stop_snapshot` 保存原因、路径阶段、传感器、计数、角度和清零前速度；RAM 复位即丢失。`route_junctions_seen`、`route_index`、`route_final_segment_active`、`route_final_segment_progress_cm` 供计数/规划诊断。历史恢复窗口字段保留调试字段兼容但为零，不参与控制。路径故障号 1 非法、4 候选超时、5 动作/离口超时、6 过转、7 错向、9 搜口超限、10 入口制动超限、11 已捕获出口再次失线超时/超距、12 直行离口未恢复可靠线、13 末段距离余量耗尽仍过速；2/3 为旧编号；8 为图形恢复超限。
 

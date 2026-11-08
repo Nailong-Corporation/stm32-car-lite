@@ -5,11 +5,14 @@
 #include "motor.h"
 #include "motion_config.h"
 #include "mpu6050.h"
+#include "timing_guard.h"
 #include <math.h>
 
 volatile uint32_t g_control_request;
 volatile ControlDiagnostics g_diagnostics;
 static IWDG_HandleTypeDef watchdog;
+static TimingGuard timing_guard;
+static bool cycle_counter_ready;
 static GraySensor sensor;
 static LineFollow follow;
 #if MPU6050_ENABLED
@@ -90,6 +93,22 @@ static bool button_press(uint32_t now_ms)
     return false;
 }
 
+/* 控制周期耗时必须用 CPU 周期精度测量：HAL_GetTick() 只有 1 ms 分辨率，
+ * 真实 4.x ms 的周期跨过 tick 边界就会被读成 5 ms 并误锁故障（2026-11-08 现场：
+ * START 被接受的同一周期锁存 LINE_STOP_FAULT，之后所有 START 都是 REJECTED_FAULT）。 */
+static bool cycle_counter_init(void)
+{
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CYCCNT = 0U;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+    return (DWT->CTRL & DWT_CTRL_CYCCNTENA_Msk) != 0U;
+}
+
+static uint32_t cycle_microseconds(uint32_t start_cycles)
+{
+    return (uint32_t)(DWT->CYCCNT - start_cycles) / (BOARD_SYSCLK_HZ / 1000000U);
+}
+
 static bool watchdog_init(void)
 {
     watchdog.Instance = IWDG;
@@ -135,6 +154,7 @@ int main(void)
 {
     motor_safe_gpio_init();
     if (HAL_Init() != HAL_OK || !clock_init()) Error_Handler();
+    cycle_counter_ready = cycle_counter_init();
     sensor_gpio_init();
 #if MPU6050_ENABLED
     /* One bounded startup sequence, never while driving. Failed IMU calibration
@@ -166,6 +186,11 @@ int main(void)
 #if MPU6050_ENABLED
     publish_imu_init();
 #endif
+    /* 预算 = 控制周期；单次 2 倍预算或连续 2 个周期超预算才锁存故障。 */
+    timing_guard_init(&timing_guard, CONTROL_PERIOD_MS * 1000U, CONTROL_PERIOD_MS * 2000U);
+    g_diagnostics.task_duration_us = 0U;
+    g_diagnostics.task_overrun_peak_us = 0U;
+    g_diagnostics.task_timing_fault_us = 0U;
     if (!watchdog_init()) Error_Handler();
     uint32_t last_control_ms = HAL_GetTick();
     bool start_pending = false;
@@ -187,6 +212,9 @@ int main(void)
         uint32_t interval = (uint32_t)(now_ms - last_control_ms);
         if (interval >= CONTROL_PERIOD_MS) {
             last_control_ms = now_ms;
+            /* 本轮控制工作开始时刻（CPU 周期，精确到 1/64 us）。 */
+            uint32_t work_start_cycles = cycle_counter_ready ? DWT->CYCCNT : 0U;
+            bool start_this_cycle = start_pending;
             EncoderCounts counts = {0};
 #if ENCODER_CONTROL_ENABLED
             if (!encoder_read(&counts)) Error_Handler();
@@ -229,6 +257,14 @@ int main(void)
             line_follow_update_heading(&follow, observation, counts, now_ms,
                                (float)interval / 1000.0f, start_pending,
                                imu_valid, imu_heading_rad);
+            /* 接受 START 的这一轮会做一次路线/位姿初始化，耗时高于稳态；只清空
+             * 耗时统计，不做“首周期豁免”，避免掩盖真正失控的周期。 */
+            if (start_this_cycle && follow.state == LINE_TRACKING) timing_guard_reset(&timing_guard);
+            if (start_this_cycle) {
+                /* 请求帧快照：被拒 START 不产生 stop_snapshot，此处留下判据。 */
+                g_diagnostics.start_observation = follow.observation;
+                g_diagnostics.start_valid_count = follow.valid_count;
+            }
             g_diagnostics.heading_source = follow.heading_source;
             g_diagnostics.heading_fallback_reason = follow.heading_fallback_reason;
             g_diagnostics.heading_fallback_ms = follow.heading_fallback_ms;
@@ -240,8 +276,6 @@ int main(void)
             if (imu.pitch_guard.tripped) line_follow_stop(&follow, LINE_STOP_TILT);
 #endif
             start_pending = false; /* One-shot; failed start is never queued for later. */
-            uint32_t duration = (uint32_t)(HAL_GetTick() - now_ms);
-            if (duration >= CONTROL_PERIOD_MS) line_follow_stop(&follow, LINE_STOP_FAULT);
             motor_apply(follow.command);
 #if PRESET_ROUTE_ENABLED
             if (follow.stop_reason == LINE_STOP_ROUTE_COMPLETE) {
@@ -249,14 +283,26 @@ int main(void)
                 route_dispatch_stop_callback(&follow.route);
             }
 #endif
-            duration = (uint32_t)(HAL_GetTick() - now_ms);
-            if (duration >= CONTROL_PERIOD_MS) {
+            /* 2026-11-08：旧实现用 HAL_GetTick() 的 1 ms 分辨率判断“计算耗时达到 5 ms”，
+             * 4.x ms 的真实周期跨过 tick 边界就会被读成 5 ms 并锁存 LINE_STOP_FAULT，
+             * 之后所有 START 都是 REJECTED_FAULT（现场表现为按下启动键完全没反应）。
+             * 现在用 DWT 周期计数器精确测量：单个超预算周期只记录，连续 2 个周期或
+             * 单次达到 2 倍预算才锁存故障。 */
+            uint32_t duration_us = cycle_counter_ready
+                ? cycle_microseconds(work_start_cycles)
+                : (uint32_t)(HAL_GetTick() - now_ms) * 1000U;
+            bool driving = follow.state == LINE_TRACKING || follow.state == LINE_GAP_HOLD ||
+                follow.state == LINE_JUNCTION;
+            if (timing_guard_update(&timing_guard, duration_us, driving)) {
                 line_follow_stop(&follow, LINE_STOP_FAULT);
                 motor_stop();
             }
             ++g_diagnostics.control_count;
             g_diagnostics.last_sample_ms = now_ms;
-            g_diagnostics.task_duration_ms = duration;
+            g_diagnostics.task_duration_ms = duration_us / 1000U;
+            g_diagnostics.task_duration_us = duration_us;
+            g_diagnostics.task_overrun_peak_us = timing_guard.peak_us;
+            g_diagnostics.task_timing_fault_us = timing_guard.fault_us;
             g_diagnostics.interval_ms = interval;
             g_diagnostics.raw_mask = observation.raw_mask;
             g_diagnostics.line_mask = observation.line_mask;
