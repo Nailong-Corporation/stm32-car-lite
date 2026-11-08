@@ -306,7 +306,7 @@
 /* 2026-11-07 实车：R=13 cm 时 70 cm/s 需要 3.8 m/s² 侧向加速度，实测车在 106 cm/s
  * 进弯根本咬不住弧线（首弯交接时残余角速度 2.1 rad/s、之后还多转约 6.7°）。
  * 先降到 60 cm/s（2.8 m/s²），配合保守弯前减速窗口。 */
-#define CORNER_ARC_SPEED_CM_S       60.0f
+#define CORNER_ARC_SPEED_CM_S       70.0f
 #endif
 #ifndef CORNER_ARC_HEADING_KP
 #define CORNER_ARC_HEADING_KP       22.0f
@@ -339,10 +339,10 @@
  * “航向过 90°”兜底 → 出弯已 +2.4°，再叠 2.1 rad/s 残余角速度 → 首弯过转 6.7°。
  * 放宽到 8 cm 让切点几何重新生效（回放交出点为 77°）。 */
 #ifndef CORNER_ARC_EXIT_TOL_CM
-#define CORNER_ARC_EXIT_TOL_CM      8.0f
+#define CORNER_ARC_EXIT_TOL_CM      3.0f
 #endif
 #ifndef CORNER_ARC_EXIT_ALONG_TOL_CM
-#define CORNER_ARC_EXIT_ALONG_TOL_CM 8.0f
+#define CORNER_ARC_EXIT_ALONG_TOL_CM 6.0f
 #endif
 
 /* 转弯已确认出口后再次丢线时，把保持航向向弯内侧回一点：枢轴可能早于真实
