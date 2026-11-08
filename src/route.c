@@ -795,7 +795,10 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
         /* Parallel pose trigger: the table corner is known in track coordinates,
          * so encoders+IMU can hand the row over even when a printed symbol
          * hides the wire or the leg is shorter than the 24 cm look-ahead. */
-        if(p->pose_mode && p->state==ROUTE_FOLLOW) {
+        /* 表内 segment_length_cm==0 的行没有可用的角点（waypoint 退化到起点/上一角），
+         * 这时位姿不能代替灰度交棒，否则启动第一帧就会把角点判成“已过”并立即执行
+         * 第一行动作（2026-11-08 现场：在线上启动就左转）。该类行只按灰度节点计数执行。 */
+        if(p->pose_mode && p->state==ROUTE_FOLLOW && s.segment_length_cm>0.0f) {
             float wx=p->waypoint_x_cm[p->index],wy=p->waypoint_y_cm[p->index];
             float wh=h-(float)M_PI*.5f;
             float sx=axle_x_cm+GRAY_FORWARD_OFFSET_CM*cosf(wh);
@@ -805,7 +808,10 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
             float proj=(wx-axle_x_cm)*cosf(wh)+(wy-axle_y_cm)*sinf(wh);
             float lateral=fabsf(-(wx-axle_x_cm)*sinf(wh)+(wy-axle_y_cm)*cosf(wh));
             float bar_proj=proj-GRAY_FORWARD_OFFSET_CM;
-            bool passed=bar_proj<=ROUTE_WAYPOINT_CONFIRM_CM && lateral<=ROUTE_WAYPOINT_GATE_CM;
+            /* “已过角点”只允许合理滞后：位姿一旦错位/退化，几十厘米以外的角点
+             * 也会满足 bar_proj<=确认半径，从而在 d≈0 直接触发动作。 */
+            bool passed=bar_proj<=ROUTE_WAYPOINT_CONFIRM_CM &&
+                bar_proj>=-ROUTE_WAYPOINT_MAX_PASSED_LAG_CM && lateral<=ROUTE_WAYPOINT_GATE_CM;
             bool reached=bar_gap<=ROUTE_WAYPOINT_CONFIRM_CM || passed;
             bool fallback=s.segment_length_cm>0.0f &&
                 d-p->origin_cm>=s.segment_length_cm+ROUTE_WAYPOINT_FALLBACK_CM;
@@ -912,7 +918,8 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
         p->last_confirmed_kind=p->candidate_kind;
         if(p->junctions_seen<UINT16_MAX) ++p->junctions_seen; /* Saturate; lock until clearance. */
         bool pose_matches=true;
-        if(p->pose_mode) {
+        /* 0 段长的行没有角点可核对，退化为纯灰度节点行（距离 0 = 忽略距离）。 */
+        if(p->pose_mode && s.segment_length_cm>0.0f) {
             float gate=s.action==HEXAGON?ROUTE_WAYPOINT_RING_CONFIRM_CM:ROUTE_WAYPOINT_GATE_CM;
             float wh=h-(float)M_PI*.5f;
             float sx=axle_x_cm+GRAY_FORWARD_OFFSET_CM*cosf(wh);

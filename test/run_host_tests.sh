@@ -109,6 +109,19 @@ fi
     "$project_dir/src/speed_control.c" "$project_dir/src/line_follow.c" \
     -lm -o "$test_binary"
 "$test_binary"
+# 2026-11-08 现场“在线上启动就左转”：START 时相对航向非 0，位姿把第一行 waypoint
+# 算到车后，d=0 就接受动作。START 必须重新对齐航向零点与里程位姿。
+"${CC:-cc}" -DMPU6050_ENABLED=1 -DGRAY_INVERT_ENABLED=0 -DFLOOR_SEAM_FILTER_ENABLED=0 \
+    -DLOST_LINE_STOP_ENABLED=1 -std=c11 -Wall -Wextra -Werror -pedantic -g \
+    -fsanitize=address,undefined -fno-omit-frame-pointer \
+    -I"$project_dir/include" \
+    "$project_dir/test/test_start_pose_realign.c" "$project_dir/src/gray_sensor.c" \
+    "$project_dir/src/pid.c" "$project_dir/src/odometry.c" \
+    "$project_dir/src/braking_planner.c" "$project_dir/src/route.c" \
+    "$project_dir/src/speed_control.c" "$project_dir/src/line_follow.c" \
+    "$project_dir/src/tilt_guard.c" \
+    -lm -o "$test_binary"
+"$test_binary"
 if [ "${ROUTE_OLD_ENCODER_TESTS:-0}" = "1" ]; then
 # Captured one-count reverse START: inhibit transient output, retain bounded fault lock.
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \

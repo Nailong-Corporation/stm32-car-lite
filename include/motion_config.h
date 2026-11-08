@@ -128,8 +128,12 @@
 /* 历史：2026-10-23 独立 1 m 测试曾用 1.53 修正旧轮径；当前公共距离系数为 2.15。
  * 2026-11-02 更换 6.5 cm 轮后保留此系数和每圈计数 1560，均需按新轮重测。
  * 此系数只在每计数轮程处乘一次，里程、反馈轮速和编码器估计航向共用。
+ * 2026-11-08 ST-Link 架空手转左轮 10 整圈实测：10641 计数（1064 计数/圈），
+ * 而旧配置 780/1.5 等效 520 计数/圈，里程/轮速因此虚高 2.05 倍（表内 100 cm 实际只走 ~49 cm）。
+ * 现改为计数 1064 + 系数 1.0：π×4.8/1064 = 0.01417 cm/计数，即每输出轮一圈 = 15.08 cm。
+ * 轮径 4.8 cm 与贴地滚动周长仍需赛道实测复核。
  */
-#define ODOMETRY_DISTANCE_SCALE       0.95f
+#define ODOMETRY_DISTANCE_SCALE       1.0f
 /* 2026-11-07 ST-Link：当前0.77系数下退出测得90.0528°，用户确认实际约75°。
  * 新系数=0.77*75/90.0528≈0.641；只修正编码器轮差估角，不改直线距离/轮速。
  * 此为目测修正，非精密标定；IMU可用时仍直接采用IMU航向，不乘此系数。
@@ -137,12 +141,16 @@
 #ifndef ODOMETRY_HEADING_SCALE
 #define ODOMETRY_HEADING_SCALE        0.641f
 #endif
-#define LEFT_WHEEL_DIAMETER_CM        6.5f /* 左轮有效直径，单位 cm（2026-11-02 用户更新为 65mm）。 */
-#define RIGHT_WHEEL_DIAMETER_CM       6.5f /* 右轮有效直径，单位 cm（2026-11-02 用户更新为 65mm）。 */
+#define LEFT_WHEEL_DIAMETER_CM        4.8f /* 左轮有效直径，单位 cm（2026-11-08 用户更新为 48mm）。 */
+#define RIGHT_WHEEL_DIAMETER_CM       4.8f /* 右轮有效直径，单位 cm（2026-11-08 用户更新为 48mm）。 */
 /* 用户提供 L150PRO 参数：电机轴单相 13 周期/圈、减速比 30，TI12 四倍频后
- * 每输出轮一圈为 13 × 30 × 4 = 1560；已含减速与四倍频，实物计数及方向待核对。 */
-#define LEFT_COUNTS_PER_WHEEL_REV   780.0f /* 左输出轮完整一圈的最终四倍频计数。 */
-#define RIGHT_COUNTS_PER_WHEEL_REV  780.0f /* 右输出轮完整一圈的最终四倍频计数。 */
+ * 每输出轮一圈为 13 × 30 × 4 = 1560；已含减速与四倍频，实物计数及方向待核对。
+ * 2026-11-08 ST-Link 实测（架空手转左轮整 10 圈，里程增量 308.585 cm / 0.029 cm 每计数）：
+ * 10641 计数 → 1064 计数/圈（同一读数在 left_distance_cm 与 16 位原始计数两处一致）。
+ * 1064 ≈ 13×4×20（1:20 减速比）或 2×520（1:10 且每通道双沿计数），厂家参数未核实，
+ * 以实测值 1064 为准；若实物确为 1:20（1040）则差 2.3%，赛道实测后再微调。 */
+#define LEFT_COUNTS_PER_WHEEL_REV   1064.0f /* 左输出轮完整一圈的实测四倍频计数。 */
+#define RIGHT_COUNTS_PER_WHEEL_REV  1064.0f /* 右输出轮完整一圈的实测四倍频计数。 */
 #define WHEEL_TRACK_CM              14.0f /* 2026-11-02 用户更新两轮中心间距，单位 cm。 */
 /* 2026-11-02 用户更新：轮轴中心距离灰度传感器中心距离为 24 cm。
  * 90° 圆弧 R=L=24 cm，路口识别后从当前位置开始规划；须 R>track/2。
@@ -292,8 +300,10 @@
 #define JUNCTION_CAPTURE_MIN_RAD       0.70f
 #define JUNCTION_EXIT_ALIGNMENT_RAD    0.15f /* Capture alone does not certify a completed 90-degree turn. */
 /* ±90° 动作的轮轴接近距离：节点由 8 路杆最外通道先看到（半跨约 3.85 cm），
- * 确认后还要滑行，因而不宜用满 24 cm。该值与仿真器 TURN_PIVOT_APPROACH_CM 同步。 */
-#define TURN_PIVOT_APPROACH_CM         17.0f
+ * 确认后还要滑行，因而不宜用满 24 cm。该值与仿真器 TURN_PIVOT_APPROACH_CM 同步。
+ * 2026-11-08 用户实测：从灰度确认路口到真正起转走了约 17 cm，偏迟；要求“检测到
+ * 路口再走 10 cm 就起转”，故 17 → 10（是一条可直接微调的旋钮：回到 17 即恢复旧行为）。 */
+#define TURN_PIVOT_APPROACH_CM         10.0f
 /* 滚动转弯（2026-11-08 原型）：90° 普通转角改为一条与两段相切的圆弧，
  * 内轮不再刹到 0：外轮 v*(1+track/2R)、内轮 v*(1-track/2R)。
  * 出弯切点 X = 角点 + R*出弯方向，出弯控制在到达切点前
@@ -451,6 +461,10 @@
 #define ROUTE_START_HEADING_RAD (-1.570796327f) /* track frame: 0=+x east, +pi/2=+y south */
 #define ROUTE_WAYPOINT_MARGIN_CM 5.0f
 #define ROUTE_WAYPOINT_CONFIRM_CM 2.5f /* bar-to-corner radius that confirms a row */
+/* 2026-11-08：位姿“已过角点”的最大滞后。超过该值说明位姿与表格不再一致（例如
+ * 上电后旋转过车体、或表内该行段长为 0 导致 waypoint 退化），此时必须由灰度节点
+ * 决定，禁止在 d≈0 就把第一行动作交出去（现场表现：一按 START 就左转）。 */
+#define ROUTE_WAYPOINT_MAX_PASSED_LAG_CM 30.0f
 #define ROUTE_WAYPOINT_FALLBACK_CM 18.0f /* odometry overrun that still hands the row over */
 #define ROUTE_WAYPOINT_RING_CONFIRM_CM 6.0f /* ring vertex: axle, not the look-ahead bar */
 #define ROUTE_WAYPOINT_GATE_CM 12.0f /* grey node must be this close to the row corner */

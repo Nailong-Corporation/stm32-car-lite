@@ -162,6 +162,11 @@ typedef struct {
     HeadingSource heading_source;
     HeadingFallbackReason heading_fallback_reason;
     uint32_t heading_fallback_ms; /* Sticky until line_follow_init / MCU reset. */
+    /* 2026-11-08 START 时对齐 IMU 相对航向的零点：位姿导航假设「START 瞬间车头朝向
+     * 赛道起点航向、里程位姿为零」。上电后被搬动/旋转过的车体会让相对航向不为 0，
+     * 旧换算 world = h − π/2 会把本行 waypoint 算到车后，位姿触发在 d≈0 就接受动作
+     * （现场表现为一按 START 就左转，而不是先直行）。 */
+    float imu_heading_offset_rad;
     NavigationTrace navigation_trace;
 } LineFollow;
 void line_follow_init(LineFollow *follow, OdometryCalibration calibration,

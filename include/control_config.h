@@ -5,6 +5,10 @@
  * 转换后统一以 1 表示目标线；修改后须重新编译，可通过 -D 覆盖。 */
 #ifndef GRAY_INVERT_ENABLED
 #define GRAY_INVERT_ENABLED         0
+
+
+
+
 #endif
 #if GRAY_INVERT_ENABLED != 0 && GRAY_INVERT_ENABLED != 1
 #error "GRAY_INVERT_ENABLED must be 0 or 1"

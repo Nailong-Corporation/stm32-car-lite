@@ -424,7 +424,8 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
     bool heading_primed=f->odometry.primed;
     if (!odometry_update_with_heading(&f->odometry, counts, dt,
 #if MPU6050_ENABLED
-                                      f->heading_source == HEADING_IMU, imu_heading_rad
+                                      f->heading_source == HEADING_IMU,
+                                      imu_heading_rad - f->imu_heading_offset_rad
 #else
                                       false, 0.0f
 #endif
@@ -455,6 +456,21 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             f->start_result = LINE_START_REJECTED_ROUTE;
             return;
         }
+        /* START 是位姿原点。旧的位姿导航假设「START 时相对航向 = 0、里程位姿 = 0」，
+         * 但上电后把车搬上赛道时会转动车体，IMU 相对航向在 START 已不是 0；此时
+         * world = h − π/2 的换算把本行 waypoint 算到车后（bar_proj<0 → passed），
+         * 位姿触发在 d≈0 立刻接受动作 —— 现场表现就是一按 START 就左转、不先直行。
+         * 这里在每次 START 重新对齐：航向零点取当前 IMU 读数，里程位姿清零。 */
+#if MPU6050_ENABLED
+        f->imu_heading_offset_rad = (f->heading_source == HEADING_IMU && imu_valid &&
+                                     isfinite(imu_heading_rad)) ? imu_heading_rad : 0.0f;
+#else
+        f->imu_heading_offset_rad = 0.0f;
+#endif
+        f->odometry.heading_rad = 0.0f;
+        f->odometry.x_cm = f->odometry.y_cm = 0.0f;
+        f->odometry.sensor_x_cm = GRAY_FORWARD_OFFSET_CM;
+        f->odometry.sensor_y_cm = 0.0f;
         route_start(&f->route, f->odometry.distance_cm, now_ms);
 #endif
         f->auto_resume_count = f->auto_resume_last_ms = 0;

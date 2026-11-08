@@ -1,5 +1,47 @@
 # 项目协作约定
 
+## 2026-11-08 在线上启动就左转：位姿在 d≈0 交棒 + 航向零点未对齐（当前最新，优先级最高）
+
+- 用户报告“在线上启动就左转，而不是先直行”，要求检查并修复。现场只读 ST-Link（此前已断开，
+  本次以代码复现为主，最后恢复为未改硬件）：未复位/未烧录/未操作电机。
+- **两个独立触发条件**，都会让位姿“已过角点”在里程 d≈0 成立，直接把第 0 行的 -90° 左转交给动作层：
+  1. `src/route_table.c` 第 0 行 `segment_length_cm` 在 11:35 被手工改成 `0.0f`。段长 0 时
+     `route_start` 的 waypoint 链只加 `ROUTE_WAYPOINT_MARGIN_CM`，waypoint[0] 落在起点前 5 cm；
+     探头在车轴前 24 cm，于是 `bar_proj≈-19 ≤ 2.5` 且横偏 0 → `passed=true` → 立即 `accept_target`。
+  2. START 时相对航向不是 0：位姿换算写死 `world = h − π/2`，而上电后再把车搬上赛道会转动车体。
+     搬动前后车头差接近 180° 时，位姿把第一行 corner 判到车后（`lateral` 也小），同样 d=0 交棒。
+     （旧实现主机复现：START 后立刻 `ROUTE_EXECUTING`/`LINE_JUNCTION`、里程 0.00 cm。）
+- 修复（`pio run` SUCCESS，Flash 51056 B / RAM 10888 B；**未烧录**）：
+  - `src/line_follow.c`/`include/line_follow.h`：新增 `imu_heading_offset_rad`。每次接受 START 时
+    把 IMU 相对航向对齐到 0、里程位姿 x/y/heading 清零，并把该偏移从后续 IMU 航向中减去；
+    START 由此成为真正的位姿原点（`START` 前搬车/转车不再污染导航）。
+  - `src/route.c`：`segment_length_cm==0` 的行**禁止位姿交棒**，也不再套用角点灰度闸门
+    （退化为“只按灰度节点计数”，与“距离 0 忽略距离”的既有语义一致）；
+    “已过角点”新增 `ROUTE_WAYPOINT_MAX_PASSED_LAG_CM=30 cm` 滞后上限，位姿错位时不会把
+    几十厘米以外的角点判成已过。
+  - `src/route_table.c`：第 0 行段长从误改的 `0.0f` 恢复为 `100.0f`（第 2 行保留用户的 70 cm）。
+- 回归：新增 `test/test_start_pose_realign.c`（4 组上电航向 0/3.0/π/-2.0 + 段长 0 行，共 5 组），
+  旧实现（HEAD 的 `route.c`/`line_follow.c`）在航向组和 0 段长组均失败，修复后全 PASS；
+  `test/test_imu_heading.c` 基准航向由写死 4.0 rad 改为 START 后的 0-based 当前航向。
+  主机套件跑到既有红测为止：`test_motor_hal`（电机极性 `MOTOR_LEFT_IN1` 夹具未随 2026-11-09 极性反转更新）、
+  `test_floor_seam`（纯 gray_sensor 掩码夹具）、`test_route_schemes`（期望总长 480 cm 对应已提交表，
+  与用户 WIP 表 100/220/70/220 不一致）——三项均与本次改动无关，属既有红测。
+- 边界：未上板验证。烧录后若仍出现“启动即转”，先看 `route.state` 是否 START 后立刻
+  `ROUTE_EXECUTING`，再看 `pose_gap_bar_cm`（应≈81 cm）与 `imu_heading_offset_rad` 是否等于 START 时的相对航向。
+
+### 追加（同日 12:0x）：起转延迟 17 → 10 cm
+
+- 用户要求“灰度检测到路口后走 10 cm 就起转”，反馈当前偏迟。板上只读实测（本次 dump 与本地 ELF
+  逐字节一致，即含上面 START 修复的固件）：第 0 行左转的 `turn_trace` 显示动作开始 `entry_cm=95.42`、
+  起转（0/28 cm/s 枢轴）≈95.4、`turn_rad` 到 −1.51 rad（90°）在 108.6 cm，CLEARING 在 107.8 cm；
+  该段全程 `mask=0`（枢轴期间灰度没看到线，纯位姿/航向完成），之后在 157.6 cm 丢线停车
+  （`LINE_STOP_LOST`，路径已推进到第 1 行）。
+- 即“灰度确认路口 → 起转”= `TURN_PIVOT_APPROACH_CM` = **17 cm**，与用户“10 cm 更合适”的差距一致。
+- 改动：`include/motion_config.h` `TURN_PIVOT_APPROACH_CM` 17 → **10**（单旋钮，回到 17 即恢复旧行为）。
+  `pio run` SUCCESS（Flash 51056 B / RAM 10888 B），未烧录。**仿真器同名常量需同步改 10 才保持 C/TS parity。**
+- 边界：起转点因此比原来早约 7 cm（车轴 ≈88 cm，距 (0,0) 约 22 cm），90° 转完也会早约 7 cm；
+  若出现出口线捕获变差/丢线，把该值回调到 14–17 之间即可，不要改弯道其它门限。
+
 ## 2026-11-08 黑线无法启动：控制周期计时误锁故障（当前最新，启动/计时规则以本条为准）
 
 - 用户报告“小车在黑线上无法启动，ST-Link 已连接”：按启动键完全没反应（电机不响不动），

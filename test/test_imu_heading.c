@@ -25,14 +25,17 @@ static void test_turn_fallback(void)
             }
             assert(f.command.enabled && f.heading_source==HEADING_IMU);
             f.route.state=ROUTE_EXECUTING;f.route.phase_ms=now;
-            f.route.entry_heading=f.route.action_start_heading=4.0f-sign*.8f;
+            /* 2026-11-08：START 会把航向零点对齐到当时的 IMU 读数（imu_heading_offset_rad），
+             * 所以这里的基准航向取 0-based 的当前里程航向，不再写死原始 IMU 的 4.0 rad。 */
+            const float heading_at_start=f.odometry.heading_rad;
+            f.route.entry_heading=f.route.action_start_heading=heading_at_start-sign*.8f;
             f.route.entry_cm=f.odometry.distance_cm;
             /* Include the failed sample's encoder increment, without resetting yaw. */
             c.left-=(mirror?2:4);c.right+=(mirror?4:2);now+=5;
             line_follow_update_heading(&f,blank,c,now,.005f,false,invalid!=0,invalid?NAN:0.0f);
             assert(f.state!=LINE_STOPPED && f.heading_source==HEADING_ENCODER);
             assert(f.heading_fallback_reason==HEADING_FALLBACK_DATA && f.heading_fallback_ms==now);
-            float expected=4.0f+sign*2*f.odometry.left_cm_per_count/geometry.track_cm*ODOMETRY_HEADING_SCALE;
+            float expected=heading_at_start+sign*2*f.odometry.left_cm_per_count/geometry.track_cm*ODOMETRY_HEADING_SCALE;
             assert(fabsf(f.odometry.heading_rad-expected)<.00001f);
             assert(f.route.index==0 && f.route.state==ROUTE_EXECUTING);
             uint32_t fallback_ms=now;
