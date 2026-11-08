@@ -16,6 +16,9 @@ run_optional() {
 }
 # Control-cycle timing guard: one over-budget cycle must not latch a fault (2026-11-08).
 sh "$project_dir/test/run_timing_guard_tests.sh"
+# 2026-11-08 field fix: on pose-mode straights the grey position PID owns the
+# steering (the gyro/pose only damps yaw and holds through grey loss).
+sh "$project_dir/test/run_straight_gray_steer_tests.sh"
 # Production pose navigation must not invent ordinary nodes or unlock a symbol early.
 run_optional "$project_dir/test/run_pose_node_authorization_tests.sh"
 run_optional "$project_dir/test/run_turn_angle_exit_tests.sh"

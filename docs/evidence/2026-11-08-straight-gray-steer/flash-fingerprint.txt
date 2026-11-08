@@ -1,0 +1,16 @@
+CMSIS-DAP 只读读取记录（2026-11-08 18:36，修复前）
+=====================================================
+
+探针：CMSIS-DAPv2, VID:PID=0x0d28:0x0204, serial=CH570RF0002, SWD, 1000 kHz
+目标：Cortex-M3 r1p1 (STM32F103C8), DPIDR=0x1ba01477
+操作：openocd `halt` → 读 flash/SRAM → `resume`；未复位、未烧录、未写任何变量、未请求 START。
+
+固件一致性（用于确认本地 ELF 符号可解释板上 RAM）
+- 板上 flash 0x08000000 起 52224 B 全量 dump（/tmp/fw_board.bin，未归档二进制）
+- 与当时本地 `.pio/build/genericSTM32F103C8/firmware.bin`（51332 B）逐字节比较：
+  cmp 差异 0 字节；`head -c 51332 fw_board.bin | sha256` = `de3b90b295de5c01a09446ccacea58cc5e299c34b7e18eba42a8ba8f18795202`
+  与本地 firmware.bin 的 sha256 完全相同；板上剩余尾部为 0xFF 填充。
+- 结论：板上运行的就是读取时刻的本地构建（修复前），gdb 用该 ELF 读到的结构体可直接解释。
+
+含义：本次现场状态来自“灰度 PID 被位姿航向顶替”的旧控制律；修复后本地构建已不同，
+尚未烧录（flash 51080 B / RAM 10888 B）。

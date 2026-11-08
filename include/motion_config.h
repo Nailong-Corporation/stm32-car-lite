@@ -256,6 +256,9 @@
 #define REVERSE_BRAKE_KP              4.0f /* 超速差映射到反向PWM，非倒车目标。 */
 #define REVERSE_BRAKE_MAX_PWM        60.0f /* 255标尺下的反向指令上限。 */
 
+/* 正常巡线外轮目标最多领先较快实测轮速 10 cm/s：两轮一起欠速时降低共同
+ * 目标，保留灰度 PID 的半差，不再靠单独砍内轮来补偿。仍为待实车标定初值。 */
+#define TRACKING_SPEED_LEAD_CM_S     10.0f
 #define TARGET_RISE_CM_S2           160.0f  /* 恢复/切段加速斜率，单位 cm/s²；6→40 目标约 0.213 s，START 仍受 1 s 包络。 */
 #define LINE_FOLLOW_SPEED_CM_S        50.0f /* 编码器仅巡线时的基础速度；路径模式改用表中 cruise_speed。 */
 
@@ -472,10 +475,15 @@
 #define ROUTE_WAYPOINT_EXIT_ANGLE_RAD 0.12f /* looser hand-off covers a faster pivot's residual */
 #define ROUTE_WAYPOINT_SLOW_CM 30.0f /* baseline pre-corner braking window */
 #define ROUTE_CLEAR_POSE_CM 2.0f /* pose-mode clearance travel before the next row */
-#define JUNCTION_POSE_GRAY_SPREAD 4.0f /* grey position (~0.55 cm/unit) vs pose cross-track */
+#define JUNCTION_POSE_GRAY_SPREAD 4.0f /* 保留常量；2026-11-08 起位姿不再否决窄线（见 gray_plausible）。 */
 #define JUNCTION_CROSS_KP 2.0f /* (cm/s) differential per cm of pose cross-track */
 #define POSE_PURSUIT_LOOKAHEAD_CM 30.0f
-#define POSE_GRAY_TRIM 0.25f
+#define POSE_GRAY_TRIM 0.25f /* 遗留常量：直行段已改由灰度位置 PID 主导，位姿不再按此权重微调。 */
+/* 直行段横摆阻尼：只把实测角速度压回 0，抑制差速抖动；横向偏差由灰度 PID 决定。
+ * 2026-11-08 现场问题即“航向保持顶替了灰度 PID”，不要再用航向误差产生转向指令。 */
+#ifndef STRAIGHT_YAW_DAMPING
+#define STRAIGHT_YAW_DAMPING 1.2f /* (cm/s)/(rad/s)，输出轮速半差 */
+#endif
 /* Hexagon ring geometry: regular hexagon, side 35 cm, right vertex (345,165).
  * Pose polygon: entry turn 30 deg at V0, five 60 deg vertices, exit turn 30 deg. */
 #define HEXAGON_CENTER_X_CM 310.0f

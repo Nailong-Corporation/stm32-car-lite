@@ -225,14 +225,22 @@ static void outer_targets(LineFollow *f, float outer, float correction, float dt
 {
     float requested_outer = outer;
     outer=next_outer(f,outer,dt);
+    if(f->state==LINE_TRACKING) {
+        float measured=fmaxf(0.0f,fmaxf(f->odometry.left_speed_cm_s,
+                                      f->odometry.right_speed_cm_s));
+        outer=fminf(outer,measured+TRACKING_SPEED_LEAD_CM_S);
+    }
     if (outer >= requested_outer) f->exit_accelerating = false;
     correction=fmaxf(-outer*.5f,fminf(outer*.5f,correction));
     float mean=outer-fabsf(correction);
     f->left_target_cm_s=mean+correction;
     f->right_target_cm_s=mean-correction;
-    /* 外轮目标120而实测仅90时，内轮96也会饱和，两轮实际等速导致PID无效。
-     * 保留外轮目标，以实测外轮×请求内外轮比限制内轮，零修正不触发。 */
-    if(fabsf(correction)>=STEERING_FEEDBACK_MIN_HALF_CM_S && outer>0) {
+    /* Tracking must preserve the grey PID/yaw half-difference: common wheel
+     * lag must not become a large steering demand that swaps at zero error.
+     * Retain the existing manoeuvre compensation only while route/hold owns
+     * steering; its turn/exit behaviour is calibrated independently. */
+    if(f->state!=LINE_TRACKING &&
+       fabsf(correction)>=STEERING_FEEDBACK_MIN_HALF_CM_S && outer>0) {
         float measured=correction>0?f->odometry.left_speed_cm_s:f->odometry.right_speed_cm_s;
         float inner=correction>0?f->right_target_cm_s:f->left_target_cm_s;
         if(measured>=STEERING_FEEDBACK_MIN_CM_S && measured<outer) {
@@ -758,20 +766,22 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
 #if PRESET_ROUTE_ENABLED
     if(f->route.pose_mode && f->route.pose_cross_valid &&
        f->route.state==ROUTE_FOLLOW && step.action!=HEXAGON) {
-        /* Unified pose path-following: the car is on a known straight segment
-         * between two table corners, so track that line directly. The 8-channel
-         * reading trims the cross-track estimate only while it agrees with the
-         * pose; this survives printed symbols, dead-end short legs and the
-         * 24 cm look-ahead leaving the wire at a corner. */
+        /* 2026-11-08 现场修复：直行段的横向纠偏必须由灰度位置 PID 主导。
+         * 旧实现把“位姿线段”当成控制对象，灰度仅以 POSE_GRAY_TRIM=25% 的权重
+         * 微调横偏——position=3 只能产生约 0.16 cm/s 的轮速半差，等于不纠偏；
+         * 车按 IMU 航向直行，线一弯或位姿一漂就整段走偏，最后丢线进 GAP_HOLD
+         * 原地打转（现场 route_index=0、pose_cross≈-16.5 cm、mask=0x04）。
+         * 现在：灰度可见（单条窄线）→ 正常位置 PID 转向；位姿/航向只在灰度
+         * 不可用（丢线、宽线/多区域、印刷图形）时保持线段方向与横偏回线。
+         * 陀螺仪只做横摆阻尼抑制抖动，不再作为直行转向指令。 */
         bool trusted=gray_plausible(f,obs);
         bool usable=trusted && narrow;
-        float cross=f->route.pose_cross_cm;
         if(usable) {
-            cross=(1.0f-POSE_GRAY_TRIM)*cross+POSE_GRAY_TRIM*(-obs.position*0.55f);
             if(stable) {
                 f->have_reliable=true;f->last_reliable_ms=now_ms;
                 f->reliable_position=obs.position;
             }
+            if(f->abnormal) { pid_reset(&f->pid); speed_control_reset(&f->speed); }
             f->abnormal=false;
         } else if(!f->abnormal && fabsf(f->route.pose_cross_cm)>ROUTE_WAYPOINT_GATE_CM) {
             /* The pose itself says the car is off the segment: from here the
@@ -779,17 +789,35 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
              * trusting the path follower. */
             f->abnormal=true;f->abnormal_origin_cm=f->odometry.distance_cm;
         }
-        float desired=f->route.pose_seg_heading_rad+atan2f(-cross,POSE_PURSUIT_LOOKAHEAD_CM);
-        float corr=HEADING_KP_CM_S_PER_RAD*atan2f(sinf(desired-f->odometry.heading_rad),
-                                                  cosf(desired-f->odometry.heading_rad));
-        /* 滚动转弯刚交出时差速仍在回落，按实测横摆角速度押制漂移。 */
-        if(f->route.arc_just_exited || f->route.state==ROUTE_CLEARING)
-            corr-=CORNER_ARC_EXIT_DAMPING*f->turn_yaw_rate_rad_s;
-        float cap=.5f*fmaxf(base_speed,1.0f);
-        corr=fmaxf(-cap,fminf(cap,corr));
-        f->state=usable?LINE_TRACKING:LINE_GAP_HOLD;
-        pid_reset(&f->pid);
-        outer_targets(f,base_speed,corr,dt);
+        if(usable) {
+            float base=base_speed*(1.0f-POSITION_CURVE_SLOWDOWN*fabsf(obs.position)/7.0f);
+            float next=next_outer(f,base,dt);
+            float correction;
+            if(!pid_update(&f->pid,obs.position,dt,.5f*next,&correction)) {
+                line_follow_stop(f,LINE_STOP_FAULT);return;
+            }
+            /* 横摆阻尼只用实测角速度压抖动；横向偏差永远由灰度 PID 决定。 */
+            correction-=(f->route.arc_just_exited||f->route.state==ROUTE_CLEARING)
+                ?CORNER_ARC_EXIT_DAMPING*f->turn_yaw_rate_rad_s
+                :STRAIGHT_YAW_DAMPING*f->turn_yaw_rate_rad_s;
+            f->state=LINE_TRACKING;
+            outer_targets(f,base,correction,dt);
+        } else {
+            /* 灰度不可用：按位姿线段方向保持，并用横偏把车拉回该线段
+             * （印刷图形遮线、窄线丢线的有界窗口内）。 */
+            float cross=f->route.pose_cross_cm;
+            float desired=f->route.pose_seg_heading_rad+atan2f(-cross,POSE_PURSUIT_LOOKAHEAD_CM);
+            float corr=HEADING_KP_CM_S_PER_RAD*atan2f(sinf(desired-f->odometry.heading_rad),
+                                                      cosf(desired-f->odometry.heading_rad));
+            /* 滚动转弯刚交出时差速仍在回落，按实测横摆角速度押制漂移。 */
+            if(f->route.arc_just_exited || f->route.state==ROUTE_CLEARING)
+                corr-=CORNER_ARC_EXIT_DAMPING*f->turn_yaw_rate_rad_s;
+            float cap=.5f*fmaxf(base_speed,1.0f);
+            corr=fmaxf(-cap,fminf(cap,corr));
+            f->state=LINE_GAP_HOLD;
+            pid_reset(&f->pid);
+            outer_targets(f,base_speed,corr,dt);
+        }
     } else if(f->route.state==ROUTE_CANDIDATE &&
        !route_target_ready(&f->route,f->odometry.distance_cm,true)) {
         /* Intermediate graphics are nodes to pass, not a reason to slow down.
@@ -1158,18 +1186,21 @@ void line_follow_update_heading(LineFollow *f, GrayObservation obs, EncoderCount
 #endif
 }
 
-/* A grey reading is trusted only when its lateral offset agrees with the pose's
- * offset from the active segment line (+-4 weight units, ~2.2 cm). A printed
- * transistor branch or resistor arm reads like a line but sits where the pose
- * says the car is centred, so it is rejected and the pose takes over. */
+/* 灰度是否可信（决定直行段由位置 PID 纠偏还是按位姿保持）。
+ * 2026-11-08 现场：位姿横偏已漂到 ≈-16.5 cm 时，旧实现仍用“位姿期望位置”否决
+ * mask=0x04 的真实线，于是车按航向直行、对身边的线视而不见，越走越偏直到停车。
+ * 因此把否决权限制为“位姿自己说仍在线段上”的情况：
+ *  - 居中窄线本身无歧义（快速枢轴后位姿可能差几厘米），直接可信；
+ *  - 位姿横偏超过 ROUTE_WAYPOINT_GATE_CM：先怀疑位姿漂移，不再否决灰度；
+ *  - 位姿说自己在线段上，而这条窄线与位姿对不上：更可能是 24 cm 前视探头
+ *    提前压到另一条真实导线（环岛斜边）或印刷笔画，交给位姿保持。 */
 static LINE_FOLLOW_MAYBE_UNUSED inline bool gray_plausible(LineFollow *f,GrayObservation obs)
 {
 #if PRESET_ROUTE_ENABLED
     if(!f->route.pose_mode || !f->route.pose_cross_valid) return true;
-    /* A centred narrow line is unambiguous: after a fast pivot the pose can be
-     * several cm off, and rejecting this reading would leave the car without
-     * the very line it needs to recover on. */
-    if(route_is_narrow_line(obs) && fabsf(obs.position)<=JUNCTION_CENTER_LIMIT) return true;
+    if(!route_is_narrow_line(obs)) return false;
+    if(fabsf(obs.position)<=JUNCTION_CENTER_LIMIT) return true;
+    if(fabsf(f->route.pose_cross_cm)>ROUTE_WAYPOINT_GATE_CM) return true;
     float expected=-f->route.pose_cross_cm/0.55f;
     return fabsf(obs.position-expected)<=JUNCTION_POSE_GRAY_SPREAD;
 #else

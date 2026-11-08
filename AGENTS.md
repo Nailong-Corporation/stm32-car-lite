@@ -1,5 +1,93 @@
 # 项目协作约定
 
+## 2026-11-08 黑线晃动：正常巡线混速突变修复（当前最新）
+
+- 用户实测黑线晃动严重。本轮只改软件并运行主机/仿真/构建，未访问目标、未烧录、未操作电机，未取得本次RAM；不能认定实车根因已被现场证据确认。
+- 确定代码机制：`outer_targets` 的内轮二次限速把共同欠速放大为差速。目标160、两轮反馈19.6155、position=+1时，原混速器目标160/18.929（差141.071）；灰度左右切换会交替砍轮。新回归在仅恢复原混速器的临时C副本上失败，当前实现PASS。
+- 正常 `LINE_TRACKING` 绕过这层单轮补偿，保持位置PID+角速度阻尼的半差；共同欠速改由 `TRACKING_SPEED_LEAD_CM_S=10` 限制外轮共同目标，最多领先较快实测轮速10 cm/s（未实车标定初值）。非TRACKING动作/保持策略保留。不要只删除补偿而不加共同速度约束：中间版本使仿真方案1 idx4 EXIT_LOST；最终约束版恢复整圈。
+- C/TS已同步、仿真dist已重建。定向ASan/UBSan回归381项PASS；仿真套件PASS；七组parity全部FINISHED（含之前失败的5/6），方案1约74.0 s、27/27元件。主机聚合仍被既有motor HAL极性断言阻断，不宣称全绿。构建与证据见 `docs/evidence/2026-11-08-black-line-oscillation/README.md`。
+- 仍需实车复测目标差、实测差与横摆；若两轮欠速，预期共同目标随实测下降，而非一轮目标骤降。位姿丢线分支的abnormal门禁/单帧恢复问题另记证据目录，本轮未混入修复。
+
+## 2026-11-08 21:2x DAP 被残留 openocd 占用：已结束，以后按 tools/free_dap.sh 处理（当前最新）
+
+- 现象：用户报“DAP 端口被占用”。排查发现 **pid 3713 的 `openocd -f interface/cmsis-dap.cfg
+  -f target/stm32f1x.cfg -c adapter speed 5000 -c init` 是 18:37 起的孤儿**（PPID=1，已挂
+  2 h 44 min），独占 CMSIS-DAPv2 `CH570RF0002`（0x0d28:0x0204）并监听 3333/4444/6666，
+  stdout/stderr 都重定向到 `/private/tmp/ocd.log`（已涨到 **272 MB**）。
+- 处理：`kill -TERM 3713` 后进程立即退出，三个端口全部释放；随后用“只开 adapter、不带 target cfg”
+  的 `openocd -f interface/cmsis-dap.cfg -c "transport select swd" -c "adapter speed 1000"
+  -c init -c shutdown` 验证输出 `CMSIS-DAP: Interface ready`（serial 仍为 CH570RF0002），
+  探针可正常独占打开。**本次未连接 target、未 halt、未复位、未烧录、未操作电机**，只结束主机端进程。
+- 以后统一用 `sh tools/free_dap.sh`（默认=列表→结束→验证；`--dry-run` 只列不杀；`--check` 只验证探针）：
+  ① `lsof -nP -iTCP:3333 -iTCP:4444 -iTCP:6666 -sTCP:LISTEN` 看端口，`ps -Ao pid,ppid,etime,command
+  | grep -E 'openocd|pyocd'` 看进程（PPID=1 即上次会话的残留）；
+  ② 孤儿或调试器关窗后残留的 openocd/pyocd 先 `kill -TERM`，3 s 仍在再 `kill -KILL`；
+  ③ 端口释放后用上面的 adapter-only 命令确认探针能打开（这一步不碰目标芯片）。
+- 关键规则：**CMSIS-DAP 是 USB HID/libusb 设备，`lsof` 看不到“设备被占用”**，占用者一定体现为持有
+  3333/4444/6666 的 openocd 进程；所以不要一上来就拔插 USB。若端口全空但仍报 `open failed`/
+  `unable to open`，才是 USB 层或别的用户态进程（pyocd、VS Code Cortex-Debug/IDE 内置调试器、
+  后台 gdb）在占用：先 `--dry-run` 看清单再决定。
+- 预防：openocd 一律前台或受管后台运行，结束时 `-c shutdown`（或 telnet 4444 里 `shutdown`）退出；
+  **不要 `nohup openocd … > /tmp/ocd.log &` 后不管**（本例留下 272 MB 日志 + 孤儿进程）。
+  `pio debug`/gdb 会话结束后确认 `ps` 里没有残留 openocd；端口约定 3333=gdb、4444=telnet、6666=tcl。
+- 工具实测：`sh tools/free_dap.sh --check` 通过（探针 ready）；注入一个 `nc -l 3333` 假占用者后，
+  `--dry-run` 只列不杀、kill 模式结束后端口释放且探针验证通过。
+
+## 2026-11-08 直行不纠偏：灰度 PID 被位姿航向顶替（优先级最高）
+
+- 用户报告“直行时线偏离了也不纠偏；前面设置陀螺仪保持行驶方向只是防止抖动，不代表不用灰度 PID”，
+  并要求读取 CMSIS-DAP。本次只读现场（CMSIS-DAPv2 `CH570RF0002`，1 MHz SWD，halt→读→resume）：
+  未复位、未烧录、未写变量、未操作电机。板上 flash 前 51332 B 与读取时刻本地 `firmware.bin`
+  逐字节相同（sha256 `de3b90b2…`），故用本地 ELF 解释 RAM 可信。**固件当前未烧录修复。**
+- 现场（修复前）：`state=LINE_STOPPED`、`stop_reason=LINE_STOP_LOST`、`route=FOLOW/index 0`、
+  `pose_mode=1`、**`pose_cross_cm=-16.52`**、`pose_gap_bar_cm=60.14`；`stop_snapshot` 为
+  `state_before_stop=LINE_GAP_HOLD`、`mask=0x04 position=-3`、`base=10`、`left/right target=20/0`、
+  `left/right speed≈19.3/0`、`reliable_age=2000 ms`；`navigation_trace` 最后 128 周期（640 ms）
+  全程 `mask=0x04`、左轮 ≈21 cm/s 右轮 ≈0、原地打转后丢线停车。
+- 根因：位姿直行分支把“位姿线段”当控制对象，灰度只按 `POSE_GRAY_TRIM=0.25` 微调横偏，
+  `position=3` 仅产生 **±0.16 cm/s** 轮速半差（≈不纠偏），转向实际由 IMU 航向决定；
+  `gray_plausible()` 又用位姿横偏否决灰度，位姿一漂就把可见窄线判成“不可信”，
+  车按航向直行直到丢线，随后 `GAP_HOLD` 只剩位姿横偏项饱和成 `20/0`。
+- 修复（`pio run` SUCCESS，Flash 51080 B / RAM 10888 B；**未烧录**）：
+  - `src/line_follow.c` 位姿直行分支一分为二：灰度可见（单条窄线）→ 与“仅巡线”相同的
+    位置 PID（`pid_update(position, dt, 0.5*next_outer)`）；灰度不可用（丢线/宽线/多区域/印刷图形）
+    → 保留位姿线段保持 + 横偏回线。两条分支都只用实测横摆角速度做阻尼：
+    出弯/离口用 `CORNER_ARC_EXIT_DAMPING`，其它直行用新增 `STRAIGHT_YAW_DAMPING=1.2`。
+    从异常恢复时复位位置 PID 与速度控制器。
+  - `gray_plausible()` 收紧否决权（第一次改成“窄线一律可信”后仿真暴露环岛问题，故保留闸门）：
+    非窄线 → 不可信；居中窄线 → 可信；**位姿自身横偏 > `ROUTE_WAYPOINT_GATE_CM`(12 cm) → 可信**
+    （现场故障即此：位姿漂到 -16.5 cm 还在否决 mask=0x04 的真线）；位姿仍在线段上且窄线与位姿
+    对不上 → 不可信，按位姿保持。
+  - `include/motion_config.h` 新增 `STRAIGHT_YAW_DAMPING`；`POSE_GRAY_TRIM`、
+    `JUNCTION_POSE_GRAY_SPREAD` 标注遗留（不再参与转向）。
+  - 回归 `test/test_straight_gray_steer.c` + `run_straight_gray_steer_tests.sh`（43 项，ASan/UBSan，
+    已接入 `run_host_tests.sh`）：直行 position=±3 的半差 ≥3 cm/s 且符号正确、居中后收敛；
+    位姿横偏 >12 cm 时窄线仍 `LINE_TRACKING` 并纠偏；完全丢线才保持航向。
+    旧实现（HEAD 的 `line_follow.c`）在该测试第 1 组即失败（0.33 < 3），修复后 PASS。
+  - 主机套件跑到既有红测 `test_motor_hal`（`MOTOR_LEFT_IN1` 夹具未随 2026-11-09 极性反转更新）为止，
+    新增套件在第 2 行 PASS，其余 line_follow/route/pose 用例全 PASS；`pio run` SUCCESS。
+- 仿真器同步（sim-parity 执行，`/Users/zhendong/Documents/stm32car_simulator`，2 文件 +91/−32）：
+  `src/sim/line_follow.ts` 直行分支 1:1 镜像 + 新增 `STRAIGHT_YAW_DAMPING=1.2`；
+  `grayPlausible()` 同规则。`npx tsc --noEmit` 通过；**`node tests/run.mjs` 52 PASS 全绿**
+  （`full_lap`：方案 1 在 P(-2.4,136.3) 完赛 76.7 s、27/27 元件；`hexagon_entry` PASS）。
+  `node tests/firmware_parity.mjs` 的 C/TS 锁步数值完全一致（FSM 事件序列相同、每帧 |Δ目标| 均值
+  ≤1.6e-3 cm/s、无 ≥6 cm/s 帧），但**“七组都要跑完”的合同对方案 5/6 失败**：5 在 Q13 出弯
+  `ROUTE_FAILED/11`（220 cm/s 巡航，40.6 s），6 在 idx 21/27 `LINE_STOP_LOST`（54.8 s，(366,162)）。
+  方案 1–4、7 仍完赛。原因是 5/6 的 220 cm/s 巡航原本靠“位姿线段”追线，位置 PID 在 220 cm/s 的
+  纠偏权限（`POSITION_KP=1.8` cm/s per 权重）只够 160 cm/s 以内；恢复灰度控向后的代价是方案 1 从
+  66.4 s 变 76.7 s。**未调参**：若要救快速组，应做“灰度增益随速度缩放”或重新标 5/6 速度，不要
+  回退成位姿控向。**用户 2026-11-08 决定：先保留现状**——5/6 暂不修，等实车把 1–4 跑通再处理；
+  不要为了 parity 全绿而回退灰度控向或放宽 parity 的 finish 合同。
+  仿真器 `dist/` 纳入版本库，已 `npm run build` 重建（浏览器版同步为新控制律）。
+  另：直行居中变好后，方案 1 的印刷 **R3** 笔画被判成节点（(55.6,37.3) CANDIDATE → 计数 1→2），
+  每圈多一次计数与 ~2.5 s；这是“居中窄线可信”的已知副作用，待给元件窗口加窄笔画判据。
+- 边界：未上板验证。上板后直行仍偏，先读 `follow.state`（应为 `LINE_TRACKING` 而非 `GAP_HOLD`）、
+  `follow.observation.position` 与 `left/right_target_cm_s` 差值（position=±3 时约 8–12 cm/s）。
+  `STRAIGHT_YAW_DAMPING` 为未标定初值（抖动未消可试 1.5–2.5，摆振则降到 0.8）。
+  位姿不再否决窄线后，若某印刷元件只遮出 1–3 路窄笔画，PID 可能短暂跟随笔画；
+  出现“过图形被带偏”应给元件窗口加窄笔画判据，不要再让位姿否决灰度。
+- 证据：`docs/evidence/2026-11-08-straight-gray-steer/`（现场 dump、解码、回归、构建记录）。
+
 ## 2026-11-08 在线上启动就左转：位姿在 d≈0 交棒 + 航向零点未对齐（当前最新，优先级最高）
 
 - 用户报告“在线上启动就左转，而不是先直行”，要求检查并修复。现场只读 ST-Link（此前已断开，
