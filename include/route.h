@@ -123,6 +123,10 @@ typedef struct {
     bool turn_capturing, lap_boundary; /* 出口线捕获 / 非末轮 STOP 的闭合动作。 */
     bool capture_line_seen, line_exit_confirmed;
     uint8_t capture_line_samples;
+    /* Compatibility flag for fixtures written against the post-2026-11-08
+     * strict-exit build.  The restored (full-lap) exit contract never sets it;
+     * those fixtures are gated behind ROUTE_NEW_ALGO_TESTS. */
+    bool turn_exit_search;
     uint32_t capture_line_ms;
     float capture_line_cm;
     float line_exit_heading_rad;

@@ -1,11 +1,24 @@
 #!/usr/bin/env python3
 """Generate C and bundled TS tables from geometric lengths, subtracting 5 cm once."""
 import json
+import os
 from pathlib import Path
 import sys
 
 root = Path(__file__).resolve().parent.parent
-simulator = root.parents[2] / 'stm32car_simulator'
+# The checkout may live in a git worktree outside Documents/PlatformIO, so the
+# old relative parents[2] lookup is not reliable. Prefer an explicit override,
+# then the documented sibling location, then the historical path.
+_candidates = [
+    os.environ.get('STM32_SIM_DIR'),
+    str(root.parents[1] / 'Documents' / 'stm32car_simulator'),
+    str(root.parents[2] / 'stm32car_simulator'),
+    str(Path.home() / 'Documents' / 'stm32car_simulator'),
+]
+simulator = next((Path(p) for p in _candidates if p and (Path(p) / 'src/sim/route_parser.ts').exists()), None)
+if simulator is None:
+    raise SystemExit('simulator checkout not found; set STM32_SIM_DIR')
+
 manifest = json.loads((root / 'test/new_track_routes.json').read_text())
 margin = manifest['distance_margin_cm']
 cruise_default = int(manifest.get('cruise_speed_cm_s', 60))

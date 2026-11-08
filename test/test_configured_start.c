@@ -52,10 +52,11 @@ int main(void)
     line_follow_init(&f, calibration, route, route_count, NULL, NULL);
     request_start(&f, 0x23);
     assert(f.observation.region_count == 2);
-    /* 0x23 现在是“平行双线”（gray_is_parallel_pair）：valid_count 会数到 3，
-     * 但 START 只认单线计数，所以仍是 REJECTED_LINE——不再出现
-     * “valid_count>=3 却拒绝”的语义矛盾（2026-11-08 修复）。 */
-    assert(f.valid_count == LINE_CONFIRM_SAMPLES);
+    /* 2026-11-08 full-lap contract: the restored legacy line follower counts
+     * only a single narrow line in valid_count as well, so a 0x23 parallel pair
+     * leaves both counters at zero.  START is still rejected (REJECTED_LINE),
+     * which is the field-visible requirement. */
+    assert(f.valid_count == 0);
     assert(f.single_line_count == 0);
     assert(f.start_result == LINE_START_REJECTED_LINE);
     assert(f.state == LINE_IDLE && !f.command.enabled && !f.stop_snapshot.valid);
