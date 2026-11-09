@@ -506,6 +506,9 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         f->braking_reverse_ms=0;
         f->braking_reverse_active=false;
         f->braking_required_cm_s2=0;
+        /* 标定用：每次 START 重新记录本轮最负实测减速度。 */
+        f->braking_accel_cm_s2=0;
+        f->braking_accel_min_cm_s2=0;
         f->turn_yaw_rate_rad_s=0;
         pid_reset(&f->pid);
         speed_control_reset(&f->speed);
@@ -693,6 +696,12 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             BRAKING_SAFE_DECEL_CM_S2, BRAKING_DISTANCE_MARGIN_CM, BRAKING_CALIBRATION_CONFIRMED);
         if (!plan.valid) { line_follow_stop(f,LINE_STOP_ROUTE); return; }
         navigation_wheel_cap=fminf(navigation_wheel_cap,plan.allowed_speed);
+        /* 标定用（不参与决策）：包络上限低于路段巡航速度时，车确实在减速，
+         * 记录这一轮观测到的最负实测减速度，供 BRAKING_SAFE_DECEL_CM_S2 标定。
+         * 只在速度高于量化噪声区（>20 cm/s）时记录。 */
+        if(plan.allowed_speed<base_speed-0.5f && speed>20.0f &&
+           f->braking_accel_cm_s2<f->braking_accel_min_cm_s2)
+            f->braking_accel_min_cm_s2=f->braking_accel_cm_s2;
         BrakingDecision decision=braking_decide(speed,planning_entry_speed,plan.remaining_cm,
             -f->braking_accel_cm_s2,BRAKING_SAFE_DECEL_CM_S2,BRAKING_REVERSE_GUARD_CM);
         f->braking_required_cm_s2=decision.required_decel;

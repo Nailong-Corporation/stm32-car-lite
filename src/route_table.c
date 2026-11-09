@@ -18,7 +18,7 @@
 const RouteStep route[] = {
 #if (ROUTE_SCHEME_SELECT == 0)
     //{ 1, 50.0f, CUSTOM_TURN,  50,   -90.0f,false ,  100.0f, 0.0f}, /* 调试 0；几何 60 - 5 = 55 cm */
-    { 5, 50.0f, CUSTOM_TURN, 80,   90.0f,false ,  230.0f, 0.0f}, /* 调试 1；几何 180 - 5 = 175 cm */
+    { 5, 50.0f, CUSTOM_TURN, 80,   90.0f, true ,  230.0f, 0.0f}, /* 调试 1；几何 180 - 5 = 175 cm */
     { 3, 50.0f, CUSTOM_TURN, 80,   90.0f,false ,   70.0f, 0.0f}, /* 调试 2；几何 60 - 5 = 55 cm */
     { 7, 50.0f, RIGHT       , 80,    0.0f,false,  220.0f, 0.0f}, /* 调试 3；几何 200 - 5 = 195 cm */
     { 1, 50.0f, STOP        , 50,    0.0f, false ,  100.0f, 0.0f}, /* 调试 0；几何 60 - 5 = 55 cm */

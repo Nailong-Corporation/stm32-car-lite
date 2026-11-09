@@ -25,6 +25,9 @@ typedef struct {
     float pitch_deg, pitch_over_threshold_ms;
     float distance_cm, heading_rad, left_speed_cm_s, right_speed_cm_s;
     float left_target_cm_s, right_target_cm_s;
+    /* 制动标定用（只读诊断，不参与控制）：当前滤波减速度与本轮 START 以来的
+     * 最负实测减速度；单位 cm/s²，负值表示减速。用于标定 BRAKING_SAFE_DECEL_CM_S2。 */
+    float braking_accel_cm_s2, braking_accel_min_cm_s2;
     RouteState route_state;
     RouteFailure route_failure;
     float route_progress_cm;

@@ -122,6 +122,9 @@ typedef struct {
     bool braking_active;
     float braking_origin_cm;
     float braking_accel_cm_s2, braking_previous_speed_cm_s;
+    /* 本轮 START 以来、速度包络真正在限速时观测到的最负减速度（cm/s²，负值）。
+     * 只用于标定 BRAKING_SAFE_DECEL_CM_S2，不参与任何控制决策。 */
+    float braking_accel_min_cm_s2;
     float braking_required_cm_s2;
     uint32_t braking_reverse_ms;
     bool braking_speed_primed, braking_imu_used, braking_reverse_active;

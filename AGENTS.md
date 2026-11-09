@@ -1,5 +1,66 @@
 # 项目协作约定
 
+## 2026-11-08 实测标定写回：满速 190 / a_safe 115 / 弧速 45（当前最新）
+
+- 数据来源 `car_stm32_calib` 9/9 有效：a=144.5–168.7（a≈119+0.34v）、断驱点
+  `pwm/v≈1.33`（111/81.2、150/113、186/140.5）→ 满 PWM≈190 cm/s，不是 500。
+- 改动（主工程 `include/motion_config.h`）：`VEHICLE_MAX_SPEED_CM_S` 500→**190**、
+  `SPEED_FEEDFORWARD` 随之 0.51→**1.34**、`BRAKING_SAFE_DECEL_CM_S2` 250→**115**、
+  `CORNER_ARC_SPEED_CM_S` 70→**45**、删除死常量 `CORNER_ENTRY_DECEL_CM_S2`。
+  仿真 `src/sim/config.ts` 同名常量同步，plant `MOTOR_MAX_DECEL_CM_S2` 500→**150**；
+  并把 `route_parser.ts` 内嵌的 scheme 0 夹具与 `firmware_sync.test.ts` 断言同步到
+  用户当前调试表（5/230/arc=true，4 行）。
+- 验证：`pio run` SUCCESS（Flash 51484 B / RAM 10900 B）；仿真 `node tests/run.mjs` **52 PASS**；
+  `firmware_parity.mjs` 七组全 PASS（含 5/6）；七组回放全部 FINISHED：
+  1=81.0、2=74.8、3=31.3、4=67.0、5=78.9、6=74.0、7=20.2 s；`dist/` 已重建。
+- 边界：测量时前馈还是 0.51（车只能到 141），改 1.34 后能到 160，**需满电复测 120/160 档**再定
+  cruise；满速 190 时 220/260 不可达，表内标称速度应下调。主机套件仍被既有 `test_motor_hal`
+  夹具阻断；`total_distance` 在 HEAD 基线同样失败（tracking-lead 夹具未喂计数），与本轮无关。
+- calib 工程已同步新 `motion_config.h`（`pio run` SUCCESS），下次测量用同一套速度环。
+
+## 2026-11-08 新建标定工程 car_stm32_calib（当前最新）
+
+- 用户要求在上级目录新建项目测试制动/参数；已建
+  `/Users/zhendong/Documents/PlatformIO/Projects/car_stm32_calib`。
+- 与主工程共用 `board_config.h`/`control_config.h`/`motion_config.h` 与
+  `motor.c`/`motor_command.c`/`encoder.c`/`odometry.c`/`speed_control.c`/`pid.c` 的**拷贝**；
+  只把 `main.c` 换成自动标定 FSM：80/120/160 加速 → 保持稳态 250 ms → 断驱滑行（或短路刹车）
+  → 记录 v0、里程 d → `a=v0²/(2d)` → 停稳 → 下一组。结果在 `g_calib`（magic 0xCA11B000），SWD 读。
+- 顺手修正拷贝里的 `motor_short_brake()`：TB6612 短路制动需要 IN1=IN2=1 且 PWM 满占空比，
+  原实现给 PWM=0 只是关断输出（等于滑行）。默认 `CAL_BRAKE_ENABLED=0`，硬件电流/温升未验证。
+- `pio run` SUCCESS（RAM 1412 B / Flash 18616 B）；未烧录、未连板、未操作电机。
+  用法/边界见该工程 `README.md`，`tools/read_calib.sh` 一键起停 openocd + gdb 读结果。
+- 注意：是复制而不是引用；主工程改速度环或标定常量（`SPEED_*`、`COUNTS_PER_WHEEL_REV`、
+  `ODOMETRY_DISTANCE_SCALE`、`WHEEL_TRACK_CM`）后要同步拷过去，否则测出的 a 不能直接写回。
+
+## 2026-11-08 制动标定准备：a_safe 测量字段 + P0-3 操作手册（当前最新）
+
+- 用户要求先做 P0-3（P0-1/P0-2 暂缓，P0-4 已烧录）。本轮只改**诊断**并写手册，
+  **未烧录、未读板、未操作电机，也未改 `BRAKING_SAFE_DECEL_CM_S2`**（等实测值）。
+- 代码（只加诊断，控制律与目标轮速不变）：`include/line_follow.h` 新增
+  `LineFollow.braking_accel_min_cm_s2`；`src/line_follow.c` 在 START 清零，并只在
+  “速度包络真正限速（`plan.allowed_speed < 路段cruise − 0.5`）且车速 >20 cm/s”时记录最负的
+  `braking_accel_cm_s2`；`include/main.h`/`src/main.c` 暴露
+  `g_diagnostics.braking_accel_cm_s2`、`braking_accel_min_cm_s2`。
+  `pio run` SUCCESS（Flash 51484 B / RAM 10900 B）。定向回归 `run_straight_gray_steer_tests.sh` PASS
+  （`run_turn_angle_exit_tests.sh` 仍是既有过期夹具 abort，与本改动无关）。
+- 手册：`docs/evidence/2026-11-08-braking-calibration/README.md`（方法 A 读 min、方法 B 用
+  `stop_snapshot` 的停车帧做 v²/(2d) 滑行法、取值 0.8×min、写回点、验证判据）与
+  `read-brake.gdb`。方法 B 不需要新固件，可先做。
+- **关键结论（写回前必须知道）**：`a_safe` 不只决定制动距离，还是滚弯的物理上限
+  （内轮要降 `v·track/(2R)`，降速距离 `0.538·v²/a` 必须 ≲8 cm）：
+  `v_arc ≤ sqrt(14.9·a)`。滑行实测若为 ~96 → 弧速只能 ~38，**当前 70 物理上不成立**；
+  要保 70 需 a≥330（短路/反向制动，P1-1）。仿真副本实测（未改项目文件）：
+  plant 96/a_safe 77 + arc 70 → 方案 1 第一弯外抛失败；arc 40 → 方案 1 80.3 s 完赛、方案 3 30.5 s；
+  plant 300/a_safe 250 + arc 70 → 方案 5@220 69.0 s 完赛、方案 3 28.3 s（方案 1 idx4 失败）。
+- 下一步：烧录本次诊断构建 → 跑**方案 0**（当前只有调试赛道；方法 B 滑行法不需要新固件）读
+  `braking_accel_min_cm_s2` 或 `stop_snapshot`＋终点 `distance_cm`（3 次）→ `a_safe=0.8×min`
+  写 `motion_config.h:392`，删死常量 `CORNER_ENTRY_DECEL_CM_S2`（`:329-331`），
+  同步仿真 `config.ts` 的 `BRAKING_SAFE_DECEL_CM_S2` 与 plant `MOTOR_MAX_DECEL_CM_S2`。
+- 方案 0 适配已写入手册 §3.5：该表 4 行全是枢轴（`corner_arc_enabled=false`），
+  只能测制动 a、枢轴入口门禁与 START/STOP，**不能验滚弯**；80 cm/s 的 `d→a` 对照表
+  （`a=3200/d`）与"改两行 cruise 到 160 再测"的做法都在手册里。
+
 ## 2026-11-08 黑线晃动：正常巡线混速突变修复（当前最新）
 
 - 用户实测黑线晃动严重。本轮只改软件并运行主机/仿真/构建，未访问目标、未烧录、未操作电机，未取得本次RAM；不能认定实车根因已被现场证据确认。

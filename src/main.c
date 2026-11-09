@@ -325,6 +325,8 @@ int main(void)
             g_diagnostics.right_speed_cm_s = follow.odometry.right_speed_cm_s;
             g_diagnostics.left_target_cm_s = follow.left_target_cm_s;
             g_diagnostics.right_target_cm_s = follow.right_target_cm_s;
+            g_diagnostics.braking_accel_cm_s2 = follow.braking_accel_cm_s2;
+            g_diagnostics.braking_accel_min_cm_s2 = follow.braking_accel_min_cm_s2;
             g_diagnostics.route_state = follow.route.state;
             g_diagnostics.route_failure = follow.route.failure;
             g_diagnostics.route_progress_cm = follow.odometry.distance_cm - follow.route.origin_cm;

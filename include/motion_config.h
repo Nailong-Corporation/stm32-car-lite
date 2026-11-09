@@ -168,8 +168,11 @@
  * 计数跳变上界与目标速度上限用途不同；还需实测保证相邻采样不跨过半个计数器量程。
  */
 #define ENCODER_INPUT_FILTER         6U     /* 两相输入捕获滤波配置值，不是毫秒数。 */
-/* 2026-10-30 用户信息：小车最高可能达到 5 m/s（500 cm/s），量程与目标体系按此预留。 */
-#define VEHICLE_MAX_SPEED_CM_S       500.0f /* 车辆最高可能轮速；前馈换算基准，待实测确认。 */
+/* 2026-11-08 标定实测（car_stm32_calib）：断开驱动滑行测得 PWM→稳态速度
+ * 约 1.33 (cm/s)/PWM（80 cm/s 用 110 PWM、113 用 150、140 用 186），
+ * 外推满 PWM 只有约 190 cm/s，不是 2026-10-30 假设的 500 cm/s。
+ * 前馈必须按实测增益给，否则速度环会被积分上限卡住（目标 160 只能到 140）。*/
+#define VEHICLE_MAX_SPEED_CM_S       190.0f /* 实测满 PWM 轮速（cm/s）；前馈换算基准。 */
 #define ODOMETRY_MAX_SPEED_CM_S      650.0f /* 计数合理性检查轮速上界 = 5 m/s×1.3 余量；超过按计数跳变故障。 */
 #define SPEED_FILTER_TAU_S           0.030f /* 测量轮速的一阶低通时间常数，单位 s。 */
 #define WHEEL_TARGET_MAX_CM_S        500.0f /* 单轮目标速度天花板；路径表 cruise/turn 均不得超过。 */
@@ -182,8 +185,9 @@
 #define SPEED_KI                     8.0f  /* 速度积分系数，实际积分使用 dt。 */
 #define SPEED_KD                     0.0f  /* 速度微分系数初值，当前为 0。 */
 #define SPEED_INTEGRAL_LIMIT         10.0f /* 速度误差积分的绝对值上限，积分单位为 cm。 */
-/* 2026-10-30 按 5 m/s 满量程修正：前馈 = 满 PWM 255 ÷ 500 cm/s ≈ 0.51 PWM/(cm/s)。
- * 旧值 3.0 在约 85 cm/s 即饱和，差速修正随之失效；仍为初值，需台架实测重标。 */
+/* 前馈 = 满 PWM 255 ÷ VEHICLE_MAX_SPEED_CM_S = 255/190 ≈ 1.34 PWM/(cm/s)。
+ * 2026-11-08 实测断驱点 pwm/v ≈ 1.33，与此一致；旧的 255/500=0.51 只有实际
+ * 需要的 40%，目标 160 时前馈 82 + Kp 23 + 积分上限 80 卡在 185，实测只能到 140。 */
 #define SPEED_FEEDFORWARD             (255.0f / VEHICLE_MAX_SPEED_CM_S)
 
 /* ==================== 六、编码器反馈与堵转保护 ====================
@@ -316,10 +320,12 @@
 #define CORNER_ARC_RADIUS_CM        13.0f
 #endif
 #ifndef CORNER_ARC_SPEED_CM_S
-/* 2026-11-07 实车：R=13 cm 时 70 cm/s 需要 3.8 m/s² 侧向加速度，实测车在 106 cm/s
- * 进弯根本咬不住弧线（首弯交接时残余角速度 2.1 rad/s、之后还多转约 6.7°）。
- * 先降到 60 cm/s（2.8 m/s²），配合保守弯前减速窗口。 */
-#define CORNER_ARC_SPEED_CM_S       70.0f
+/* 2026-11-08 标定：滑行减速度实测 a≈144–168 cm/s²（a≈119+0.34v）。
+ * 滚弯要求内轮在 ~8 cm 内让出 v·track/(2R)=0.538v 的速度差，
+ * 由此 v_arc ≤ sqrt(8·a/0.538) ≈ sqrt(14.9·a) ≈ 46 cm/s（a=144）。
+ * 70 cm/s 需要 a≥330，滑行做不到；取 45（仿真：45/50/55 能完赛，40 反而卡在
+ * 计数/时序边界上，60 第一弯就丢线）。要回到 70 必须先做主动制动。 */
+#define CORNER_ARC_SPEED_CM_S       45.0f
 #endif
 #ifndef CORNER_ARC_HEADING_KP
 #define CORNER_ARC_HEADING_KP       22.0f
@@ -327,11 +333,8 @@
 #ifndef CORNER_ARC_EXIT_DAMPING
 #define CORNER_ARC_EXIT_DAMPING     2.5f
 #endif
-/* 2026-11-07 实车弯前规划用保守减速度：现场 RAM 快照 braking_accel_cm_s2≈-95.8，
- * 而 BRAKING_SAFE_DECEL_CM_S2=250 只适用于仿真/反向制动车型。窗口按 v²/(2a) 计算。 */
-#ifndef CORNER_ENTRY_DECEL_CM_S2
-#define CORNER_ENTRY_DECEL_CM_S2   100.0f
-#endif
+/* 2026-11-08：旧常量 CORNER_ENTRY_DECEL_CM_S2 从未被引用（注释说用 100、代码用 250），
+ * 已删除；弯前窗口与距离包络统一使用 BRAKING_SAFE_DECEL_CM_S2。 */
 #ifndef CORNER_ARC_DIFF_SLEW_CM_S2
 #define CORNER_ARC_DIFF_SLEW_CM_S2  900.0f
 #endif
@@ -388,11 +391,13 @@
 #define BRAKING_CALIBRATION_CONFIRMED 1
 #endif
 #ifndef BRAKING_SAFE_DECEL_CM_S2
-/* 2026-11-07 硬件换 MG310 1:10 / 12 V：堵转电流 2 A、输出堵转扭矩约 0.75 kgf·cm，
- * 轮周牵引力约 4.5 N（两轮），按 0.3 kg 车重估算可到数百 cm/s²。仿真里把安全减速度
- * 从 120 抬到 250 后两方案整圈都成立（cruise 130 时 66.95/63.16 s）；250 仍是保守
- * 估值，上板前必须按实车制动距离重新标定。 */
-#define BRAKING_SAFE_DECEL_CM_S2 250.0f
+/* 2026-11-08 实车标定（car_stm32_calib，9 组有效）：
+ *   80 cm/s  → a=144.5/144.6/147.0
+ *   113 cm/s → a=155.4/156.0/159.8
+ *   141 cm/s → a=164.4/166.4/168.7
+ * 取 0.8×min = 115 cm/s² 作为规划值（保守；实际减速度随速度上升到 ~166）。
+ * 旧的 250 高估 2.2 倍，弯前按 v²/(2·250) 开窗口必然到点刹不住。 */
+#define BRAKING_SAFE_DECEL_CM_S2 115.0f
 #endif
 #define BRAKING_DISTANCE_MARGIN_CM 2.0f
 #define BRAKING_TARGET_JERK_CM_S3 800.0f
