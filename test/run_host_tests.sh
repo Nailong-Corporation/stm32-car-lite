@@ -19,6 +19,9 @@ sh "$project_dir/test/run_timing_guard_tests.sh"
 # 2026-11-08 field fix: on pose-mode straights the grey position PID owns the
 # steering (the gyro/pose only damps yaw and holds through grey loss).
 sh "$project_dir/test/run_straight_gray_steer_tests.sh"
+# 2026-11-09 field rule: the pose hand-off must not execute an action before the
+# row's table distance (turns used to start ~24 cm early, with no grey node).
+sh "$project_dir/test/run_pose_turn_distance_tests.sh"
 # Production pose navigation must not invent ordinary nodes or unlock a symbol early.
 run_optional "$project_dir/test/run_pose_node_authorization_tests.sh"
 run_optional "$project_dir/test/run_turn_angle_exit_tests.sh"

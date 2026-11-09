@@ -83,7 +83,7 @@
 
 /* Historical retry switch retained for compatibility; route_resume always rejects. */
 #ifndef ROUTE_AUTO_RESUME_ENABLED
-#define ROUTE_AUTO_RESUME_ENABLED     0
+#define ROUTE_AUTO_RESUME_ENABLED     1
 #endif
 #if ROUTE_AUTO_RESUME_ENABLED != 0 && ROUTE_AUTO_RESUME_ENABLED != 1
 #error "ROUTE_AUTO_RESUME_ENABLED must be 0 or 1"
@@ -94,7 +94,7 @@
  * 每次明确 START 清零已完成轮数；仅路径模式使用，赛道须能闭合回到首段。
  */
 #ifndef ROUTE_REPEAT_COUNT
-#define ROUTE_REPEAT_COUNT           0U
+#define ROUTE_REPEAT_COUNT           1U
 #endif
 #if ROUTE_REPEAT_COUNT < 0 || ROUTE_REPEAT_COUNT > 4294967295ULL
 #error "ROUTE_REPEAT_COUNT must be in 0..UINT32_MAX"
@@ -263,7 +263,12 @@
 /* 正常巡线外轮目标最多领先较快实测轮速 10 cm/s：两轮一起欠速时降低共同
  * 目标，保留灰度 PID 的半差，不再靠单独砍内轮来补偿。仍为待实车标定初值。 */
 #define TRACKING_SPEED_LEAD_CM_S     10.0f
-#define TARGET_RISE_CM_S2           160.0f  /* 恢复/切段加速斜率，单位 cm/s²；6→40 目标约 0.213 s，START 仍受 1 s 包络。 */
+/* 恢复/切段加速斜率，单位 cm/s²。2026-11-09 由 160 提到 400（= TURN_EXIT_ACCEL，
+ * 避免出弯切换时上升率跳变）：160 时 45→160 要 0.72 s / 74 cm，短段上大半条边都在
+ * 加速。仍是**未上板标定**的软件包络值：真实驱动加速度没测过（仿真 plant 的
+ * 500 cm/s² 也只是假设），请求高于物理能力只会让 PWM 饱和，不会失稳；台架实测
+ * 若只有 ~250 cm/s²，回调到 300 即可（单常量）。 */
+#define TARGET_RISE_CM_S2           400.0f
 #define LINE_FOLLOW_SPEED_CM_S        50.0f /* 编码器仅巡线时的基础速度；路径模式改用表中 cruise_speed。 */
 
 /* ==================== 八、丢线、图形干扰与航向保持 ====================
@@ -379,10 +384,19 @@
 #define JUNCTION_PASS_SETTLED_YAW_RAD_S 0.15f /* 稳定中心且低角速度也可释放，避免累积角误差保留旧轴。 */
 #define JUNCTION_SETTLE_SPEED_CM_S    28.0f /* 非直行转弯从动作开始的外轮目标上限；待实车标定。 */
 #define JUNCTION_SETTLE_HEADING_KP    24.0f /* 近角度半差比例，受外轮上限约束。 */
+/* 2026-11-10 现场：枢轴最后 1–2° 时比例项趋零，turn_targets 的混速器把两轮都放到
+ * 外轮速度（mean=outer-|corr|），车变成“边直行边慢慢拧”，最后几度要跑十几厘米，
+ * 转弯点被推过线、出弯后与导线平行（turn_trace: 末尾 left/right 目标 20/19.6）。
+ * 尾段必须保留一个能继续转的轮速差。 */
+#define JUNCTION_SETTLE_MAX_ERR_RAD    0.06f /* 误差大于它仍按满差速转，不进入比例尾段 */
+#define JUNCTION_SETTLE_MIN_DIFF_CM_S   6.0f /* 比例尾段的最小轮速差，保证最后几度能转完 */
 #define JUNCTION_YAW_DAMPING           2.5f /* (cm/s)/(rad/s)，输出轮速半差。 */
 #define JUNCTION_YAW_FILTER_TAU_S      0.030f
 #define JUNCTION_EXIT_SPEED_CM_S      20.0f /* 转弯 CLEARING 上限，另受 turn_speed/cruise 限制。 */
-#define COMPONENT_RECOVERY_SPEED_CM_S 16.0f /* 已捕线近出口/离口遇图形：保持进入时航向找线。 */
+/* 通过型节点（已计数但不是本段目标）不再把目标压到 16 cm/s 爬行：16 会让每个
+ * 被计数的电阻/节点吃掉 ~1 s；60 与 JUNCTION_PASS_SPEED 一致，仍低于任何转弯
+ * 入弯速度，节点确认（3 样本/0.1 cm）在 60 cm/s 下仍成立。 */
+#define COMPONENT_RECOVERY_SPEED_CM_S 60.0f
 #define COMPONENT_RECOVERY_MAX_CM     12.0f
 #define COMPONENT_RECOVERY_TIMEOUT_MS 1200U
 
@@ -400,7 +414,7 @@
 #define BRAKING_SAFE_DECEL_CM_S2 115.0f
 #endif
 #define BRAKING_DISTANCE_MARGIN_CM 2.0f
-#define BRAKING_TARGET_JERK_CM_S3 800.0f
+#define BRAKING_TARGET_JERK_CM_S3 2000.0f /* 包络加速度爬升率；800 时从 0 爬到 400 要 0.5 s，把 TARGET_RISE 的收益吃掉一半。 */
 #define MPU6050_CALIBRATION_MAX_BIAS_LSB 328.0f
 #define MPU6050_CALIBRATION_MAX_CENTRAL_SPAN_LSB 64.0f
 #define MPU6050_MAX_YAW_RATE_RAD_S 12.0f
@@ -422,7 +436,15 @@
  * Entry/exit guides assume tangent straight exit with an opposite-side branch.
  */
 #define HEXAGON_MAX_ANGLE_DEG          720.0f
-#define HEXAGON_SPEED_CM_S             24.0f
+/* 2026-11-09 环岛提速：顶点枢轴 24→28；直边单独用 HEXAGON_LEG_SPEED_CM_S，
+ * 因为 6 条 35 cm 直边原本只跑 24 cm/s、占环岛时间 ~70%（约 13.4 s 中的 9 s）。
+ * 直边用 a_safe 向下一顶点做减速包络，枢轴仍从切点起步；顶点目标角精度靠
+ * HEXAGON_TURN_KP/DAMPING（40 / 2.0，原 24 / 2.5 在高速时 settle 太慢）。 */
+#define HEXAGON_SPEED_CM_S             28.0f
+#define HEXAGON_LEG_SPEED_CM_S         45.0f
+#define HEXAGON_PIVOT_LEAD_CM           4.0f /* 顶点切点提前量：track/2·tan(30°)≈4 cm */
+#define HEXAGON_TURN_KP                40.0f
+#define HEXAGON_TURN_DAMPING            2.0f
 #define HEXAGON_ENTRY_MIN_RAD           0.35f
 #define HEXAGON_ENTRY_TIMEOUT_MS     3000U
 #define HEXAGON_ENTRY_MAX_CM           30.0f
@@ -478,7 +500,10 @@
 #define ROUTE_WAYPOINT_GATE_CM 12.0f /* grey node must be this close to the row corner */
 #define ROUTE_WAYPOINT_EXIT_CM 14.0f /* pose turn hand-off distance from the corner */
 #define ROUTE_WAYPOINT_EXIT_ANGLE_RAD 0.12f /* looser hand-off covers a faster pivot's residual */
-#define ROUTE_WAYPOINT_SLOW_CM 30.0f /* baseline pre-corner braking window */
+/* 连续弯前减速包络的收尾余量：包络在 d=0 时正好等于入弯速度，实测轮速还有
+ * 滞后/超调，留 4 cm 让车提前一点到 vt，保证 entry_speed_ready() 过门。
+ * （原 ROUTE_WAYPOINT_SLOW_CM=30 的“提前窗口”已删除：它会把目标提前压到 vt 并保持。） */
+#define BRAKING_ENVELOPE_MARGIN_CM 4.0f
 #define ROUTE_CLEAR_POSE_CM 2.0f /* pose-mode clearance travel before the next row */
 #define JUNCTION_POSE_GRAY_SPREAD 4.0f /* 保留常量；2026-11-08 起位姿不再否决窄线（见 gray_plausible）。 */
 #define JUNCTION_CROSS_KP 2.0f /* (cm/s) differential per cm of pose cross-track */

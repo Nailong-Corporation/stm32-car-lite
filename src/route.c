@@ -458,6 +458,21 @@ static void hexagon_update(RoutePlanner *p,GrayObservation o,float d,float h,
     float cumulative[7];
     for(int i=0;i<7;++i) cumulative[i]=(i>0?cumulative[i-1]:0.0f)+turn_angles[i];
     float axle_x=p->pose_axle_x_cm,axle_y=p->pose_axle_y_cm;
+    /* 环岛速度计划（2026-11-09）：顶点仍是固定枢轴，直边按 HEXAGON_LEG_SPEED
+     * 行驶，并用 a_safe 向下一顶点做减速包络，保证枢轴仍从切点起步。 */
+    {
+        float pivot=fminf(fminf(HEXAGON_SPEED_CM_S,JUNCTION_SETTLE_SPEED_CM_S),
+                          p->steps[p->index].turn_speed);
+        float ring_speed=pivot;
+        if(x->state==HEXAGON_FOLLOWING && !x->turning) {
+            float leg=fminf(HEXAGON_LEG_SPEED_CM_S,route_cruise_speed(p));
+            float gap=hypotf(x->vertex_x_cm-axle_x,x->vertex_y_cm-axle_y)-
+                HEXAGON_PIVOT_LEAD_CM;
+            ring_speed=fminf(leg,sqrtf(pivot*pivot+2.0f*BRAKING_SAFE_DECEL_CM_S2*
+                fmaxf(0.0f,gap)));
+        }
+        x->speed_cm_s=ring_speed;
+    }
     if((uint32_t)(now-x->action_ms)>=HEXAGON_ACTION_TIMEOUT_MS ||
        fabsf(d-p->entry_cm)>=HEXAGON_ACTION_MAX_CM) {
         fail(p,ROUTE_FAILURE_ACTION_TIMEOUT);return;
@@ -817,7 +832,30 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
                 d-p->origin_cm>=s.segment_length_cm+ROUTE_WAYPOINT_FALLBACK_CM;
             (void)case_gap;
             p->pose_trigger_late_cm=bar_proj<0.0f?-bar_proj:0.0f;
-            if((reached||fallback) && s.action!=STRAIGHT) {
+            /* 2026-11-09 现场：旧实现只要求“前杆压到角点”就交棒动作，因此
+             *  ① 车轴还没走到表内段距就起转（比表早约 24 cm）；
+             *  ② 完全不需要看到任何灰度节点 —— 看起来就是“没路口也转弯”。
+             * 24 cm 提前量只对下面两种动作成立：
+             *  - 滚动圆弧：入弯切点 E=K-R·u 本来就在角点前 13 cm，晚交棒就过切点；
+             *  - 90° 枢轴：交棒后还有 TURN_PIVOT_APPROACH_CM 接近段吃掉这段提前量。
+             * 其他动作（非 90° 自定义角、STOP、通过型节点）没有接近段，交棒即动作，
+             * 必须走满本行表内段距（表=几何-5，即物理角点前 5 cm）才允许交给动作层。
+             * 这样起转点重新由“每行距离设置”决定，而不是由前杆固定的 24 cm 提前量
+             * 决定；改表内距离就会改起转点。 */
+            /* STOP / LEFT / RIGHT / HEXAGON 保持原交棒时机（STOP 还有落点标定问题，
+             * 不在本次“提前转弯”的范围内）；只有非 90° 自定义角既没有接近段、也没有
+             * 离口位置 PID 补偿，必须等本行段距。 */
+            bool immediate_action=!route_uses_corner_arc(p) &&
+                s.action==CUSTOM_TURN &&
+                fabsf(fabsf(route_turn_target_rad(p))-JUNCTION_TURN_TARGET_RAD)>=1e-4f;
+            /* 2026-11-10 现场：“转弯位置提前、出弯后与线平行”。表内段距是几何−5，
+             * 车轴走到 d=段距 时还在物理角点前 5 cm；枢轴就在那里起转，出弯整条线
+             * 横向错 5 cm，灰度只看得到边沿（mask=0x03、position=±6）。位姿交棒改到
+             * waypoint（=段距+5 = 物理角点），即“灰度看到路口后继续走到角点再转”。 */
+            bool distance_ready=s.segment_length_cm>0.0f &&
+                d-p->origin_cm>=s.segment_length_cm+ROUTE_WAYPOINT_MARGIN_CM;
+            bool pose_ready=immediate_action?distance_ready:(reached||fallback);
+            if((reached||fallback) && pose_ready && s.action!=STRAIGHT) {
                 p->candidate_count=0;p->search_pending=false;p->passing_junction=false;
                 if(p->junctions_seen<UINT16_MAX) ++p->junctions_seen;
                 if(route_current_action(p)!=STRAIGHT && !entry_speed_ready(p)) {
@@ -926,7 +964,15 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
             float sy=axle_y_cm+GRAY_FORWARD_OFFSET_CM*sinf(wh);
             pose_matches=hypotf(sx-p->waypoint_x_cm[p->index],sy-p->waypoint_y_cm[p->index])<=gate;
         }
-        p->passing_junction=!route_target_ready(p,d,false) || !pose_matches;
+        /* 2026-11-09：计数（junction_count）只是“最多可提前经过几个路口”的容错上限，
+         * 不是动作授权；动作仍须先走满本行表内段距（表=几何-5）。旧实现把它当成
+         * 与距离并列的 OR，于是只要计数够了，车会在这个“物理路口”直接起转，改表内
+         * 距离完全不生效。距离未到时只把这个节点按“通过型节点”计数（索引不变），
+         * 动作留给随后到达距离门禁的位姿交棒/下一个真实目标节点。HEXAGON 有自己的
+         * 入口判据，段长 0 的行按纯灰度节点语义，两者保持原样。 */
+        bool distance_gate=!p->pose_mode || s.action==HEXAGON || s.action==STRAIGHT ||
+            s.segment_length_cm<=0.0f || d-p->origin_cm>=s.segment_length_cm;
+        p->passing_junction=!distance_gate || !route_target_ready(p,d,false) || !pose_matches;
         p->search_pending=false;
         if(p->passing_junction) { begin_action(p,d,h,now);enter_clear(p,d,now);return; }
         /* 直行过口无强转风险，不设入口轮速门禁；转弯/STOP 仍先降速到位。 */
@@ -1013,7 +1059,24 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
         } else {
             float gap=hypotf(axle_x_cm-p->waypoint_x_cm[p->index],
                              axle_y_cm-p->waypoint_y_cm[p->index]);
-            if(gap<=ROUTE_WAYPOINT_EXIT_CM && turn>=target-ROUTE_WAYPOINT_EXIT_ANGLE_RAD) {
+            /* 2026-11-09 现场：这个“轴距角点 14 cm + 差 0.12 rad 就交棒”的提前退出
+             * 只对普通直角（LEFT/RIGHT/±90° CUSTOM）成立：直角枢轴在角点附近原地
+             * 旋转，残余 ~7° 由离口后的位置 PID 吃掉。非 90° 自定义角没有这条补偿，
+             * 一旦枢轴在表内段距（角点前 5 cm）起转，车轴始终落在 14 cm 窗口内，
+             * 旧条件会让车只转到 target-0.12 rad（例如设 62° 实际只转 55°）就交出，
+             * 表现为“转弯达不到设定角度”。非 90° 自定义角仍按“必须到目标角”退出。 */
+            bool pose_ordinary_exit=s.action!=CUSTOM_TURN ||
+                fabsf(fabsf(route_turn_target_rad(p))-JUNCTION_TURN_TARGET_RAD)<0.0001f;
+            /* 直角沿用 0.12 rad 余量（离口位置 PID 会补）；非 90° 自定义角必须在位姿
+             * 上真正转到设定角才交棒，否则按键位退出会少 ~7°。但也不能要求“灰度看到
+             * 出口线”才退出：现场 23:5x 的读数显示枢轴全程 mask=0，转完 62° 后被
+             * CLEARING 的窄线门禁挡住，一直原地拧到 EXIT_LOST（turn_rad 从 +1.14 rad
+             * 反向走到 -3.7 rad）。所以这里给一个很小的角度余量，转到位就交出，
+             * 由离口/重捕线接手。 */
+            float pose_exit_tolerance=pose_ordinary_exit?
+                ROUTE_WAYPOINT_EXIT_ANGLE_RAD:0.02f;
+            if(gap<=ROUTE_WAYPOINT_EXIT_CM &&
+               turn>=target-pose_exit_tolerance) {
                 p->line_exit_confirmed=true;p->line_exit_heading_rad=h;
                 enter_clear(p,d,now);return;
             }

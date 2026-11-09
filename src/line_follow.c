@@ -741,12 +741,26 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         /* 滚动转弯出弯后保持圆弧轮速：从 70 降到 20 的不对称减速会在圆弧
          * 自身回落之外再多转几度，而出弯切点本来就在出弯线上。 */
         bool rolled_corner=route_uses_corner_arc(&f->route) || f->route.arc_just_exited;
-        if(f->route.post_turn_slow && !rolled_corner)
+        /* 出弯低速保持“直到出口线连续居中”这个**证据条件**不能动（route.c 的
+         * post_turn_samples 在用它），但“速度压到 turn_speed/20”只该管真实转弯：
+         * 通过型节点没有转弯，2026-11-09 提速后若继续按 18 cm/s 压，会在方案 3
+         * 底边把车从 130 cm/s 硬刹下来并丢线。 */
+        if(f->route.post_turn_slow && !rolled_corner && !f->route.passing_junction)
             base_speed=fminf(base_speed,fminf(step.turn_speed,JUNCTION_EXIT_SPEED_CM_S));
-        float brake_w=(f->odometry.left_speed_cm_s*f->odometry.left_speed_cm_s)/
-            (2.0f*BRAKING_SAFE_DECEL_CM_S2);
-        if(f->route.pose_gap_bar_cm<=fmaxf(ROUTE_WAYPOINT_SLOW_CM,brake_w+8.0f))
-            base_speed=fminf(base_speed,entry_speed_limit);
+        /* 连续弯前减速包络：剩余 d 上只要求 v ≤ sqrt(vt²+2·a_safe·d)，不再
+         * “一进窗口就把目标压到 vt 并保持”。d 用灰度杆到 waypoint 的距离：
+         * 路由正是杆压到 waypoint 时切段/起转，所以它就是到弯还剩多远。
+         * a_safe 已按实车 0.8×min 标定，这里只是把同一减速度用满，不再在弯前
+         * 几十厘米匀速爬行；最后 BRAKING_ENVELOPE_MARGIN_CM 内仍硬压到 vt，
+         * 保证实测轮速有滞后/超调时 entry_speed_ready() 仍能过门。 */
+        if(isfinite(f->route.pose_gap_bar_cm)) {
+            float envelope_travel=fmaxf(0.0f,f->route.pose_gap_bar_cm-
+                BRAKING_ENVELOPE_MARGIN_CM);
+            float envelope=sqrtf(entry_speed_limit*entry_speed_limit+
+                2.0f*BRAKING_SAFE_DECEL_CM_S2*envelope_travel);
+            base_speed=fminf(base_speed,envelope);
+            if(envelope_travel<=0.0f) base_speed=fminf(base_speed,entry_speed_limit);
+        }
     }
     /* Exit handoff stays slow even while previewing the next distance envelope;
      * a rolling corner keeps its arc speed instead. */
@@ -860,7 +874,10 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         HexagonNavigation *x=&f->route.hexagon;
         f->state=LINE_JUNCTION;f->abnormal=false;f->exit_accelerating=false;
         if(previous_route!=ROUTE_EXECUTING) pid_reset(&f->pid);
-        float outer=fminf(step.turn_speed,fminf(HEXAGON_SPEED_CM_S,JUNCTION_SETTLE_SPEED_CM_S));
+        /* 环岛速度由 route.c 的速度计划给出：顶点枢轴速度、直边速度（含到下一
+         * 顶点的减速包络）。计划未写入时退回旧的固定 24/28 cm/s 上限。 */
+        float outer=x->speed_cm_s>0.0f?x->speed_cm_s:
+            fminf(step.turn_speed,fminf(HEXAGON_SPEED_CM_S,JUNCTION_SETTLE_SPEED_CM_S));
         float correction;
         if(f->route.turn_approaching) {
             pid_reset(&f->pid);
@@ -875,8 +892,8 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             pid_reset(&f->pid);
             float err=atan2f(sinf(x->target_heading-f->odometry.heading_rad),
                              cosf(x->target_heading-f->odometry.heading_rad));
-            correction=JUNCTION_SETTLE_HEADING_KP*err-
-                JUNCTION_YAW_DAMPING*f->turn_yaw_rate_rad_s;
+            correction=HEXAGON_TURN_KP*err-
+                HEXAGON_TURN_DAMPING*f->turn_yaw_rate_rad_s;
             correction=fmaxf(-.5f*outer,fminf(.5f*outer,correction));
             outer_targets(f,outer,correction,dt);
         } else if(x->use_line) {
@@ -955,9 +972,14 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                 float err=atan2f(sinf(target_heading-f->odometry.heading_rad),
                                  cosf(target_heading-f->odometry.heading_rad));
                 float corr;
-                if(fabsf(err)>0.15f) corr=err>0.0f?base:-base;
+                if(fabsf(err)>JUNCTION_SETTLE_MAX_ERR_RAD) corr=err>0.0f?base:-base;
                 else {
                     corr=JUNCTION_SETTLE_HEADING_KP*err-1.2f*f->turn_yaw_rate_rad_s;
+                    /* 比例项在最后 1–2° 会趋零，混速器随即把两轮都拉到外轮速度，
+                     * 车变成“边直行边拧”：尾段 940 ms 跑了 18 cm，转弯点被推过线。
+                     * 保留最小轮速差，让最后几度在几厘米内转完。 */
+                    if(fabsf(err)>0.01f && fabsf(corr)<JUNCTION_SETTLE_MIN_DIFF_CM_S)
+                        corr=err>0.0f?JUNCTION_SETTLE_MIN_DIFF_CM_S:-JUNCTION_SETTLE_MIN_DIFF_CM_S;
                     corr=fmaxf(-base,fminf(base,corr));
                 }
                 (void)base;

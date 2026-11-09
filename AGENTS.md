@@ -1,5 +1,135 @@
 # 项目协作约定
 
+## 2026-11-09 23:3x 转弯点改由表内段距决定 + 非 90° 自定义角必须转到设定角（当前最新）
+
+- 用户实车（方案 0，调试表第 0/1 行 62°/122° 自定义角、`arc=false`）：“未达距离就转弯 / 没检测到
+  路口就转弯，无论距离设置多少都在那里转弯”，随后“已修复，但是转弯未达到设定角度”。
+- **DAP 只读现场（22:52，未复位/未烧录/未写内存/未操作电机）**：新增 `tools/read_route_state.sh`
+  + `tools/read-route-state.gdb`（openocd 前台受管、gdb halt→读→resume→detach、无孤儿）。
+  探针正常，但 **板上镜像 ≠ 当时本地构建**（`cmp` 从 0x4 起即不同、0x3000–0xC000 整片不同，
+  0xCDF0 后才 0xFF；sha256 也不等于 calib/其它工程 bin）→ 用本地 ELF 解释 RAM 全是垃圾值
+  （`state=LINE_IDLE`、`control_count=1`、`distance≈4e-45`、`navigation_trace.next=6784`）。
+  改为直接解码 flash 里的路线表：0xC4D8 起 3×32 B + `route_count=3`，内容 = 当时调试表
+  （第 0 行角度 122°）→ **板上是旧构建；改表后必须重新 upload，否则怎么设都在同一点转**。
+- 代码根因（两条叠加）：
+  1. 位姿交棒只按 24 cm 前杆判“前杆压到 waypoint”就 `accept_target`，车轴离角点还有 ~24 cm，
+     且**不需要任何灰度节点**；没有接近段的动作（非 90° CUSTOM_TURN、STOP）交棒即动作 →
+     车轴在角点前 ~24 cm 起转（主机复现：seg=62、62°、arc=0 时 d=40.8 cm 就 EXECUTING）。
+  2. `route_target_ready` 是“计数 OR 距离”，灰度节点一确认就 `passing_junction=false` 直接起转，
+     表内距离不生效。
+  3. 距离门禁生效后暴露：`ROUTE_WAYPOINT_EXIT_CM=14`+`ROUTE_WAYPOINT_EXIT_ANGLE_RAD=0.12` 的
+     位姿提前退出只适用于普通直角；枢轴改到角点前 5 cm 后车轴一直在 14 cm 窗口内，
+     `turn>=target-0.12` 立即交棒 → 设 62° 只转 55.3°、122° 只转 115.1°（主机复现）。
+- 改动（C/TS 1:1）：
+  - `src/route.c` 位姿交棒加 `immediate_action` 距离门禁：**只有非 90° CUSTOM_TURN** 必须先走满
+    `segment_length_cm`（表=几何−5）；滚动圆弧（切点 E=K−R·u）与 90° 枢轴（有
+    `TURN_PIVOT_APPROACH_CM`）保持前杆提前量；STOP/LEFT/RIGHT/HEXAGON 不变。
+  - 灰度 `passing_junction` 加同一门禁（**仅位姿模式**、非 HEXAGON/STRAIGHT）：距离未到的节点
+    只按“通过型节点”计数，不授权动作；纯灰度模式保留原计数容错。
+  - 位姿提前退出加 `pose_ordinary_exit`：非 90° 自定义角不再吃 0.12 rad，必须转到目标角。
+  - 新增 `test/test_pose_turn_distance.c` + `run_pose_turn_distance_tests.sh`（接入
+    `run_host_tests.sh`，4 组极性/IMU 各 143 项）：无灰度时 20/62/120 cm 段的起转点=段距；
+    弧线/90° 仍按前杆交棒；段距前的真实灰度节点只计通过；62°/122°/镜像 62° 实际转出角=设定角。
+- 验证：`pio run` SUCCESS（Flash 51864 B / RAM 10904 B）；主机套件跑到既有红测
+  `test_motor_hal`（极性夹具）为止前全 PASS；仿真 `node tests/run.mjs` **52 PASS**、
+  `firmware_parity.mjs` **七组全 PASS**（scheme 4 曾因门禁误含 STRAIGHT 行卡在 index 10，
+  豁免 STRAIGHT/HEXAGON 后恢复完赛）、`dist/` 已重建。**未烧录、未实车复测**。
+- **追加（23:5x 现场读数，修“不达设定角”）**：用新增 `tools/read_turn_state.sh`
+  （`tools/read-turn-state.gdb`，只读 halt→读→resume）读到失败运行的 `follow.turn_trace`：
+  枢轴确实到过 turn_rad 1.07–1.14 rad（61–65°），但**全程 mask=0**，路由因灰度退出条件
+  `exit=narrow&&中心` 出不了 EXECUTING，随后反向拧到 turn_rad=-3.716 rad、EXIT_LOST 停车。
+  即第三条根因：8 路杆在车轴前 24 cm，枢轴扫不到线时“到角也不交棒”。修复：位姿出口按动作
+  给角度余量——直角维持 0.12 rad；**非 90° 自定义角 0.02 rad 且不要求灰度出口线**，转到设定角
+  即交棒，CLEARING/重捕线接手。回归加“枢轴全程 mask=0 / 有居中窄线”两种情形（62°/122°/镜像
+  均落在设定角 ±1°，4 组×146 项 PASS）；`pio run` SUCCESS（Flash 51868 B / RAM 10904 B）；
+  仿真 52 PASS、parity 七组全 PASS、`dist/` 重建。**仍未烧录**。
+- **追加（2026-11-10 00:0x，“角度到了但位置提前/出弯平行丢线”）**：现场二次读数
+  `actual_turn_rad=1.083`（62° 已到）但 `EXIT_LOST`；`turn_trace` 末尾两轮目标 ≈20/19.6，
+  `turn_rad` 只从 1.064 爬到 1.08 —— 最后 1–2° 是“两轮都 20 cm/s 边直行边拧”（940 ms 走 18 cm），
+  随后灰度只在边沿（mask=0x03/position −6）看到线、再全黑丢线。原因两条：①枢轴起点仍早 5 cm
+  （表=几何−5，旧门禁用段距）；②`turn_targets` 的 `mean=outer−|corr|` 在比例尾段把两轮都放到
+  `outer`，尾段几乎不产生差速。修复：位姿交棒门禁改为 `段距+ROUTE_WAYPOINT_MARGIN_CM`
+  （=waypoint=物理角点，即“灰度看到路口后走到角点再转”）；新增
+  `JUNCTION_SETTLE_MAX_ERR_RAD=0.06` / `JUNCTION_SETTLE_MIN_DIFF_CM_S=6.0`，位姿枢轴尾段保留
+  最小差速，最后几度在几厘米内转完。C/TS 1:1，`dist/` 重建；`pio run` SUCCESS（Flash 51952 B /
+  RAM 10904 B），主机新套件 4×154 项 PASS，仿真 52 PASS、parity 七组全 PASS。**未烧录**。
+- 边界：起转点现由表内段距决定（非 90° 自定义角≈物理角点前 5 cm），实车仍偏就微调该行
+  段距±1 cm，别回到“前杆提前 24 cm”；90° 直角仍保留 0.12 rad 提前退出（残余由离口位置 PID
+  修正），若 90° 也明显少转需另立任务标定。证据：`docs/evidence/2026-11-09-turn-before-distance/`。
+
+## 2026-11-09 21:3x 方案 0 第一步转弯晚 4 cm（出弯平行错线）（当前最新）
+
+- 用户实车（`ROUTE_SCHEME_SELECT=0`，当前调试表第 0 行：右转 90°、`arc=true`）：**第一步转弯后
+  小车与出弯线平行、整体偏在线内侧约 4 cm**（照片 IMG_1103），灰度压不到线，比赛会被判离线
+  提前停车。要求“转弯前应再行驶 4 厘米”。
+- 机制：滚动转弯的角点 `K = waypoint[0] = 起点 + (段距 + 5) cm`（修正前 235），入弯切点
+  `E=K−R·u`、出弯切点 `X=K+R·o`。起转早 δ → 整条圆弧和 X 少走 δ，出弯后与真实出弯线平行错 δ。
+  因此“再走 4 cm”必须**移动角点**（只调 `CORNER_ARC_ENTER_TOL_CM`/触发阈值无效：期望航向按固定
+  圆心 C 的切线算，会自洽回到圆上，残差只有 δ²/(2R)≈0.6 cm）。本行同时受距离判据/位姿角点/弧几何
+  三处使用，改段距一个数即可。
+- 改动：`src/route_table.c` 方案 0 第 0 行 `segment_length_cm` **230→234**（表约定几何−5，即物理
+  239 cm）；仿真器 `src/sim/route_parser.ts` 内嵌 `DEFAULT_ROUTE_TABLE_C` 与
+  `tests/firmware_sync.test.ts` 断言同步 234。未动任何控制律/参数（`TURN_PIVOT_APPROACH_CM`、
+  `CORNER_ARC_*`、加速/制动包络、环岛均未改）。
+- 验证：`pio run` SUCCESS（Flash 51624 B / RAM 10904 B）；主机 waypoint 核对 `waypoint0=(0,-129)`=
+  距起点 **239 cm**（原 235），滚动转弯起转点 221.5→**225.5 cm** 车轴里程（晚 4 cm）；
+  仿真 `node tests/run.mjs` **52 PASS**、`npm run build` OK（`dist/` 重建）、
+  `node tests/firmware_parity.mjs` **七组全 PASS**。主机 `test_route_schemes.c` 仍红且**改动前就红**
+  （HEAD：total_len 不符；当前 WIP 2 行：count≠4；期望值仍是旧调试表），与本次无关。
+- 边界：**未烧录、未操作电机**；234 是手搭调试赛道的距离标定，复测若变成“偏晚/出弯在线外侧”就
+  回调 233/232（±1 cm 微调，别再动弧参数）。正式方案 1–7 未改；若正式赛道每个弯都早转 4 cm，
+  属位姿里程/角点标定或出弯动力学问题，要另立任务按实测偏移校准，不要逐行改距离。
+  另：`test/sync_new_track_routes.py` 仍按旧 `debug_rows` 生成方案 0，未先同步它就不要跑生成器，
+  否则会覆盖本行与用户 WIP 调试表。证据：`docs/evidence/2026-11-09-turn-late-4cm/README.md`。
+
+## 2026-11-09 提速 A1–A3：连续减速包络 / 加速包络 / 通过型节点
+
+- 用户要求"少损失稳定性地减少完赛时间"，在仿真量化后直接实施 A1–A3（不等台架）。本轮只改速度
+  包络与通过型节点的速度钳，**未烧录、未连板、未操作电机**；所有秒数为仿真回放。
+- 改动（固件与仿真 1:1）：
+  1) **A1** `src/line_follow.c` 弯前减速由"进入 `v²/(2a)+8` 窗口就压到入弯速度并保持"改为连续包络
+     `base_speed ≤ sqrt(vt² + 2·a_safe·d)`（`d = pose_gap_bar_cm`），最后
+     `BRAKING_ENVELOPE_MARGIN_CM=4 cm` 仍硬压到 vt 保证 `entry_speed_ready`；删除不再引用的
+     `ROUTE_WAYPOINT_SLOW_CM`。
+  2) **A2** `TARGET_RISE_CM_S2` 160→**400**、`BRAKING_TARGET_JERK_CM_S3` 800→**2000**。
+     **未上板标定**：实测只有滑行减速度（144–168）与稳态增益（1.33）；台架若测出驱动加速度只有
+     ~250 cm/s²，把 `TARGET_RISE_CM_S2` 回调 300 即可，其余不动。
+  3) **A3** `COMPONENT_RECOVERY_SPEED_CM_S` 16→**60**：通过型节点不再 16 cm/s 爬行。
+  4) **配套（必须一起改）**：`line_follow.c` 出弯低速的**速度钳**加 `&& !passing_junction`
+     （只对真实转弯生效）；`route.c` 的 `post_turn_slow` **证据条件保持不变**。只去掉速度钳、
+     不动证据条件才成立：两者一起改会让方案 4/5 在 Q6 出弯丢线；只保留证据条件则方案 3 底边
+     不会从 130 cm/s 硬刹到 18 cm/s 后丢线。
+- 实测（`verify_course`，改前→改后 s）：1=81.02→**74.84**、2=74.84→**68.56**、3=31.33→**27.09**、
+  4=66.97→**61.90**、5=78.87→**73.42**、6=73.95→**68.67**、7=20.21→**17.45**；七组全 FINISHED，
+  灰度杆元件覆盖逐组不变。`node tests/run.mjs` 全 PASS；`firmware_parity.mjs` 七组全 PASS
+  （逐帧最大目标误差 ≤0.055 cm/s）；`pio run` SUCCESS（Flash 51504 B / RAM 10900 B）；
+  仿真 `npm run build` 已重建 `dist/`。主机 `straight_gray_steer / timing_guard / hexagon_entry` PASS；
+  `turn_angle_exit / short_link` 在 HEAD 上同样 abort，属既有红测。
+- 边界：A2 的 400/2000 没有实车依据；A1 只用已标定的 `a_safe=115`（0.8×实测 min）。上板顺序：
+  80 cm/s 直道 → 单个 90° 弯 → 整圈，盯 `ROUTE_BRAKING` 之后是否报 `ENTRY_SPEED` 以及
+  `braking_accel_min_cm_s2` 的量级。证据：`docs/evidence/2026-11-09-speed-without-stability/`。
+### 追加（同日）：环岛提速 24→28 + 直边 45（环岛 13.35→10.28 s）
+
+- 用户指出"环岛的圆弧速度应该还能提升"，实测确认：环岛一步 13.35 s 占方案 1 的 18%，其中
+  ~70% 是 6 条 35 cm 直边在跑 24 cm/s——`HEXAGON_SPEED_CM_S` 本是**枢轴速度**，被当全程速度用。
+- 改动：`HEXAGON_SPEED_CM_S` 24→**28**；新增 `HEXAGON_LEG_SPEED_CM_S=45`（直边，每周期用
+  `v ≤ sqrt(28²+2·a_safe·gap)` 向下一顶点做包络）、`HEXAGON_PIVOT_LEAD_CM=4`、
+  `HEXAGON_TURN_KP=40`、`HEXAGON_TURN_DAMPING=2.0`（原借用 24/2.5，高速 settle 太慢，
+  30 cm/s 会丢线）。`route.c` 的 `hexagon_update()` 写 `HexagonNavigation.speed_cm_s`，
+  `line_follow.c` 环岛分支直接采用（旧 `min(turn_speed,HEXAGON_SPEED,settle)` 留作兜底）；
+  `include/route.h` 加该字段，仿真 `types.ts/route.ts/line_follow.ts/config.ts` 1:1 同步。
+- 实测（`verify_course`）：环岛 13.35→**10.28 s**（−23%，均值 20.5→26.9 cm/s）；整圈
+  1=74.84→**71.84**、2=68.56→**65.44**、5=73.42→**70.39**、6=68.67→**65.55** s；3/4/7 不变。
+  七组全 FINISHED、杆覆盖不变；`run.mjs` 全 PASS、`firmware_parity` 七组全 PASS；
+  `pio run` SUCCESS（Flash 51688 B / RAM 10904 B）；仿真 `dist/` 已重建。
+- **为什么停在 28/45**：r14 最近通过距离 4.04→5.02 cm（判据 6 cm），余量 ~2→~1 cm；
+  30/50、32/55 只再快 0.2–0.3 s 而余量降到 0.7 cm。实车先看顶点 settle 残余角速度再决定。
+- 证据：`docs/evidence/2026-11-09-speed-without-stability/README.md` §0「追加：环岛提速」。
+
+- **顺带发现（未改，待用户决定）**：`src/route_table.c` 的 `ROUTE_SCHEME_SELECT` 默认 0（4 行调试表），
+  `platformio.ini` 也没有 `-D` 覆盖，所以当前 `pio run` 编进固件的是方案 0；而表内方案 1 的 cruise
+  是 80、`test/new_track_routes.json` 写 160。改速度前先定"跑哪组、什么速度"。
+
 ## 2026-11-08 实测标定写回：满速 190 / a_safe 115 / 弧速 45（当前最新）
 
 - 数据来源 `car_stm32_calib` 9/9 有效：a=144.5–168.7（a≈119+0.34v）、断驱点

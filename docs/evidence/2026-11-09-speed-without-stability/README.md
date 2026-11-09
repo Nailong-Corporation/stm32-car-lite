@@ -1,18 +1,81 @@
-# 少损失稳定性的提速：先把"每弯一次的多余减速"拿掉，再谈制动与弧速
+# 少损失稳定性的提速：A1–A3 已实施（连续减速包络 + 加速包络 + 通过型节点）
 
-- 日期：2026-11-09
-- 范围：`car_stm32`（固件）+ `stm32car_simulator`（1:1 TS 模型）的**只读**分析
-- 方式：`verify_course.mjs` 七组回放 + 参数扫描（全部在 `/tmp` 副本上做）
-- **未修改真实仓库、未烧录、未连板、未操作电机**；下文所有秒数都是仿真回放，不是实车
+- 日期：2026-11-09（分析 + 同日实施）
+- 范围：`car_stm32`（固件）+ `stm32car_simulator`（1:1 TS 模型）
+- 方式：`verify_course.mjs` 七组回放 + 参数扫描（扫描在 `/tmp` 副本，正式改动已落工作树）
+- **未烧录、未连板、未操作电机**；所有秒数都是仿真回放，不是实车
 
 ---
 
-## 0. 一句话结论
+## 0. 实施结果（2026-11-09，工作树）
+
+| 方案 | 改前 s | 改后 s | 变化 | 灰度杆覆盖 |
+|---|---|---|---|---|
+| 1 走虚线含环岛 | 81.02 | **74.84** | −7.6% | 25（不变） |
+| 2 不走虚线 | 74.84 | **68.56** | −8.4% | 23（不变） |
+| 3 外框 | 31.33 | **27.09** | −13.5% | 14（不变） |
+| 4 不进环岛 | 66.97 | **61.90** | −7.6% | 25（不变） |
+| 5 快速版 | 78.87 | **73.42** | −6.9% | 25（不变） |
+| 6 快速版 | 73.95 | **68.67** | −7.1% | 23（不变） |
+| 7 快速外框 | 20.21 | **17.45** | −13.7% | 13（不变） |
+
+（环岛追加后进一步到：1=**71.84**、2=**65.44**、5=**70.39**、6=**65.55** s，见下一节。）
+
+七组全部 `ROUTE_FINISHED`。验证：`node tests/run.mjs` 全 PASS、`firmware_parity.mjs` 七组全 PASS
+（逐帧最大目标误差 ≤0.055 cm/s）、`pio run` SUCCESS（Flash 51504 B / RAM 10900 B）、
+仿真 `npm run build` 已重建 `dist/`。主机定向套件 `straight_gray_steer / timing_guard / hexagon_entry`
+PASS；`turn_angle_exit / short_link` 在 HEAD 上同样 abort，属既有红测。
+
+### 改动清单（4 处，C 与 TS 1:1）
+
+1. **A1 连续弯前减速包络**：`src/line_follow.c` 用 `v ≤ sqrt(vt²+2·a_safe·d)` 替换“窗口内直接压到 vt”；
+   新增 `BRAKING_ENVELOPE_MARGIN_CM=4`（`motion_config.h`），删除不再引用的 `ROUTE_WAYPOINT_SLOW_CM`。
+2. **A2 加速包络**：`TARGET_RISE_CM_S2` 160→**400**、`BRAKING_TARGET_JERK_CM_S3` 800→**2000**。
+3. **A3 通过型节点**：`COMPONENT_RECOVERY_SPEED_CM_S` 16→**60**。
+4. **配套（必须一起改）**：出弯低速的**速度钳**只对真实转弯生效（`line_follow.c` 的
+   `post_turn_slow` 分支加 `&& !passing_junction`），而 `route.c` 里“等出口线连续居中”的
+   `post_turn_slow` 证据条件保持不变。只去掉速度钳、不动证据条件是关键：两者一起改会让
+   方案 4/5 在 Q6 出弯丢线；只保留证据条件则方案 3 底边不会从 130 cm/s 硬刹到 18。
+
+### 追加（同日）：环岛提速（24 → 28，直边 45）
+
+环岛一步原本 13.35 s，占方案 1 的 18%，其中约 70% 时间是在 6 条 35 cm 直边上
+跑 **24 cm/s**——因为 `HEXAGON_SPEED_CM_S` 是**枢轴速度**，却被当成全程速度用。
+
+改法（固件 + 仿真 1:1）：
+
+| 项 | 值 | 说明 |
+|---|---|---|
+| `HEXAGON_SPEED_CM_S` | 24 → **28** | 顶点枢轴速度 |
+| `HEXAGON_LEG_SPEED_CM_S`（新） | **45** | 直边速度；每周期用 `v ≤ sqrt(28² + 2·a_safe·gap)` 向下一顶点做减速包络 |
+| `HEXAGON_PIVOT_LEAD_CM`（新） | **4** | 切点提前量 `track/2·tan(30°)` |
+| `HEXAGON_TURN_KP` / `HEXAGON_TURN_DAMPING`（新） | **40 / 2.0** | 顶点 settle 增益；原来借用 `JUNCTION_SETTLE_HEADING_KP=24 / JUNCTION_YAW_DAMPING=2.5`，高速时 settle 太慢，30 cm/s 直接丢线 |
+
+`route.c` 的 `hexagon_update()` 每周期把「枢轴速度 / 直边速度（含包络）」写进
+`HexagonNavigation.speed_cm_s`，`line_follow.c` 的环岛分支直接采用（旧的
+`min(turn_speed, HEXAGON_SPEED, settle)` 保留为未写入时的兜底）。
+
+实测：环岛 13.35 → **10.28 s**（−23%，平均 20.5 → 26.9 cm/s）；整圈
+1=74.84→**71.84**、2=68.56→**65.44**、5=73.42→**70.39**、6=68.67→**65.55** s；
+3/4/7 无环岛不变。七组仍全 `FINISHED`，杆覆盖不变；`run.mjs` 全 PASS、parity 七组全 PASS。
+
+**为什么停在 28/45**：r14（环岛底边上的元件）最近通过距离 4.04 → 5.02 cm（判据 6 cm），
+余量从 ~2 cm 缩到 ~1 cm；再往上（30/50、32/55）整圈只再快 0.2–0.3 s，r14 余量却降到
+0.7 cm。实车上先确认顶点 settle 的残余角速度，再决定是否继续加。
+
+### 参数边界
+
+A2 的 400/2000 仍是**未上板标定**的软件包络值：实车只测过滑行减速度（144–168）与稳态
+PWM→速度增益（1.33），驱动加速度与 jerk 没有实测。若台架实测驱动加速度只有 ~250 cm/s²，
+把 `TARGET_RISE_CM_S2` 回调 **300**、其余不动即可（单常量）；A1 只用已标定的 `a_safe`，风险最低。
+
+
+## 0.5 分析结论（改动依据）
 
 当前圈速的瓶颈**不是极速，也不是表里的 cruise**，而是"每个弯前把目标压到入弯速度并保持几十厘米"
 这层软件限速，以及 160 cm/s² 的加速包络。把弯前减速改成连续的 `v ≤ sqrt(vt² + 2·a_safe·d)` 包络、
-加速包络提到 400–500 cm/s²，**不动任何硬件**就能把方案 4 从 67.0 s 压到 60.1 s（−10%），
-方案 1 81.0→73.6 s，方案 7 20.2→15.7 s，七组仍全部完赛、灰度杆元件覆盖不变。
+加速包络提到 400 cm/s²，**不动任何硬件**就能把方案 4 从 67.0 s 压到 60~62 s（−7~10%），
+方案 1 81.0→74.8 s，方案 7 20.2→17.5 s，七组仍全部完赛、灰度杆元件覆盖不变。
 再往上（弧速 60、−20%）必须先做主动短刹台架标定，并且先修好方案 4/5 的 idx4 短链角。
 
 ---
@@ -65,7 +128,7 @@ node docs/evidence/2026-11-07-course-verify/verify_course.mjs \
 | # | 改动 | 位置 | 实测收益（1/4/7 组） |
 |---|---|---|---|
 | A1 | 弯前减速改成连续包络：`base_speed = min(base, sqrt(vt² + 2·a_safe·gap))`，只在最后 2 cm 兜底压到 vt | `src/line_follow.c:746-750`（TS 对应 `line_speed` 同段） | 67.0→62.6、81.0→76.4（单独 −3.5~−4.5 s） |
-| A2 | 加速包络 `TARGET_RISE_CM_S2` 160→400–500、`BRAKING_TARGET_JERK_CM_S3` 800→2000–3000 | `include/motion_config.h:266,403` | −2.8~−3.5 s |
+| A2 | 加速包络 `TARGET_RISE_CM_S2` 160→**400**、`BRAKING_TARGET_JERK_CM_S3` 800→**2000**（已实施） | `include/motion_config.h:266,403` | −2.8~−3.5 s |
 | A3 | 通过型节点不再降到 16 cm/s：`COMPONENT_RECOVERY_SPEED_CM_S` 16→60 | `include/motion_config.h:385` | −1.0 s |
 | A4 | 出弯加速 `TURN_EXIT_ACCEL_CM_S2` 400→600 | `include/motion_config.h:258` | −0.8~−1.9 %（4 组全过、覆盖逐项不变） |
 | A5（可选） | 短段上限 `ROUTE_SHORT_SPEED_CM_S` 60→160 | `include/motion_config.h:443` | 仅 −0.4 s，可不做 |
@@ -123,7 +186,7 @@ node docs/evidence/2026-11-07-course-verify/verify_course.mjs \
 1. **先确认跑的是哪份表**：`src/route_table.c:15` 的 `ROUTE_SCHEME_SELECT` 默认 0，
    `platformio.ini` 无 `-D` 覆盖 → 编出来是 4 行调试表；且表内方案 1 的 cruise 是 80，`new_track_routes.json` 写 160。
    先定"要跑的组 + 真实速度"，否则后面所有调参都在错基线上。
-2. A 档按 A1→A2→A3 逐条上，每条只改一个常量/一个函数，先用 80 cm/s 跑单弯再跑整圈；
+2. 上板验证顺序（A1–A3 已实施，见 §0）：先用 80 cm/s 跑单弯再跑整圈；
    判据：`start_result` 正常、`ROUTE_BRAKING` 不出现 `ROUTE_FAILURE_ENTRY_SPEED`、
    `braking_accel_min_cm_s2` 与 `BRAKING_SAFE_DECEL_CM_S2` 同量级。
 3. 台架量短刹减速度（三档 120/160/190）→ 写 `a_safe = 0.8×实测` → 再把弧速 45→60。

@@ -62,6 +62,9 @@ typedef struct {
     float leg_from_x_cm, leg_from_y_cm;
     float leg_start_cm;
     float cross_cm;
+    /* 2026-11-09 环岛速度计划：顶点枢轴速度 / 直边速度（含到下一顶点的减速包络），
+     * 由 hexagon_update 每周期写入，line_follow 直接采用。 */
+    float speed_cm_s;
 } HexagonNavigation;
 typedef struct {
     HexagonNavigation hexagon;
