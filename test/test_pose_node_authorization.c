@@ -56,8 +56,11 @@ static void distance_then_node(Action action,bool arc)
                    {3,20,STOP,50,0,false,40,0}};
     if(action==STOP) {s[0]=s[1];s[0].segment_length_cm=50;}
     RoutePlanner p;setup(&p,s);
-    CHECK(!route_target_ready(&p,49.99f,true));
-    CHECK(route_target_ready(&p,50.0f,false));
+    /* 2026-11-10：门禁按探头里程计，翻转点在 segment_length - ROUTE_GATE_LOOKAHEAD_CM。
+     * 夹具用同一个常量表达，保持“刚过门禁才 ready”的原意。 */
+    const float gate=50.0f-ROUTE_GATE_LOOKAHEAD_CM;
+    CHECK(!route_target_ready(&p,gate-0.01f,true));
+    CHECK(route_target_ready(&p,gate,false));
     /* Even enough counted nodes before 50 cm cannot authorize the action. */
     for(unsigned i=0;i<3;++i) {
         node(&p);

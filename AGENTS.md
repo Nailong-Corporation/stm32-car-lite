@@ -1,12 +1,114 @@
 # 项目协作约定
 
+## 2026-11-10 方案1索引7右下角：左转未授权，单行段距275→265（最新）
+
+- 用户报 `{5,28,CUSTOM_TURN,80,-90,false,275,0,TURN_RIGHT_ANGLE_STRAIGHT_CM}` 本应左转却右偏。按要求仅DAP只读halt→读→resume→detach→close，不检查固件一致性、不读/比较Flash、不复位/烧录/写内存/START/操作电机。证据 `docs/evidence/2026-11-10-bottom-right-left-turn/`，读取前ELF已保留。附件IMG_1110.HEIC本机未能打开，结论依据日志。
+- 现场index7/FOLLOW/FAILURE_NONE，count6，navigation_recoveries=0；原点730.679443，角点d970.293396（进度239.613953），mask0x1f/position-3/CLEARING、目标28/28。旧门禁275−27.85=247.15，晚7.536 cm；角点被判通过而非执行左枢轴。最终LINE_STOP_LOST/GAP_HOLD，最后128帧81363–81998ms均raw255/line0、FOLLOW。短窗口不能重建整段右偏，不能说完整90°反向命令已被证实。
+- 仅方案1索引7段距275→265（基于动作完成原点的实车标定值），门禁237.15，角点余量2.464；前节点205.564仍提前31.586 cm，只计数。不改负角、计数、速度、9cm接近、全局前瞻或控制律，不改其他方案/外部仿真器、不运行生成器。生成器仍会覆盖回275，需先复核全部手工表。段长影响该行及后续waypoint，沿本段方向移动10cm，后续环岛/整圈未验证。
+- 新test_bottom_right_turn链接真实表/controller/灰度滤波/编码器，检查点从index7进度200、count4开始；两极性ASan/UBSan各2826 PASS，前节点不执行、角点授权、9.042cm后目标0/28向左。临时只回退265→275，两极性均在角点授权处失败（CLEARING/count6/28:28）。已入host入口。相关pose_turn_distance4×3794、pose_node4×24302、exit_search16、straight11486、bar_hold38 PASS；pio run SUCCESS（Flash53716/RAM11180）。完整入口仍停既有test_hexagon.c:63，不能宣称全绿。未烧录/未实车复测。
+- 诊断纠正：当前turn_exit数组只有2个元素；历史文档以turn_exit[2]等越界垃圾值推断未执行并不成立。新诊断只依据有效状态/轨迹/计数，禁止继续读取数组越界。
+
+## 2026-11-10 方案1第2行（135 cm、-90°）不转弯：角点节点被段距门禁判成过口（最新）
+
+- 用户行 `{ 2, 28.0f, CUSTOM_TURN, 80, -90.0f,false, 135.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}` 报“转弯失败”，要求只读 DAP 日志（**不检查固件一致性**）并修复。本轮只读：openocd(DAP,1MHz)→gdb halt→读→resume→detach→close；**未复位、未烧录、未写内存、未请求 START、未操作电机、未读/比较 Flash**。证据 `docs/evidence/2026-11-10-row2-turn-gate/`（`turn-state.txt`、`read-diag.gdb`、`read-time.elf`、前后回归日志）。
+- 现场：`LINE_STOPPED / LINE_STOP_LOST`，`state_before_stop=LINE_GAP_HOLD`，`ROUTE_FOLLOW / FAILURE_NONE`，`index=2`、`junctions_seen=3`、`origin_cm=510.646`、段进度 **141.745**（表内 135 已过）、`distance_cm=652.39`、`search_pending=true`、`candidate=none`、`heading_source=HEADING_IMU`。`turn_exit[2]` **未写入**（垃圾值）⇒ 索引 2 从未进入 EXECUTING。片上 `steps[0..5]` 与当前表逐字段一致（`-90`/135/`turn_approach_cm=9`），START 已接受。最后 128 帧（640 ms）全部 `raw=0xFF/line=0`（无任何线）、以约 18–20 cm/s 保持航向盲行；`reliable_age_ms=1785`、`route_phase_age_ms=1765` ⇒ 命中 2000 ms/30 cm 有界丢线窗口。
+- 根因（源码 + 现场数字一致）：`route_target_ready()` = `d+ROUTE_GATE_LOOKAHEAD_CM-origin_cm>=segment_length_cm`，旧 `ROUTE_GATE_LOOKAHEAD_CM=GRAY_FORWARD_OFFSET_CM=24` ⇒ 门禁在 `510.646+135-24=621.65`；角点节点实际在 **d=620.28** 确认（`turn_trace` 最后一帧，`mask=0x1f`、`position=-3`、`route_state=CLEARING`、`d=620.279`），比门禁早 **1.37 cm** ⇒ 按 `passing_junction` 计数丢弃（`junctions_seen` 2→3），门禁随后才打开但角点横线已在杆后，**再无节点**；车越过角点进入 `v_55_dashed`(5/5 cm 虚线) 后 30 cm 全黑 → 丢线停车。旧设计余量只有约 1 cm（表长=几何−5 给 5 cm，但杆半跨 3.85 cm 未计）。
+- 修复（`include/motion_config.h`）：新增 `GRAY_SENSOR_PITCH_CM=1.1f`、`GRAY_SENSOR_HALF_SPAN_CM=(3.5f*GRAY_SENSOR_PITCH_CM)`=3.85（与仿真 `map_data.ts` 的 ±0.55…±3.85 一致），`ROUTE_GATE_LOOKAHEAD_CM` 改为 `GRAY_FORWARD_OFFSET_CM + GRAY_SENSOR_HALF_SPAN_CM`（**27.85 cm**）。语义不变（正段距先达标 + 之后确认的灰度节点才授权，计数不提前放行），只是把“距离”挪到杆最外通道位置；本例复算门禁 617.80，余量 2.48 cm。枢轴位置不动：`turn_approach_cm` 从**节点确认**起算。未改表值、宏、控制律、阈值、速度、通过型计数/2 cm 去重、`search_pending`/制动包络。
+- 回归：`test_pose_turn_distance.c` 新增 `test_corner_node_authorizes_before_probe_gate`（按本现场数字：135 cm 行、节点 109.2 cm 出现→确认约 109.6）。旧常量 `-DROUTE_GATE_LOOKAHEAD_CM=24.0f` 断言失败退出 134（`regression-before-lookahead24.log`）；新常量 4 配置 3794 项 PASS（`regression-after.log`，ASan/UBSan）。同时保留“门禁后 1 cm 必须授权”“比门禁再早 20 cm 仍只计数”“段前 40 cm 只计数”。
+- 验证：`run_pose_turn_distance` 4×3794、`run_pose_node_authorization` 4×24302、`run_pose_exit_search` 16/16、`run_straight_gray_steer` 11486、`run_route_capacity` 8、`run_transverse_bar_hold` 34 全 PASS；`pio run` SUCCESS（Flash 53552 B / RAM 11180 B，常量改动不增 RAM）。完整 `run_host_tests.sh` 仍停在**既有** `test_hexagon.c:63`，不能宣称全绿。
+- 边界：**未烧录、未实车复测**。本修复只保证角点不再被判过口，不保证整圈：出口残余偏差、枢轴蠕行（90° 约 10.5 cm，已计入 `origin_cm`）、`v_55_dashed` 段、以及 `turn_approach_cm`（普通 9/三极管 14/19）与逐行表长仍需实车复核。若烧录后“开始转弯但与出弯线平行偏移”，属枢轴起点/蠕行，不要再把门禁压回 24 cm 或改成计数优先。仿真器 `src/sim/config.ts` 的 `ROUTE_GATE_LOOKAHEAD_CM` 仍为 24，需单独同步并重建 `dist/`（本轮未改外部工程）。
+
+## 2026-11-10 三极管正面横线：首帧锁航向直走、暂停灰度PID（最新）
+
+- 用户反馈三极管正面横线后两个斜分支会把车继续带走（左侧分支直接偏航，右侧分支也让角度偏），明确要求“检测到正面一横就保持位姿走完设定距离、暂停PID”，并指出上一轮仅冻结 `turn_approaching` 的修改无效。本轮未访问硬件、未烧录。
+- 缺口（只读审查）：上一轮只覆盖“节点已授权→EXECUTING接近段”。多发路径是 横线确认但正段距未达标→`passing_junction`→CLEARING（位姿2cm）→FOLLOW→单区域斜笔画→位置PID 重新接管；另有候选取消/侧别重建直接回FOLLOW，以及 `gray_is_component_pattern()` 不含全排`0xFF`（单区域宽线仅5~7路）无法充当首帧锁存。
+- 实现：`RoutePlanner` 新增 `bar_hold_state`(NONE/PENDING/PASS/TARGET)、`bar_hold_index/origin_cm/heading_rad/ms/clear_count`、`bar_hold_complete`，对外只加 `route_bar_hold_active()`。适用行为 `turn_approach_cm>0` 且非圆弧/非显式短连接/LEFT|RIGHT|CUSTOM_TURN；**新建**锁存只允许 FOLLOW/CANDIDATE/passing CLEARING，判据为滤波后 `line_mask==0xFF`，不等节点确认；EXECUTING 只能维持已有保持，不能新建（已授权动作不会因后到横线重算距离或航向）。候选取消/侧变/非目标过口 → 只解绑（PENDING→PASS），继续直走、仍正常计一次数并走原2cm去重。只有“原横线候选连续确认且 `route_target_ready()` 为真”才 PENDING→TARGET，把首帧 d/h 传给 `begin_action()` 的 `turn_approach_origin_cm/entry_heading/action_start_heading`（确认前与BRAKING行程都计入）；旧非目标横线永久失去绑定，新目标不得借用。
+- 控制：`line_follow.c` 在姿态FOLLOW分支之前新增统一保持分支，复位位置PID、锁存航向+`JUNCTION_YAW_DAMPING` 走 `straight_targets()`，最终双轮≤`min(base_speed,turn_speed,JUNCTION_SETTLE_SPEED_CM_S)`；位置/笔画方向/短暂居中/多区域/无线都不参与转向；BRAKING仍零输出优先。保持期间置 `abnormal`（不更新可靠线时间、不扩大丢线豁免），原2000ms/30cm丢线与入口时限照旧。
+- 时限与重武装：`bar_hold_complete` 一次锁存，未完成时先查首帧总时限（`JUNCTION_APPROACH_TIMEOUT_MS`）再接受当帧到距——同帧到限必须先停车；已完成等待重新武装时不被迟到超时误停。连续横线不刷新窗口；走满后需连续3帧居中窄线(≤3路)才重新武装。START/RECOVERING/真正起枢轴/换行清除。
+- 验证：新增 `test_transverse_bar_hold.c` + `run_transverse_bar_hold_tests.sh`（17用例×2极性，ASan/UBSan，已入 `run_host_tests.sh`）**34 PASS**；归档 `--before`（route/line_follow旧源码，头文件与其余依赖为工作树）**16 PASS/18 FAIL**（两种极性的 first_sample/early_pass/heading/bound_target/repeated_bar/cancelled_candidate/side_change/deadline/deadline_completion），日志 `docs/evidence/2026-11-10-transistor-bar-hold/{before.log,archived-before.log}`。`run_straight_gray_steer_tests.sh` 11486 PASS（其中“航向输入回零瞬间”旧断言改为允许滤波角速度阻尼衰减并要求最终收敛）；`run_pose_exit_search_tests.sh` 16组、`run_pose_turn_distance_tests.sh` 4×3790、`run_pose_node_authorization_tests.sh` 4×24302 PASS。完整入口仍停既有 `test_hexagon.c:63`，不能宣称全绿。`pio run` SUCCESS（Flash 53552 B / RAM 11180 B），`git diff --check` 通过，README 两幅 Mermaid 同步未渲染。
+- 边界：未烧录、未实车复测。判据是滤波后全排 `0xFF`；实物横线若只覆盖4~7路仍会按普通巡线处理，需实测后改判据，不要放宽成任意宽线。保持期上限沿用28/表内turn_speed，若仍被推歪先查IMU航向漂移与该上限，不要恢复灰度PID纠偏。STOP/STRAIGHT/HEXAGON/圆弧/显式短连接分支未改；显式短连接仍用投影几何，其 `turn_approach_origin_cm` 不被横线里程覆盖。
+
+## 2026-11-10 IMU 降级时 90° 过转到 ~105°：编码器估角系数 0.641→0.748（最新）
+
+- 用户现场：同一条 `{1,28.0f,CUSTOM_TURN,80,90.0f,false,105.0f,0,TURN_RIGHT_ANGLE_STRAIGHT_CM}`，**有时车体正好 90°、有时约 105°**，怀疑 IMU 初始化失败，要求检查并修复编码器估角算法。本轮只改“轮差→航向”的换算系数与文档/回归，未访问硬件、未烧录。
+- 根因：两个分支控制律完全相同，只差航向来源。IMU 正常时 `turn` 是 MPU6050 实测相对航向；IMU 初始化失败/失效后 `heading_source=HEADING_ENCODER`，`turn=(Δl−Δr)/WHEEL_TRACK_CM×ODOMETRY_HEADING_SCALE`（`src/odometry.c:82`）。所以“估角 90°、车体 105°”只能是估角只有真值的 `90/105=0.857`。`ODOMETRY_HEADING_SCALE=0.641` 来自 2026-11-07 一次**单点目测**（估角 90.05°、目测实际≈75°），与本次差分实测矛盾；2026-11-08 审计（`docs/analysis/2026-11-08-stability/01-hardware-io.md:502`）本就标注它“单点目测、IMU 失效后转向角系统性偏小”，即本次现象。
+- 修正：`include/motion_config.h` `ODOMETRY_HEADING_SCALE` **0.641f→0.748f**，`新系数=旧系数×实测/命令=0.641×105/90≈0.748`（等价于真实打滑增益：轮差只有约 75% 变成车体转角）。注释补现场标定步骤：读 `turn_exit[i].handoff_turn_rad` + 量车体实际角 → `新系数=当前系数×A/(handoff×180/π)`，合理区间 0.65~0.85。未改 `WHEEL_TRACK_CM`、距离系数、控制律、门限、路径表；IMU 正常时该系数不参与。
+- 回归：新增 `test/test_encoder_heading_scale.c` + `run_encoder_heading_scale_tests.sh`（已入 `run_host_tests.sh`）。显式车体真值模型：轮速一阶跟随 τ=40 ms、计数由轮程量化、**车体真实转角=0.748×(Δl−Δr)/track**；同一条 90° 行分别跑 IMU 与首帧即 `imu_valid=false` 的编码器轨迹，要求 IMU 交棒角≈90°−`ROUTE_WAYPOINT_EXIT_ANGLE_RAD`(6.9°)±3°、两条轨迹交棒角差 ≤4°、编码器交棒角 <90°、左右符号正确，并卡住系数与实测打滑增益之差 ≤0.06。旧 0.641：左转 IMU 82.0°/编码器 **95.8°**，差 13.8° → 失败（`docs/evidence/2026-11-10-encoder-heading-scale/regression-before-0.641.log`）；0.748：82.0°/82.0° → PASS 18103 项。修复后交棒角 82° 而非 90° 是设计（0.12 rad 提前交棒，剩余 ~7° 由离口灰度位置 PID 吃掉，IMU 分支实测正好 90° 即证据）。
+- 验证：`sh test/run_encoder_heading_scale_tests.sh` PASS；`pio run` SUCCESS（Flash 52884 B / RAM 11160 B）；复跑 `run_straight_gray_steer_tests`(11502)、`run_pose_turn_distance_tests`(四配置)、`run_pose_exit_search_tests`(16 组)、`run_pose_node_authorization_tests`、`run_route_capacity_tests`、`run_timing_guard_tests` 全 PASS。`sh test/run_host_tests.sh` 跑到新套件 PASS，聚合仍停在**既有** `test_hexagon.c:63`，不能宣称完整主机套件通过。
+- 边界：**未烧录、未实车复测**；0.748 由一次差分实测反推，非量角器标定值，地面/胎压/电压会改变打滑增益，改后应复测同一条 90° 行并重算。外部仿真器 `src/sim/config.ts` 仍为 0.641（该仓库有未提交改动，本轮未触碰），C/TS 同名常量一致性需单独同步并重建 `dist/`。该系数同时影响位姿 x/y 积分：对枢轴可忽略，对 `corner_arc_enabled=true` 的滚动圆弧行更直接（`arc_diff_cm_s=v·track/(2R)` 是几何差速，打滑让实际曲率变小）——当前表内圆弧行全为 false，将来启用要另标一轮，别把 0.748 直接除进差速。若仍偏，先查 `WHEEL_TRACK_CM`(14 cm 用户给)/`ODOMETRY_DISTANCE_SCALE`(1.0 无负载实测) 再动此系数。
+
+## 2026-11-10 185 cm距离优先确认 + 到角后有界出口搜索（最新）
+
+- 用户更新方案1前四行，并明确索引3 `{3,28,CUSTOM_TURN,80,90,false,185,0,TURN_TRANSISTOR_STRAIGHT_CM+5}` 必须距离先达标、再由下一个确认节点授权，计数3不能提前放行。route_target_ready未改（与本轮归档逐字一致），沿用探头基准=车轴段进度+24cm；表值和19cm接近保留，不运行生成器/仿真器。
+- 两次只读DAP现场（halt→读→resume→detach，无复位/写变量/烧录/Flash比较）：均index3/count6进入EXECUTING，转出约+90.45°后EXIT_RECAPTURE。第二次授权进度175.95cm，接近后194.99cm起转；出口投影已50.42cm、侧移9.04cm，下一行30cm短连接剩余−29.46cm。不能据此说“从未右转”；也没有前五个节点完整历史证明实物目标何时识别。证据与读取时ELF/SRAM见docs/evidence/2026-11-10-count3-no-right/。
+- 修复源码可复现的独立缺口：pose普通非arc±90°枢轴在旧近角点出口未命中且已转满角时，进入EXECUTING内部turn_exit_search；索引保留、不伪造出口、不盲授权短连接。冻结灰度PID，以目标出口航向+角速阻尼直行，最终双轮≤min(turn_speed,16)。搜索后连续3帧居中单区≤3路才交原enter_clear；1200ms/12cm先到停车且截止先于恢复帧。原动作超时限制搜索开始前，已搜索独立预算不刷新；短连接投影含搜索行程、空间不足仍停车。START清标记。近角点旧出口、非90°、arc、HEXAGON、gray-only保持。
+- 验证：新增ASan/UBSan8组×2极性16组PASS；归档旧route/controller（其余依赖为工作树）授权2组PASS、搜索14组FAIL。pose_turn_distance四配置各3790、straight_gray_steer11502、pose_node四配置各24302等PASS。完整入口仍停既有test_hexagon.c:63，不能宣称全绿。pio run SUCCESS（Flash52884 B/RAM11160 B），diff检查通过；README两幅Mermaid同步未渲染。修复后未上板/未烧录；不保证预期物理节点已正确触发或整圈成功。
+
+## 2026-11-10 三极管横线后按航向直走，非90°也使用表内距离（最新）
+
+- 用户给行 `{2,28,CUSTOM_TURN,80,-110,false,135,0,TURN_RIGHT_ANGLE_STRAIGHT_CM+5}`，明确横线让灰度全排识别后，应保持位姿直走设定距离，不应跟随三极管笔画。沿用“先不要写仿真”，未访问硬件、未烧录。
+- 根因：`begin_action()` 的 `turn_approaching` 原先仅允许±90°，导致非90°即使第9列为正也跳过直走。新增回归在旧代码分别失败于 `turn_approaching` 和“确认后行程>=设定距离”；修复为普通转弯配置正值即可接近，零值保持旧语义，圆弧/HEXAGON/STRAIGHT/STOP不新增接近阶段。
+- 直走沿用 `line_follow.c` 原有 `straight_targets()` + `action_start_heading` 航向反馈，灰度PID始终复位，灰度偏侧/全排/多区域/无线不参与转向；BRAKING后的航向基准现在保留确认节点时的入口航向。按编码器里程走满后才执行表内角度，不新增盲节点授权。
+- 用户当前宏为9/14 cm，保留；方案1第1行用户已改引用三极管宏，保留；第2行按用户给定改为 -110°、第9列保留普通宏+5（当前14 cm）。未运行生成器，避免覆盖手工表或写入仿真；生成脚本已支持非90°字段。
+- 验证：`run_pose_turn_distance_tests.sh` 四配置各3790项PASS；`run_straight_gray_steer_tests.sh` 11502项PASS（左右±110°、横线全排确认后14cm航向保持、偏侧笔画/多区域/无线不纠偏、航向偏离仍回正）；均ASan/UBSan。`pio run` SUCCESS（Flash52316 B / RAM11160 B）。未重跑完整主机套件，未验证实车偏移是否消除。
+
+## 2026-11-10 路径表配置转弯前直走总距离（最新）
+
+- 用户要求在 `route_table.c` define：普通直角 4 cm、三极管 6 cm，随后明确“先不要写仿真了”。本轮只改固件及生成脚本/文档，未修改外部仿真器、未访问硬件、未烧录。
+- `RouteStep` 第 9 列由追加量 `pivot_lead_cm` 改为总量 `turn_approach_cm`；`route_table.c` 定义 `TURN_RIGHT_ANGLE_STRAIGHT_CM=4.0f` / `TURN_TRANSISTOR_STRAIGHT_CM=6.0f`，方案 0–7 活动转弯行引用对应宏。Q11 在方案 2/6 是转弯角点，标为三极管；仅经过的三极管不改变该行出口类型。
+- 正值直接作为灰度路口确认后的直走总距离，包含入口 BRAKING 行程，不叠加 `TURN_PIVOT_APPROACH_CM`，不被位姿 late 缩短。0 为旧表兼容值，保留全局接近距离。显式短连接仍按原几何投影定位；STOP/STRAIGHT/HEXAGON 不使用此列。负值/非有限值判表非法。
+- 生成脚本已更新新列/宏，未运行生成（保留当前手工表值，也不写仿真）。仿真器仍是旧追加量语义，后续同步时需连类型、解析器、执行逻辑和内嵌表一并更新。
+- 验证：`run_pose_turn_distance_tests.sh` 四配置各 2146 项 PASS（ASan/UBSan，左右镜像、4/6 cm、入口减速行程计入、位姿 late 不缩短）；`pio run` SUCCESS（Flash 52276 B / RAM 11160 B）；`git diff --check` 通过。未重跑完整主机套件，不宣称完整套件通过；未实车验证。
+
+## 2026-11-10 A：段距门禁改按探头里程 + 圆枢轴接近 17 cm（最新）
+
+- 用户先报“`{1,28,CUSTOM_TURN,80,90,true,50,0}` 不转弯”，随后要求“圆弧开关全部改成 false”，并提出三极管斜线问题；本轮按用户批准的 **方案 A** 实施，未烧录。
+- **授权根因（两次实车读数一致）**：8 路杆在轮轴前 24 cm，角点总是先被探头看到；但 `route_target_ready()` 只按轮轴里程算 `d-origin_cm>=segment_length`，于是目标角点在门禁前约 24 cm 就确认、并按 `passing_junction` 计数丢弃，动作永不授权。第 1 行：`junctions_seen=0`、门禁 d=180.36 比丢线晚约 23 cm；第 0 行：角点节点在 d=86.7 被当成过口（`turn_exit[0].valid=false`、`turn_trace` 只有 `state=3` CLEARING，没有一次 EXECUTING），车直线冲出赛道、30 cm 盲行后 `LINE_STOP_LOST`。
+- **A 实现**：`include/motion_config.h` 新增 `ROUTE_GATE_LOOKAHEAD_CM`（默认 = `GRAY_FORWARD_OFFSET_CM`，设 0 恢复旧判据），`src/route.c:route_target_ready()` 改为 `d + ROUTE_GATE_LOOKAHEAD_CM - origin_cm >= segment_length`；仿真 `config.ts`/`route.ts` 1:1。语义仍是“距离先达标 + 确认的灰度节点才能授权”，只是把里程量在探头位置。
+- **同时纠正错误记录**：2026-11-08“起转延迟 17→10 cm”那条写的是“用户要求”，**用户 2026-11-10 明确否认**；`TURN_PIVOT_APPROACH_CM` 已恢复几何推导值 `GRAY_FORWARD_OFFSET_CM - WHEEL_TRACK_CM/2 = 24-7 = 17 cm`，代码注释与 AGENTS 旧条同步更正。
+- **三极管斜线（用户新增需求）**：`RouteStep` 新增第 9 列 `pivot_lead_cm`，叠加在“检测到路口之后还要多走”的里程上；由 `test/sync_new_track_routes.py` 按“角点是否落在三极管坐标”自动标注。仿真 `map_data.ts` 的 7 个三极管里 Q4/Q6/Q13/Q16/Q18/Q22 恰在角点、Q11(150,170) 在直段（不标注），取值 **4.0 cm**（V 形斜臂沿导线提前约 3.5~4.9 cm）。C 端在 `src/route.c` 普通/短连接三处枢轴接近距离里生效。
+- **圆弧开关全部 false**：方案 0–7 全表 `corner_arc_enabled=false`（仿真内嵌表同步）；生成器 `arc_flag()` 改为恒 false，避免重跑又变回去；内嵌表默认方案仍为 0（`firmware_sync.test.ts` 约定）。
+- 验证：`pio run` SUCCESS（Flash 52224 B / RAM 11160 B）；主机套件仍停在**既有**红测 `test_hexagon.c:63`（不涉及 HEXAGON 枢轴），其余含 `pose_node_authorization` 4×24302、`pose_turn_distance` 4×1022 全 PASS；新增回归 `test_corner_node_authorizes_at_bar`（角点节点在旧门禁前 1 cm 必须授权；提前 40 cm 仍只计数）与 `test_transistor_pivot_lead`（+4 cm 确实把起转推后 3.0~4.8 cm，回退新列即失败）。仿真 `tsc` 通过，`firmware_sync`/`pivot_lead` PASS，`firmware_parity` 逐帧 FSM/轮速一致。
+- 仿真整圈：方案 1 从“卡在 index 0”变为 **index 0→2 都转过**，但仍在 index 2 失败（位姿 (79.2,141.2)，x=55 那一侧偏东约 24 cm，`ROUTE_FAILURE_NONE`）。**未完成整圈、未烧录、未实车复测。** 下一步应在仿真里定枢轴出口残余偏差（起转点已按 track/2 改到角点前 7 cm，实测仍差 24 cm，说明出口/离口段还需一轮标定），再上板。
+- 夹具同步：`test_pose_node_authorization.c` 与仿真 `distance_node.test.ts` 里写死 50/105 cm 门禁的两处断言改为按 `ROUTE_GATE_LOOKAHEAD_CM` 表达（契约不变，只换基准）。
+
+## 2026-11-10 方案 1 第 1 行不转弯：授权从未发生
+
+- 用户报“本该执行 `{1, 28.0f, CUSTOM_TURN, 80, 90.0f, true, 50.0f, 0.0f}` 但不转弯”。本轮**只读 DAP 诊断**（halt→读→resume→detach），未复位、未烧录、未写内存、未操作电机，**未比对 flash 与本地 bin**（用户要求）；固件源码/表/参数未改。原始 dump 与结论：`docs/evidence/2026-11-10-route-row1-no-turn/`。
+- 片上 `steps[1]` 与用户行逐字段相同（0～7 行 = 方案 1 表），START 只 1 次 → 不是旧构建/表不符。现场：`LINE_STOPPED/LINE_STOP_LOST`、`ROUTE_FOLLOW/FAILURE_NONE`、`index=1`、**`junctions_seen=0`**、`origin_cm=130.36`、停车 d=188.21（进度 **57.85 > 50**、`search_pending=true`、base 43.9≈搜口限速）。
+- 最后 128 周期（640 ms）每一帧都是 `raw=0xFF/line=0x00`（整杆全黑＝无线），双轮 44～46 cm/s 盲行；最后可靠线在 705 ms 前（d≈157.6，进度≈27）。命中 `POSE_BOUNDED_LOSS_MS/CM = 2000/30` ⇒ 30 cm 有界丢线到限停车，不是路口超时/速度/几何故障。
+- 根因：**该行从未被授权**（`turn_approaching=false`、`arc_active=false`、`candidate=0`）。`route_target_ready()`（`src/route.c:620`）要求 `d-origin_cm≥50` 且必须有确认的灰度节点；门禁点 d=180.36 比丢线晚约 23 cm，打开时杆下已无线可确认。
+- 结构性冲突（第 0 行转得完美也会撞上）：杆前伸 24 cm ⇒ 角点 K=(55,0) 的灰度窗口在车轴 x≈31（进度≈22）；此时即便确认节点，`passing_junction=!route_target_ready(...)`（`src/route.c:903`）也只按“通过型”计数、不授权。`origin_cm` 取上一动作交棒点（出弯切点 x≈13），故 50 cm 门禁落在 **x≈63（角点后 8 cm）**，比灰度窗口晚约 32 cm 车轴行程；滚动圆弧本应在 E=K−R·u（x=42，进度≈33）起转，门禁也已晚于 E。
+- 第 0 行另有独立问题：`turn_exit[0]` 的 `line_confirmed_exit=false`、`clearing_mask=handoff_mask=0`、`handoff_turn_rad=1.708`（目标 1.571）⇒ 纯位姿交棒、过转约 10°，CLEARING（mask=0）仍给 11/40 右转差速再推 4.5°，随后段内一直离线。
+- 旁证：停车后滑行 9 cm，灰度变 `line_mask=0xFF`（整杆全白）＝杆停在 x=95 竖线上，与 x=55…95 之间 y=0 无导线的表内几何一致。该现场与仿真器同型：2026-11-10 授权规则同步后，方案 1 完赛检查卡在第 0 项 FOLLOW、(0.1,−7.9)、未确认灰度路口。
+- 未证明：未比对 flash；丢线瞬间真实横偏只有编码器/IMU 位姿估计；第 0 行过转是打滑还是 80 cm/s 入弯过快未定。**未烧录、未实车复测。** 可选修法（A 仅圆弧行恢复前杆到 E 授权／B 圆弧行段距再减 R／C 锁存末节点待段距／D 先修第 0 行离口）已在证据 README §8 列出，等用户决定，本轮未改。
+
+## 2026-11-10 DAP 无法烧录：探针已枚举但字符串描述符 stall
+
+- 用户报“DAP 无法烧录”。本轮只做主机端只读诊断 + 一条工具改进；未烧录、未复位、未写内存、未操作电机，固件源码/路径表/参数未改。
+- 结论：不是端口占用也不是 OpenOCD 配置问题。ps 无 openocd/pyocd/gdb，3333/4444/6666 全空闲；ioreg 能看到 CMSIS-DAP（0x0d28:0x0204，bcdDevice 0x0202，serial CH570RF0002，vendor string WCH，挂在 VIA Labs USB2.0 Hub 之后），但 libusb 对 EP0 的 serial/product/interface 三类字符串请求全部 Pipe error，OpenOCD 因此报 unable to find a matching CMSIS-DAP device。
+- 与后端、速度、序列号无关，均复现：usb_bulk / hid（无 HID 接口，预期失败）/ adapter speed 500·1000 / adapter serial CH570RF0002。system_profiler SPUSBDataType 完全不列出该设备，只有 ioreg 的枚举缓存字符串 ⇒ 枚举之后才失效。
+- 判定为探针固件/USB 链路状态，而非主机软件：典型成因为两级 hub/扩展坞供电不足、线材或非数据线、目标板 3.3V/5V 侧短路或过流、或上一轮烧录后 WCH-Link/DAPLink 固件异常。
+- 改动：tools/free_dap.sh 的 verify_probe() 新增 Pipe error / could not read ... string 分支，直接输出上述判定与 4 步排查（退出码 5），不再笼统提示“检查 USB 线”。sh -n 通过，--check 实测输出新分支。
+- 待用户执行：拔插探针并直插 Mac 口 → free_dap.sh --check 看到 Interface ready → pio run -t upload；仍 Pipe error 则换线/断开目标板排针/换口，全部口都这样则是探针固件需恢复。
+- 证据：docs/evidence/2026-11-10-dap-upload/README.md。
+
+## 2026-11-10 位姿不再否决可见窄线（换赛道第 1 条，最新）
+
+- 用户先要求审查换赛道硬编码，再明确“只修改第一条”。本轮只改这条控制判据；路线数值、阈值、转弯几何、授权规则均未动；未访问硬件、未烧录。
+- 改动：`src/line_follow.c:gray_plausible()` 删除 `expected=-pose_cross/0.55` + 4 权重带宽的否决，改为**单区域窄线一律可信**；位姿只否决 `!route_is_narrow_line()`（宽线/多区域/空心图形/无线）。`JUNCTION_POSE_GRAY_SPREAD` 停用（保留常量与仿真器同名对应），头文件与 README 同步。
+- 动机与实测：表内没有动作的折线在 24 cm 前视杆上是“线滑到边沿”（3 路、position ±5），旧规则把它判不可信→按位姿直行。探针：position=+4 差速 17.0、+5 差速 0.00 进 `LINE_GAP_HOLD`，之后 **35.1 cm 丢线 `LINE_STOP_LOST`**。修复后弯道序列 +5→+4→+3→+2→+1→0 全程 TRACKING、最大差速 23.1 cm/s、未停车。
+- 回归：`test/test_straight_gray_steer.c` 新增第 5 组（左右镜像贴边窄线，要求 TRACKING、|差速|≥3 且符号正确、索引不推进）；回退本改动后在第 230 行 `follow.state==LINE_TRACKING` 断言失败。该套件 10030 项 PASS。
+- 验证：`pio run` SUCCESS（Flash 51052 B / RAM 11160 B，比上轮少 112 B）。主机套件仍停在既有 `test_hexagon.c:63`（旧夹具与新授权冲突，非本轮）；`hexagon_entry` 只编译 route.c、`short_link` 只编译 route.c、`maneuver_loss`/`total_distance`/`pass_heading` 走 `POSE_NAV_ENABLED=0`（该分支新旧两版 `gray_plausible` 都恒为 true，且用 HEAD 控制器复跑 `pass_heading` 同样失败）→ 均为既有红测。
+- 边界：印刷笔画/环岛斜边若只露 1~3 路会被短暂当作线跟随（元件窗口/出口证据未改）。HEXAGON 动作内部走独立多边形 FSM，不受影响；风险集中在进环前/出环后的普通直段。若实车被带入环岛斜边，应做“按行标记是否允许贴边跟随”，不要恢复全局位姿否决。未烧录、未实车复测。
+
 ## 2026-11-10 换赛道硬编码审查 + 表行数上限修复（最新）
 
 - 用户问“还有没有死板问题，换一个赛道就可能出错”。本轮=**审查 + 一条修复**；未改控制律、阈值、路线数值；未访问硬件、未烧录。
 - 修复：`ROUTE_MAX_STEPS` 32→**64**；`src/route.c:route_init` 增加 `count<=ROUTE_MAX_STEPS`。旧实现只在 `pose_valid` 里比较上限，表超限时仍判合法但位姿导航（滚动圆弧、弯前包络、环岛校验、位姿横偏回线）被**静默**关闭。主机实测旧实现 33 行表 `valid=1 pose_mode=0`；新回归在旧实现下 `pose_nav_alive(33)` 断言失败。
 - 新增 `test/test_route_capacity.c` + `run_route_capacity_tests.sh`（4 配置各 8 项 PASS），已入 `run_host_tests.sh`。
 - 审查发现的未修硬编码（README “更换赛道移植清单”有完整表）：
-  1. **非表内动作的折线会被位姿否决**（最高风险）：`gray_plausible()` 的 `expected=-cross/0.55` + `JUNCTION_POSE_GRAY_SPREAD=4` 仍生效。探针：position=+4 走位置 PID（差速 17.0 cm/s），+5 进 `LINE_GAP_HOLD`（差速 0.00），之后丢线 **35.1 cm** 后 `LINE_STOP_LOST`。当前赛道全 90° 表内弯所以看不到。
+  1. **非表内动作的折线会被位姿否决**（最高风险）：**同日已修**，见上一条。
   2. 段距达成立即 `search_pending` 把基础速度封到入口上限，直到路口出现 → 距离设短就长距离低速爬行。
   3. `route_start()` 的 waypoint 链是累加的：单行段距改动会平移其后所有角点，影响弯前包络/圆弧/环岛。
   4. 起点位姿、六边形圆心/边长/角度、`CORNER_ARC_RADIUS_CM=13`、路口确认窗口（3 帧/0.1 cm、100 ms、1.5 cm/250 ms、2 cm 去重）都是当前赛道的绝对值。
@@ -362,7 +464,8 @@
 
 ### 追加（同日 12:0x）：起转延迟 17 → 10 cm
 
-- 用户要求“灰度检测到路口后走 10 cm 就起转”，反馈当前偏迟。板上只读实测（本次 dump 与本地 ELF
+- **2026-11-10 用户更正：从未要求过该值**（原文“用户要求检测到路口后走 10 cm 起转”是当时会话的推断，作废；
+  同日已按几何推导恢复 24 − track/2 = 17 cm）。板上只读实测（本次 dump 与本地 ELF
   逐字节一致，即含上面 START 修复的固件）：第 0 行左转的 `turn_trace` 显示动作开始 `entry_cm=95.42`、
   起转（0/28 cm/s 枢轴）≈95.4、`turn_rad` 到 −1.51 rad（90°）在 108.6 cm，CLEARING 在 107.8 cm；
   该段全程 `mask=0`（枢轴期间灰度没看到线，纯位姿/航向完成），之后在 157.6 cm 丢线停车

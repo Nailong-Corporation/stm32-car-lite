@@ -6,7 +6,7 @@ trap 'rm -f "$test_binary"' EXIT HUP INT TERM
 # 2026-11-08 field regression: the pose-mode straight branch must steer with the
 # grey position PID (gyro only damps yaw), and pose drift must not veto a visible
 # narrow line. Host build needs a synthetic IMU heading, hence MPU6050_ENABLED=1.
-"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -g -DPOSE_NAV_ENABLED=1 \
+"${CC:-cc}" -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=1 \
     -DMPU6050_ENABLED=1 -fsanitize=address,undefined -fno-omit-frame-pointer \
     -I"$project_dir/include" \
     "$project_dir/test/test_straight_gray_steer.c" "$project_dir/src/gray_sensor.c" \

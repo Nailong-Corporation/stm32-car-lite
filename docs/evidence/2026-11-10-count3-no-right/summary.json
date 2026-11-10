@@ -1,0 +1,18 @@
+{
+  "origin_cm": 841.245972,
+  "entry_cm": 1036.23376,
+  "entry_heading": 0.568737864,
+  "action_start_heading": 0.568737864,
+  "turn_approach_origin_cm": 1017.19287,
+  "short_link_heading": 2.13953424,
+  "short_link_forward_cm": 50.42453,
+  "short_link_lateral_cm": -9.03724957,
+  "short_link_pivot_lead_cm": 9.03724957,
+  "short_link_last_heading": 2.14736366,
+  "pose_axle_x_cm": 287.291809,
+  "pose_axle_y_cm": 154.651077,
+  "confirmation_progress_cm": 175.94689799999992,
+  "pivot_progress_cm": 194.98778800000002,
+  "turn_deg": 90.44859554128006,
+  "remaining_short_link_cm": -29.461779569999997
+}

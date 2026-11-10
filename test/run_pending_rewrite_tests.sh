@@ -9,7 +9,7 @@ sh "$project_dir/test/run_pass_heading_tests.sh"
 # Detailed junction-evidence polarity replay (fixtures still assume the retired
 # weak-edge/bilateral evidence; the new resistor-count rule needs new fixtures).
 for invert in 0 1; do
-    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
         -I"$project_dir/include" -DMPU6050_ENABLED=0 -DODOMETRY_HEADING_SCALE=1.0f \
         -DGRAY_INVERT_ENABLED="$invert" \
         "$project_dir/test/test_junction_evidence.c" "$project_dir/src/gray_sensor.c" \
@@ -23,7 +23,7 @@ done
 for approach in 0 1; do
     for exit_accel in 0 1; do
         for reverse_brake in 0 1; do
-            "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
+            "${CC:-cc}" -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
                 -fsanitize=address,undefined -fno-omit-frame-pointer \
                 -I"$project_dir/include" -DMPU6050_ENABLED=0 -DODOMETRY_HEADING_SCALE=1.0f \
                 -DENCODER_CONTROL_ENABLED=1 -DPRESET_ROUTE_ENABLED=1 \
@@ -34,7 +34,7 @@ for approach in 0 1; do
                 "$project_dir/src/route_table.c" "$project_dir/src/speed_control.c" \
                 "$project_dir/src/line_follow.c" -lm -o "$test_binary"
             "$test_binary"
-            "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic \
+            "${CC:-cc}" -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic \
                 -I"$project_dir/test/fakes" -I"$project_dir/include" \
                 -DMOTOR_REVERSE_BRAKE_ENABLED="$reverse_brake" \
                 "$project_dir/test/test_motor_hal.c" "$project_dir/src/motor.c" \
@@ -46,7 +46,7 @@ done
 
 # Near-angle/no-line convergence and low-speed clearance; real IMU yaw and fallback.
 for imu in 0 1; do
-    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
         -fsanitize=address,undefined -fno-omit-frame-pointer \
         -I"$project_dir/include" -DMPU6050_ENABLED="$imu" -DODOMETRY_HEADING_SCALE=1.0f \
         "$project_dir/test/test_turn_settling.c" "$project_dir/src/gray_sensor.c" \

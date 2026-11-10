@@ -75,6 +75,19 @@ verify_probe() {
     say "OK：探针可正常打开（SWD，rc=${rc}）。"
     rm -f "$log"; return 0
   fi
+  if grep -q 'Pipe error' "$log" \
+     || grep -qE 'could not read (product|serial|interface) string' "$log"; then
+    # 设备已枚举（vid/pid 可读）但 EP0 的字符串描述符请求被 stall：不是端口占用，
+    # 而是探针固件/USB 链路在枚举后不再响应控制传输（供电不足、hub、固件异常）。
+    say "FAIL：探针已枚举，但 USB 字符串描述符请求被 stall（Pipe error）。"
+    say "      这不是端口/进程占用；设备在，只是探针不再响应控制传输。依次排查："
+    say "      1) 拔插探针（等 3-5 s），并直插 Mac 的 USB 口，绕开 hub/扩展坞；"
+    say "      2) 换一根数据线（排除纯充电线/接触不良）；"
+    say "      3) 断开目标板 3.3V/5V 排针，只用探针供电，排除目标侧短路/过流拖垮探针；"
+    say "      4) 换 USB 口/另一台电脑：换口即正常=hub 或供电问题，"
+    say "         所有口都这样=探针固件异常，需恢复 DAPLink/WCH-Link 固件或换探针。"
+    rm -f "$log"; return 5
+  fi
   if grep -qE 'unable to open|open failed|LIBUSB|device is busy|busy' "$log"; then
     say "FAIL：探针仍被占用（设备打开失败）。若端口已空闲，通常是 USB 层残留："
     say "      拔插探针 / 换 USB 口，或用另一个用户态进程（pyocd、gdb、IDE 调试器）在占用。"

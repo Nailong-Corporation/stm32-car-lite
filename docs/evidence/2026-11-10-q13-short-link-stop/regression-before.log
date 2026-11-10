@@ -1,0 +1,26 @@
+short_link_exit_capture mode=archived-before
+route=/Users/zhendong/Documents/PlatformIO/Projects/car_stm32/docs/evidence/2026-11-10-q13-short-link-stop/route-before.c; all other sources/headers/table=working-tree
+BUILD polarity=0 ASan/UBSan
+field third-frame ms=40415 mask=0x70 position=3.0 index=8 search=1 exit_count=0 remaining=2.5190
+ASSERTION test_field:129: car.route.index==9 && car.route.state==ROUTE_EXECUTING
+EXPECTED FAILURE polarity=0 case=field exit=1
+ASSERTION test_mirrors:217: f.p.exit_count==i
+EXPECTED FAILURE polarity=0 case=mirrors exit=1
+ASSERTION captured:198: f->p.index==9 && f->p.state==ROUTE_EXECUTING && f->p.short_link_active
+EXPECTED FAILURE polarity=0 case=heading-boundary exit=1
+PASS short_link_exit_capture scope polarity=0 checks=94
+PASS short_link_exit_capture interruptions polarity=0 checks=330
+PASS short_link_exit_capture priority polarity=0 checks=95
+BUILD polarity=1 ASan/UBSan
+field third-frame ms=40415 mask=0x70 position=3.0 index=8 search=1 exit_count=0 remaining=2.5190
+ASSERTION test_field:129: car.route.index==9 && car.route.state==ROUTE_EXECUTING
+EXPECTED FAILURE polarity=1 case=field exit=1
+ASSERTION test_mirrors:217: f.p.exit_count==i
+EXPECTED FAILURE polarity=1 case=mirrors exit=1
+ASSERTION captured:198: f->p.index==9 && f->p.state==ROUTE_EXECUTING && f->p.short_link_active
+EXPECTED FAILURE polarity=1 case=heading-boundary exit=1
+PASS short_link_exit_capture scope polarity=1 checks=94
+PASS short_link_exit_capture interruptions polarity=1 checks=330
+PASS short_link_exit_capture priority polarity=1 checks=95
+BEFORE expected failures matched=True
+RESULT: PASS=6 FAIL=6

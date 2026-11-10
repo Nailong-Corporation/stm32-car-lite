@@ -1,0 +1,65 @@
+PASS: timing guard tolerates one over-budget cycle, latches sustained/2x overruns
+PASS: +/-110 degree turns hold entry heading for 14 cm across transistor strokes
+PASS: user 50 cm row stays straight beyond 80 cm until a grey junction, arc off/on
+PASS: pose=0 slow-feedback +/-1 grey jitter peak target difference 6.000 cm/s
+PASS: pose=1 slow-feedback +/-1 grey jitter peak target difference 6.000 cm/s
+PASS: blank bar arms the bounded loss window without pose help (stopped after 31.5 cm) and straight-line steering is owned by the grey position PID, pose drift cannot veto a visible line (11502 checks)
+pose_turn_distance: 3790 checks passed
+pose_turn_distance: 3790 checks passed
+pose_turn_distance: 3790 checks passed
+pose_turn_distance: 3790 checks passed
+pose_exit_search mode=working-tree
+route=/Users/zhendong/Documents/PlatformIO/Projects/car_stm32/src/route.c
+controller=/Users/zhendong/Documents/PlatformIO/Projects/car_stm32/src/line_follow.c
+BUILD polarity=0
+RUN polarity=0 case=authorization
+PASS pose_exit_search: authorization (GRAY_INVERT_ENABLED=0, checks=9748)
+RUN polarity=0 case=search
+PASS pose_exit_search: search (GRAY_INVERT_ENABLED=0, checks=10830)
+RUN polarity=0 case=noise
+PASS pose_exit_search: noise (GRAY_INVERT_ENABLED=0, checks=10630)
+RUN polarity=0 case=deadline
+PASS pose_exit_search: deadline (GRAY_INVERT_ENABLED=0, checks=31379)
+RUN polarity=0 case=handoff
+PASS pose_exit_search: handoff (GRAY_INVERT_ENABLED=0, checks=20962)
+RUN polarity=0 case=geometry
+PASS pose_exit_search: geometry (GRAY_INVERT_ENABLED=0, checks=20808)
+RUN polarity=0 case=reset
+PASS pose_exit_search: reset (GRAY_INVERT_ENABLED=0, checks=10402)
+RUN polarity=0 case=controller
+PASS pose_exit_search: controller (GRAY_INVERT_ENABLED=0, checks=2268)
+BUILD polarity=1
+RUN polarity=1 case=authorization
+PASS pose_exit_search: authorization (GRAY_INVERT_ENABLED=1, checks=9748)
+RUN polarity=1 case=search
+PASS pose_exit_search: search (GRAY_INVERT_ENABLED=1, checks=10830)
+RUN polarity=1 case=noise
+PASS pose_exit_search: noise (GRAY_INVERT_ENABLED=1, checks=10630)
+RUN polarity=1 case=deadline
+PASS pose_exit_search: deadline (GRAY_INVERT_ENABLED=1, checks=31379)
+RUN polarity=1 case=handoff
+PASS pose_exit_search: handoff (GRAY_INVERT_ENABLED=1, checks=20962)
+RUN polarity=1 case=geometry
+PASS pose_exit_search: geometry (GRAY_INVERT_ENABLED=1, checks=20808)
+RUN polarity=1 case=reset
+PASS pose_exit_search: reset (GRAY_INVERT_ENABLED=1, checks=10402)
+RUN polarity=1 case=controller
+PASS pose_exit_search: controller (GRAY_INVERT_ENABLED=1, checks=2268)
+RESULT: PASS all 16 case/configuration pairs
+PASS: distance AND confirmed grey node, pose and grey-only (24302 checks)
+PASS: distance AND confirmed grey node, pose and grey-only (24302 checks)
+PASS: distance AND confirmed grey node, pose and grey-only (24302 checks)
+PASS: distance AND confirmed grey node, pose and grey-only (24302 checks)
+PASS: rows<=64 keep pose navigation, over-cap tables fail loudly (8 checks)
+PASS: rows<=64 keep pose navigation, over-cap tables fail loudly (8 checks)
+PASS: rows<=64 keep pose navigation, over-cap tables fail loudly (8 checks)
+PASS: rows<=64 keep pose navigation, over-cap tables fail loudly (8 checks)
+SKIP (strict-exit suite, see test/run_host_tests.sh): /Users/zhendong/Documents/PlatformIO/Projects/car_stm32/test/run_turn_angle_exit_tests.sh
+PASS: parallel-pair midpoint/raw path (invert=0 seam=0, 1902 checks)
+PASS: parallel-pair midpoint/raw path (invert=0 seam=1, 1902 checks)
+PASS: parallel-pair midpoint/raw path (invert=1 seam=0, 1902 checks)
+PASS: parallel-pair midpoint/raw path (invert=1 seam=1, 1902 checks)
+SKIP (route-table generator manifest drift, see firmware/README.md): run_distance_node_contract_tests.sh
+SKIP (strict-exit test_left_fail.c)
+Assertion failed: (p->state==ROUTE_EXECUTING), function enter_ring, file test_hexagon.c, line 63.
+test/run_host_tests.sh: line 61: 44147 Abort trap: 6           "$test_binary"

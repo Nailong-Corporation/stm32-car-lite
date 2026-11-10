@@ -1,0 +1,24 @@
+Supplemental baseline: THIS REVIEW pre-fix production snapshot, captured before test edits.
+Not the original no-hold route-before.c archive.
+/private/var/folders/22/c4j0h0n904gbvx1yt7092s7h0000gn/T/zed-agent-terminal-vYb04A/bar_hold_review_before_bdjqbh9k/route.c sha256=99386f7c83f5c384d475de0b6d59b4c0d6ad41e49ebdfca0dcc29c02c2284bc9
+/private/var/folders/22/c4j0h0n904gbvx1yt7092s7h0000gn/T/zed-agent-terminal-vYb04A/bar_hold_review_before_bdjqbh9k/line_follow.c sha256=916a1dad3dc47ec94749e060c891193ee3c6ef69bebbcb95456c861bd7acbd62
+/private/var/folders/22/c4j0h0n904gbvx1yt7092s7h0000gn/T/zed-agent-terminal-vYb04A/bar_hold_review_before_bdjqbh9k/include/route.h sha256=f7f12a6e77f8a69a4efc9d1bab1b1b01bb0e90270ffc29e8a993a79adb17640a
+Snapshot includes all then-current include headers; remaining C dependencies use working tree.
+BUILD polarity=0
+RUN polarity=0 case=late_bar
+FAIL late_bar/test_late_bar:400: fabsf((car.route.turn_approach_origin_cm)-(origin))<(.001f) [ms=8905 d=171.2700 route=2 index=3 count=1 mask=ff pid=0 targets=25.782/28.000 stop=0 failure=0]
+RUN polarity=0 case=deadline_completion
+deadline completion: state=2 failure=0 approaching=0 age=3000 travel=19.0000
+FAIL deadline_completion/test_deadline_completion:472: f.p.state==ROUTE_FAILED && f.p.failure==ROUTE_FAILURE_EXIT_RECAPTURE [ms=0 d=0.0000 route=0 index=0 count=0 mask=00 pid=0 targets=0.000/0.000 stop=0 failure=0]
+RUN polarity=0 case=completed_wait
+PASS transverse_bar_hold: completed_wait polarity=0 checks=1054
+BUILD polarity=1
+RUN polarity=1 case=late_bar
+FAIL late_bar/test_late_bar:400: fabsf((car.route.turn_approach_origin_cm)-(origin))<(.001f) [ms=8905 d=171.2700 route=2 index=3 count=1 mask=ff pid=0 targets=25.782/28.000 stop=0 failure=0]
+RUN polarity=1 case=deadline_completion
+deadline completion: state=2 failure=0 approaching=0 age=3000 travel=19.0000
+FAIL deadline_completion/test_deadline_completion:472: f.p.state==ROUTE_FAILED && f.p.failure==ROUTE_FAILURE_EXIT_RECAPTURE [ms=0 d=0.0000 route=0 index=0 count=0 mask=00 pid=0 targets=0.000/0.000 stop=0 failure=0]
+RUN polarity=1 case=completed_wait
+PASS transverse_bar_hold: completed_wait polarity=1 checks=1054
+RESULT: PASS=2 FAIL=4
+FAILED: [(0, 'late_bar'), (0, 'deadline_completion'), (1, 'late_bar'), (1, 'deadline_completion')]

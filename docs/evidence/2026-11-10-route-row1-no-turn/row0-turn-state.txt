@@ -1,0 +1,60 @@
+main () at src/main.c:198
+198	    for (;;) {
+=== diagnostics ===
+$1 = 17805
+$2 = LINE_STOPPED
+$3 = LINE_STOP_LOST
+$4 = LINE_START_ACCEPTED
+$5 = ROUTE_FOLLOW
+$6 = ROUTE_FAILURE_NONE
+$7 = 0
+$8 = 2
+$9 = 158.045013
+$10 = 1.03877389
+$11 = 1.00412023
+$12 = 158.186737
+$13 = GRAY_AMBIGUOUS
+$14 = 255 '\377'
+$15 = 0
+$16 = 0
+$17 = 0
+$18 = -4.20389539e-45
+$19 = -4.20389539e-45
+=== stop snapshot ===
+$20 = {valid = true, reason = LINE_STOP_LOST, state_before_stop = LINE_GAP_HOLD, route_state = ROUTE_FOLLOW, route_state_before_update = ROUTE_FOLLOW, route_failure = ROUTE_FAILURE_NONE, speed_fault = SPEED_FAULT_NONE, speed_fault_wheel = 0 '\000', observation = {kind = GRAY_NONE, raw_mask = 255 '\377', line_mask = 0 '\000', selected_mask = 0 '\000', white_count = 0 '\000', region_count = 0 '\000', position = 0, prefilter_mask = 0 '\000', seam_mask = 0 '\000'}, counts = {left = 55069, right = 11450}, sample_ms = 32848, reliable_age_ms = 2545, route_phase_age_ms = 3955, route_index = 0, junctions_seen = 2, final_segment_active = true, final_segment_progress_cm = 155.451447, dt_s = 0.00499999989, base = 16.7831688, left_target_cm_s = 13.5663385, right_target_cm_s = 20, left_speed_cm_s = 29.8989735, right_speed_cm_s = 32.6017265, distance_cm = 155.309723, route_progress_cm = 155.451447, clear_progress_cm = 68.5734024, turn_rad = 0.102638245, actual_turn_rad = 0.102638245, exit_candidate_age_ms = 0, exit_candidate_progress_cm = 0, exit_candidate_pending = false, exit_confirm_samples = 0 '\000', handoff_early = false, segment_start_progress_cm = 0, turn_exit_branch = false, exit_line_mask = 0 '\000', exit_recovery_active = false, exit_lateral_error_cm = 0, component_recovery_age_ms = 0, component_recovery_progress_cm = 0, braking_accel_cm_s2 = 43.4557419, braking_required_cm_s2 = inf, braking_reverse_ms = 0, braking_imu_used = false, braking_reverse_active = false, heading_source = HEADING_IMU, heading_fallback_reason = HEADING_FALLBACK_NONE, heading_fallback_ms = 0}
+=== route turn state ===
+$21 = ROUTE_FOLLOW
+$22 = 0
+$23 = 0.0346536636
+$24 = 0.0346536636
+$25 = 86.7363205
+$26 = 10
+$27 = 86.7363205
+$28 = false
+$29 = 0
+$30 = false
+$31 = false
+$32 = false
+$33 = false
+$34 = false
+$35 = 0
+$36 = 0
+$37 = -4.80825292e-06
+$38 = 0
+$39 = -0.141726017
+$40 = 69.3409195
+$41 = 4.07755852
+$42 = 1.03877389
+$43 = 158.045013
+$44 = 1.38535058
+=== on-chip table rows ===
+$45 = {junction_count = 2, turn_speed = 28, action = CUSTOM_TURN, cruise_speed = 80, angle_deg = 90, corner_arc_enabled = false, segment_length_cm = 105, short_link_cm = 0, pivot_lead_cm = 0}
+$46 = {junction_count = 1, turn_speed = 28, action = CUSTOM_TURN, cruise_speed = 80, angle_deg = 90, corner_arc_enabled = false, segment_length_cm = 50, short_link_cm = 0, pivot_lead_cm = 0}
+$47 = {junction_count = 2, turn_speed = 28, action = CUSTOM_TURN, cruise_speed = 80, angle_deg = -90, corner_arc_enabled = false, segment_length_cm = 135, short_link_cm = 0, pivot_lead_cm = 0}
+$48 = {junction_count = 2, turn_speed = 28, action = CUSTOM_TURN, cruise_speed = 80, angle_deg = 90, corner_arc_enabled = false, segment_length_cm = 185, short_link_cm = 0, pivot_lead_cm = 4}
+=== turn exit diagnostics ===
+$49 = {valid = false, handed_off = false, capture_seen = false, line_confirmed_exit = false, capture_ms = 0, capture_turn_rad = 0, capture_left_target_cm_s = 0, capture_right_target_cm_s = 0, capture_mask = 0 '\000', clearing_ms = 0, handoff_ms = 0, clearing_turn_rad = 0, minimum_turn_rad = 0, handoff_turn_rad = 0, clearing_mask = 0 '\000', handoff_mask = 0 '\000'}
+$50 = {valid = false, handed_off = false, capture_seen = false, line_confirmed_exit = false, capture_ms = 0, capture_turn_rad = 0, capture_left_target_cm_s = 0, capture_right_target_cm_s = 0, capture_mask = 0 '\000', clearing_ms = 0, handoff_ms = 0, clearing_turn_rad = 0, minimum_turn_rad = 0, handoff_turn_rad = 0, clearing_mask = 0 '\000', handoff_mask = 0 '\000'}
+=== turn trace (last samples) ===
+$51 = {samples = {{ms = 27823, distance_cm = 40.8879433, turn_rad = 0, position = 0, left_target = 60, right_target = 60, left_speed = 81.4374466, right_speed = 79.9389267, mask = 255 '\377', kind = 2 '\002', route_state = 3 '\003', capturing = 0 '\000'}, {ms = 27843, distance_cm = 42.3193779, turn_rad = 0.00462937355, position = 0, left_target = 58.9433517, right_target = 60, left_speed = 76.7762375, right_speed = 76.0169601, mask = 215 '\327', kind = 2 '\002', route_state = 3 '\003', capturing = 0 '\000'}, {ms = 28893, distance_cm = 86.7363205, turn_rad = 0, position = 3, left_target = 28, right_target = 28, left_speed = 25.8079262, right_speed = 26.3216991, mask = 248 '\370', kind = 0 '\000', route_state = 3 '\003', capturing = 0 '\000'}, {ms = 28913, distance_cm = 87.2748795, turn_rad = -0.000537395477, position = 3, left_target = 28, right_target = 27.9274483, left_speed = 26.37356, right_speed = 26.6508808, mask = 248 '\370', kind = 0 '\000', route_state = 3 '\003', capturing = 0 '\000'}, {ms = 28933, distance_cm = 87.8134232, turn_rad = -0.000143766403, position = 3, left_target = 27.9866905, right_target = 28, left_speed = 26.5785275, right_speed = 26.8285656, mask = 248 '\370', kind = 0 '\000', route_state = 3 '\003', capturing = 0 '\000'}, {ms = 28953, distance_cm = 88.3519821, turn_rad = 0.000505328178, position = 3, left_target = 27.9092255, right_target = 28, left_speed = 26.7316628, right_speed = 26.8666267, mask = 248 '\370', kind = 0 '\000', route_state = 3 '\003', capturing = 0 '\000'}, {ms = 0, distance_cm = 0, turn_rad = 0, position = 0, left_target = 0, right_target = 0, left_speed = 0, right_speed = 0, mask = 0 '\000', kind = 0 '\000', route_state = 0 '\000', capturing = 0 '\000'} <repeats 42 times>}, last_ms = 28953, next = 6 '\006', count = 6 '\006'}
+[Inferior 1 (Remote target) detached]

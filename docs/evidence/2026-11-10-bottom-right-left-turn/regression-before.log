@@ -1,0 +1,11 @@
+bottom_right_turn mode=before-275
+Temporary table: only scheme 1 index 7 segment_length 265 -> 275
+BUILD/RUN polarity=0 ASan/UBSan
+PASS previous-node d=205.556 count=5: counted without EXECUTING
+FAIL stage=corner-authorization assertion=car.route.state == ROUTE_EXECUTING d=239.613 segment=275.0 state=3 index=7 count=6 mask=0x1f approaching=0 targets=28.000/28.000 stop=0 failure=0
+EXIT polarity=0: 1
+BUILD/RUN polarity=1 ASan/UBSan
+PASS previous-node d=205.556 count=5: counted without EXECUTING
+FAIL stage=corner-authorization assertion=car.route.state == ROUTE_EXECUTING d=239.613 segment=275.0 state=3 index=7 count=6 mask=0x1f approaching=0 targets=28.000/28.000 stop=0 failure=0
+EXIT polarity=1: 1
+RESULT: PASS=0 FAIL=2

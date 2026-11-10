@@ -11,8 +11,9 @@ int main(void)
     const float pi=3.14159265359f;
     OdometryCalibration c={LEFT_WHEEL_DIAMETER_CM, RIGHT_WHEEL_DIAMETER_CM, 1560, 1560, WHEEL_TRACK_CM, -1, 1, true};
     float cm_per_count=pi*LEFT_WHEEL_DIAMETER_CM/1560*ODOMETRY_DISTANCE_SCALE;
-    /* The heading scale is a field calibration (0.641 since 2026-11-07); assert the
-     * configured value is used instead of pinning a historical literal. */
+    /* The heading scale is a field calibration (0.748 since 2026-11-10, derived
+     * from the IMU-vs-encoder 90 deg differential test); assert the configured
+     * value is used instead of pinning a historical literal. */
     assert(ODOMETRY_HEADING_SCALE > 0.0f);
     for(unsigned mirror=0;mirror<2;++mirror) {
         Odometry o; odometry_init(&o,c); assert(o.ready);

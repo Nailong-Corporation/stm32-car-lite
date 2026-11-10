@@ -19,9 +19,20 @@ sh "$project_dir/test/run_timing_guard_tests.sh"
 # 2026-11-08 field fix: on pose-mode straights the grey position PID owns the
 # steering (the gyro/pose only damps yaw and holds through grey loss).
 sh "$project_dir/test/run_straight_gray_steer_tests.sh"
+# Row 7 field checkpoint: passing count cannot consume the bottom-right corner.
+sh "$project_dir/test/run_bottom_right_turn_tests.sh"
+# A transverse bar freezes grey steering before authorization and across passing clearance.
+sh "$project_dir/test/run_transverse_bar_hold_tests.sh"
 # 2026-11-09 field rule: the pose hand-off must not execute an action before the
 # row's table distance (turns used to start ~24 cm early, with no grey node).
 sh "$project_dir/test/run_pose_turn_distance_tests.sh"
+# 2026-11-10 field rule: an IMU-fallback (encoder) 90 deg pivot must hand over at
+# the same chassis angle as the IMU pivot (0.641 -> ~105 deg body, 0.748 -> 90).
+sh "$project_dir/test/run_encoder_heading_scale_tests.sh"
+# Full-angle pose pivots must bound exit search without bypassing node authorization.
+sh "$project_dir/test/run_pose_exit_search_tests.sh"
+# Confirm a narrow offset exit before a 30 cm explicit link exhausts its pivot room.
+sh "$project_dir/test/run_short_link_exit_capture_tests.sh"
 # Production pose navigation must not invent ordinary nodes or unlock a symbol early.
 sh "$project_dir/test/run_pose_node_authorization_tests.sh"
 # A table longer than ROUTE_MAX_STEPS must fail loudly, not lose pose navigation.
@@ -38,7 +49,7 @@ fi
 if [ "${ROUTE_NEW_ALGO_TESTS:-0}" = "1" ]; then
 for invert in 0 1; do
     for imu in 0 1; do
-        "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
+        "${CC:-cc}" -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
             -fsanitize=address,undefined -fno-omit-frame-pointer \
             -I"$project_dir/include" -DGRAY_INVERT_ENABLED="$invert" \
             -DMPU6050_ENABLED="$imu" -DODOMETRY_HEADING_SCALE=1.0f \
@@ -57,7 +68,7 @@ fi
 # ON (the other blocks stay on the legacy grey-only contract).
 for invert in 0 1; do
     for imu in 0 1; do
-        "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -g -DPOSE_NAV_ENABLED=1 \
+        "${CC:-cc}" -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=1 \
             -fsanitize=address,undefined -fno-omit-frame-pointer \
             -I"$project_dir/include" -DGRAY_INVERT_ENABLED="$invert" \
             -DMPU6050_ENABLED="$imu" -DODOMETRY_HEADING_SCALE=1.0f \
@@ -72,7 +83,7 @@ run_optional "$project_dir/test/run_short_link_tests.sh"
 sh "$project_dir/test/run_hexagon_entry_tests.sh"
 # User-authorized bounded straight recovery through component graphics.
 for imu in 0 1; do
-    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
         -fsanitize=address,undefined -fno-omit-frame-pointer \
         -I"$project_dir/include" -DMPU6050_ENABLED="$imu" -DODOMETRY_HEADING_SCALE=1.0f \
         "$project_dir/test/test_component_recovery.c" "$project_dir/src/gray_sensor.c" \
@@ -93,7 +104,7 @@ if [ "${ROUTE_NEW_ALGO_TESTS:-0}" = "1" ]; then
 # Early low-speed entry, capture continuity and bounded exit recovery.
 for imu in 0 1; do
     for invert in 0 1; do
-        "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
+        "${CC:-cc}" -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
             -fsanitize=address,undefined -fno-omit-frame-pointer \
             -I"$project_dir/include" -DMPU6050_ENABLED="$imu" -DGRAY_INVERT_ENABLED="$invert" \
             -DODOMETRY_HEADING_SCALE=1.0f \
@@ -108,7 +119,7 @@ else
     echo "SKIP (strict-exit test_turn_handoff.c)"
 fi
 # Actual production switches and route table must accept a stationary centered-line START.
-"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
+"${CC:-cc}" -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
     -fsanitize=address,undefined -fno-omit-frame-pointer \
     -I"$project_dir/include" \
     "$project_dir/test/test_configured_start.c" "$project_dir/src/gray_sensor.c" \
@@ -120,7 +131,7 @@ fi
 # 2026-11-08 现场“在线上启动就左转”：START 时相对航向非 0，位姿把第一行 waypoint
 # 算到车后，d=0 就接受动作。START 必须重新对齐航向零点与里程位姿。
 "${CC:-cc}" -DMPU6050_ENABLED=1 -DGRAY_INVERT_ENABLED=0 -DFLOOR_SEAM_FILTER_ENABLED=0 \
-    -DLOST_LINE_STOP_ENABLED=1 -std=c11 -Wall -Wextra -Werror -pedantic -g \
+    -DLOST_LINE_STOP_ENABLED=1 -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g \
     -fsanitize=address,undefined -fno-omit-frame-pointer \
     -I"$project_dir/include" \
     "$project_dir/test/test_start_pose_realign.c" "$project_dir/src/gray_sensor.c" \
@@ -132,7 +143,7 @@ fi
 "$test_binary"
 if [ "${ROUTE_OLD_ENCODER_TESTS:-0}" = "1" ]; then
 # Captured one-count reverse START: inhibit transient output, retain bounded fault lock.
-"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
+"${CC:-cc}" -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
     -fsanitize=address,undefined -fno-omit-frame-pointer \
     -I"$project_dir/include" \
     "$project_dir/test/test_reverse_feedback.c" "$project_dir/src/gray_sensor.c" \
@@ -145,7 +156,7 @@ else
 fi
 "$test_binary"
 # Exercise the actual I2C driver with captured bad calibration and bus/register failures.
-"${CC:-cc}" -DMPU6050_ENABLED=1 -std=c11 -Wall -Wextra -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
+"${CC:-cc}" -DMPU6050_ENABLED=1 -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
     -fsanitize=address,undefined -fno-omit-frame-pointer \
     -I"$project_dir/test/fakes" -I"$project_dir/include" \
     "$project_dir/test/test_mpu6050.c" "$project_dir/src/mpu6050.c" \
@@ -155,7 +166,7 @@ fi
     "$project_dir/src/speed_control.c" -lm -o "$test_binary"
 "$test_binary"
 # 生产转角比例与理想几何分开验证；不覆盖PlatformIO固件配置。
-"${CC:-cc}" -DMPU6050_ENABLED=0 -std=c11 -Wall -Wextra -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
+"${CC:-cc}" -DMPU6050_ENABLED=0 -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
     -fsanitize=address,undefined -fno-omit-frame-pointer \
     -I"$project_dir/include" "$project_dir/test/test_heading_scale.c" \
     "$project_dir/src/odometry.c" "$project_dir/src/gray_sensor.c" \
@@ -164,7 +175,7 @@ fi
     "$project_dir/src/speed_control.c" -lm -o "$test_binary"
 "$test_binary"
 # 含倒置正反号、40°门槛、瞬态滤波、持续确认和锁定逻辑。
-"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
+"${CC:-cc}" -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
     -fsanitize=address,undefined -fno-omit-frame-pointer \
     -I"$project_dir/include" "$project_dir/test/test_tilt_guard.c" \
     "$project_dir/src/tilt_guard.c" -lm -o "$test_binary"
@@ -172,7 +183,7 @@ fi
 # 健康 IMU 优先；初始化/运行失败锁定编码器降级，验证航向连续和非 IMU 故障保护。
 "${CC:-cc}" -DMPU6050_ENABLED=1 -DODOMETRY_HEADING_SCALE=1.0f \
     -DGRAY_INVERT_ENABLED=1 -DFLOOR_SEAM_FILTER_ENABLED=0 \
-    -DLOST_LINE_STOP_ENABLED=1 -std=c11 -Wall -Wextra -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
+    -DLOST_LINE_STOP_ENABLED=1 -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
     -fsanitize=address,undefined -fno-omit-frame-pointer \
     -I"$project_dir/include" \
     "$project_dir/test/test_imu_heading.c" "$project_dir/src/odometry.c" \
@@ -184,7 +195,7 @@ fi
 # 以下合成导航用例按无打滑理想几何生成计数，显式使用单位转角比例。
 for invert in 1 0; do
     echo "GRAY_INVERT_ENABLED=$invert"
-    "${CC:-cc}" -DMPU6050_ENABLED=0 -DODOMETRY_HEADING_SCALE=1.0f -DGRAY_INVERT_ENABLED="$invert" -DFLOOR_SEAM_FILTER_ENABLED=0 -DLOST_LINE_STOP_ENABLED=1 -std=c11 -Wall -Wextra -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
+    "${CC:-cc}" -DMPU6050_ENABLED=0 -DODOMETRY_HEADING_SCALE=1.0f -DGRAY_INVERT_ENABLED="$invert" -DFLOOR_SEAM_FILTER_ENABLED=0 -DLOST_LINE_STOP_ENABLED=1 -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
         -fsanitize=address,undefined -fno-omit-frame-pointer \
         -I"$project_dir/include" \
         "$project_dir/test/test_logic.c" \
@@ -192,19 +203,19 @@ for invert in 1 0; do
         "$project_dir/src/motor_command.c" \
         -lm -o "$test_binary"
     "$test_binary"
-    "${CC:-cc}" -DMPU6050_ENABLED=0 -DODOMETRY_HEADING_SCALE=1.0f -DGRAY_INVERT_ENABLED="$invert" -DFLOOR_SEAM_FILTER_ENABLED=0 -DLOST_LINE_STOP_ENABLED=1 -std=c11 -Wall -Wextra -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
+    "${CC:-cc}" -DMPU6050_ENABLED=0 -DODOMETRY_HEADING_SCALE=1.0f -DGRAY_INVERT_ENABLED="$invert" -DFLOOR_SEAM_FILTER_ENABLED=0 -DLOST_LINE_STOP_ENABLED=1 -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
         -fsanitize=address,undefined -fno-omit-frame-pointer \
         -I"$project_dir/test/fakes" -I"$project_dir/include" \
         "$project_dir/test/test_encoder_hal.c" "$project_dir/src/encoder.c" \
         -o "$test_binary"
     "$test_binary"
-    "${CC:-cc}" -DMPU6050_ENABLED=0 -DODOMETRY_HEADING_SCALE=1.0f -DGRAY_INVERT_ENABLED="$invert" -DFLOOR_SEAM_FILTER_ENABLED=0 -DLOST_LINE_STOP_ENABLED=1 -std=c11 -Wall -Wextra -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
+    "${CC:-cc}" -DMPU6050_ENABLED=0 -DODOMETRY_HEADING_SCALE=1.0f -DGRAY_INVERT_ENABLED="$invert" -DFLOOR_SEAM_FILTER_ENABLED=0 -DLOST_LINE_STOP_ENABLED=1 -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
         -fsanitize=address,undefined -fno-omit-frame-pointer \
         -I"$project_dir/test/fakes" -I"$project_dir/include" \
         "$project_dir/test/test_motor_hal.c" "$project_dir/src/motor.c" \
         "$project_dir/src/motor_command.c" -lm -o "$test_binary"
     "$test_binary"
-    "${CC:-cc}" -DMPU6050_ENABLED=0 -DODOMETRY_HEADING_SCALE=1.0f -DGRAY_INVERT_ENABLED="$invert" -DFLOOR_SEAM_FILTER_ENABLED=0 -DLOST_LINE_STOP_ENABLED=1 -std=c11 -Wall -Wextra -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
+    "${CC:-cc}" -DMPU6050_ENABLED=0 -DODOMETRY_HEADING_SCALE=1.0f -DGRAY_INVERT_ENABLED="$invert" -DFLOOR_SEAM_FILTER_ENABLED=0 -DLOST_LINE_STOP_ENABLED=1 -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
         -fsanitize=address,undefined -fno-omit-frame-pointer \
         -I"$project_dir/include" \
         -DENCODER_CONTROL_ENABLED=1 -DPRESET_ROUTE_ENABLED=1 \
@@ -216,7 +227,7 @@ for invert in 1 0; do
     "$test_binary"
     if [ "${ROUTE_NEW_ALGO_TESTS:-0}" = "1" ]; then
     # Historical navigation models keep their original no-slowdown speed assumptions.
-    "${CC:-cc}" -DMPU6050_ENABLED=0 -DODOMETRY_HEADING_SCALE=1.0f -DGRAY_INVERT_ENABLED="$invert" -DFLOOR_SEAM_FILTER_ENABLED=0 -DLOST_LINE_STOP_ENABLED=1 -std=c11 -Wall -Wextra -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
+    "${CC:-cc}" -DMPU6050_ENABLED=0 -DODOMETRY_HEADING_SCALE=1.0f -DGRAY_INVERT_ENABLED="$invert" -DFLOOR_SEAM_FILTER_ENABLED=0 -DLOST_LINE_STOP_ENABLED=1 -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
         -fsanitize=address,undefined -fno-omit-frame-pointer \
         -I"$project_dir/include" \
         -DENCODER_CONTROL_ENABLED=1 -DPRESET_ROUTE_ENABLED=1 \
@@ -230,7 +241,7 @@ for invert in 1 0; do
     else
         echo "SKIP (strict-exit test_navigation.c)"
     fi
-    "${CC:-cc}" -DMPU6050_ENABLED=0 -DODOMETRY_HEADING_SCALE=1.0f -DGRAY_INVERT_ENABLED="$invert" -DFLOOR_SEAM_FILTER_ENABLED=0 -DLOST_LINE_STOP_ENABLED=1 -std=c11 -Wall -Wextra -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
+    "${CC:-cc}" -DMPU6050_ENABLED=0 -DODOMETRY_HEADING_SCALE=1.0f -DGRAY_INVERT_ENABLED="$invert" -DFLOOR_SEAM_FILTER_ENABLED=0 -DLOST_LINE_STOP_ENABLED=1 -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
         -fsanitize=address,undefined -fno-omit-frame-pointer \
         -I"$project_dir/include" \
         -DENCODER_CONTROL_ENABLED=1 -DPRESET_ROUTE_ENABLED=0 \
@@ -239,7 +250,7 @@ for invert in 1 0; do
         "$project_dir/src/braking_planner.c" "$project_dir/src/route.c" "$project_dir/src/speed_control.c" \
         "$project_dir/src/line_follow.c" -lm -o "$test_binary"
     "$test_binary"
-    "${CC:-cc}" -DMPU6050_ENABLED=0 -DODOMETRY_HEADING_SCALE=1.0f -DGRAY_INVERT_ENABLED="$invert" -DFLOOR_SEAM_FILTER_ENABLED=0 -DLOST_LINE_STOP_ENABLED=1 -std=c11 -Wall -Wextra -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
+    "${CC:-cc}" -DMPU6050_ENABLED=0 -DODOMETRY_HEADING_SCALE=1.0f -DGRAY_INVERT_ENABLED="$invert" -DFLOOR_SEAM_FILTER_ENABLED=0 -DLOST_LINE_STOP_ENABLED=1 -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
         -fsanitize=address,undefined -fno-omit-frame-pointer \
         -I"$project_dir/include" -DENCODER_CONTROL_ENABLED=0 -DPRESET_ROUTE_ENABLED=0 \
         "$project_dir/test/test_open_loop.c" "$project_dir/src/gray_sensor.c" \
@@ -253,7 +264,7 @@ done
 for loss_stop in 1 0; do
     for mode in "0 0" "1 0" "1 1"; do
         set -- $mode
-        "${CC:-cc}" -DMPU6050_ENABLED=0 -DODOMETRY_HEADING_SCALE=1.0f -std=c11 -Wall -Wextra -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
+        "${CC:-cc}" -DMPU6050_ENABLED=0 -DODOMETRY_HEADING_SCALE=1.0f -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
             -fsanitize=address,undefined -fno-omit-frame-pointer \
             -I"$project_dir/include" -DFLOOR_SEAM_FILTER_ENABLED=0 -DLOST_LINE_STOP_ENABLED="$loss_stop" \
             -DENCODER_CONTROL_ENABLED="$1" -DPRESET_ROUTE_ENABLED="$2" \
@@ -271,7 +282,7 @@ for invert in 1 0; do
     for seam_filter in 1 0; do
         for mode in "0 0" "1 0" "1 1"; do
             set -- $mode
-            "${CC:-cc}" -DMPU6050_ENABLED=0 -DODOMETRY_HEADING_SCALE=1.0f -std=c11 -Wall -Wextra -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
+            "${CC:-cc}" -DMPU6050_ENABLED=0 -DODOMETRY_HEADING_SCALE=1.0f -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
                 -fsanitize=address,undefined -fno-omit-frame-pointer \
                 -I"$project_dir/include" -DGRAY_INVERT_ENABLED="$invert" \
                 -DFLOOR_SEAM_FILTER_ENABLED="$seam_filter" -DLOST_LINE_STOP_ENABLED=1 \
@@ -288,7 +299,7 @@ done
 
 if [ "${ROUTE_NEW_ALGO_TESTS:-0}" = "1" ]; then
 # Synthetic calibration verifies final-leg arming/search; does not certify hardware deceleration.
-"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
+"${CC:-cc}" -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
     -fsanitize=address,undefined -fno-omit-frame-pointer \
     -I"$project_dir/include" -DMPU6050_ENABLED=0 -DODOMETRY_HEADING_SCALE=1.0f \
     -DENCODER_CONTROL_ENABLED=1 -DPRESET_ROUTE_ENABLED=1 \
@@ -313,7 +324,7 @@ run_optional "$project_dir/test/run_maneuver_loss_tests.sh"
 
 # All route schemes validation: Scheme 0 (debug), 1 (all components), 2 (no dashed), 3 (no hexagon)
 # The fixture includes the generated src/route_table.c under each ROUTE_SCHEME_SELECT.
-"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
+"${CC:-cc}" -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
     -fsanitize=address,undefined -fno-omit-frame-pointer \
     -I"$project_dir/include" -DMPU6050_ENABLED=0 -DODOMETRY_HEADING_SCALE=1.0f \
     -DENCODER_CONTROL_ENABLED=1 -DPRESET_ROUTE_ENABLED=1 \

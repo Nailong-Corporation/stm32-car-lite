@@ -1,0 +1,14 @@
+bottom_right_turn mode=production-table
+BUILD/RUN polarity=0 ASan/UBSan
+PASS previous-node d=205.556 count=5: counted without EXECUTING
+PASS corner-authorization d=239.613 count=6: EXECUTING turn_approaching
+PASS approach: pivot begins after 9.042 cm
+PASS left-pivot-sign: targets=0.000/28.000 heading_delta=-0.0374; 2826 checks
+EXIT polarity=0: 0
+BUILD/RUN polarity=1 ASan/UBSan
+PASS previous-node d=205.556 count=5: counted without EXECUTING
+PASS corner-authorization d=239.613 count=6: EXECUTING turn_approaching
+PASS approach: pivot begins after 9.042 cm
+PASS left-pivot-sign: targets=0.000/28.000 heading_delta=-0.0374; 2826 checks
+EXIT polarity=1: 0
+RESULT: PASS=2 FAIL=0

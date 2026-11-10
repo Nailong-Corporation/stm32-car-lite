@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Generate C and bundled TS tables from geometric lengths, subtracting 5 cm once."""
 import json
+import math
 import os
+import re
 from pathlib import Path
 import sys
 
@@ -26,9 +28,16 @@ turn_default = float(manifest.get('turn_speed_cm_s', 16.0))
 assert margin == 5
 header = '''#include "route.h"
 
-/* 字段：最多路口数、转弯速度、动作、巡航速度、右正左负角度、圆弧开关、总段距离、短段几何长度。
+/* 灰度确认路口后，转弯前继续直走的总距离（cm）。 */
+#define TURN_RIGHT_ANGLE_STRAIGHT_CM  4.0f
+#define TURN_TRANSISTOR_STRAIGHT_CM   6.0f
+
+/* 字段：最多路口数、转弯速度、动作、巡航速度、右正左负角度、圆弧开关、总段距离、短段几何长度、
+ *       转弯前直走总距离（turn_approach_cm，非追加量）。
  * 普通行：正段距必须达到后再确认灰度节点；距离为0才按计数授权，位姿不独立触发。
  * short_link_cm>0：明确标注的短连接，使用前一路口确认后的有界编码器/航向投影；长度不减5。
+ * turn_approach_cm>0：确认灰度路口后保持入口航向直走的总距离，含入口减速行程及非90°自定义角。
+ * 显式短连接仍按短段几何定位；STOP/STRAIGHT/HEXAGON 不使用此直走距离。
  * 电阻及其他印刷图形参与节点计数，使用连续证据及离口去重。
  * 所有行距离 = 图纸几何长度 - 5 cm；原始长度见 test/new_track_routes.json。
  * 传感器前伸 24 cm，短段节点可能在上一动作内通过，计数需逐段回放校准。
@@ -44,23 +53,44 @@ header = '''#include "route.h"
 const RouteStep route[] = {
 '''
 
-# Rolling corner (2026-11-08): ordinary 90 degree rows may run a tangent arc of
-# radius CORNER_ARC_RADIUS_CM instead of a stopped pivot.  The predicate mirrors
-# src/route.c corner_arc_row(): no explicit short link on this row or the next,
-# and the next row must leave room for the arc exit tangent (2R + margin).
+# Rolling corner (2026-11-08) is disabled as of 2026-11-10: the user asked for
+# corner_arc_enabled=false on every row, i.e. every 90 degree turn is a stopped
+# pivot again.  The C/TS arc code stays compiled but no table row enables it.
 CORNER_ARC_RADIUS_CM = 15.0
 CORNER_ARC_MIN_LEG_MARGIN_CM = 4.0
 
+# Printed transistors (simulator src/track/map_data.ts q4/q6/q11/q13/q16/q18/q22).
+# Select the total straight approach by corner type. A transistor passed on a
+# straight leg does not change the approach at the leg endpoint.
+TRANSISTOR_CORNERS_CM = [(95.0, 0.0), (345.0, 0.0), (275.0, 50.0),
+                         (95.0, 140.0), (345.0, 110.0), (245.0, 140.0), (150.0, 170.0)]
+TRANSISTOR_CORNER_TOL_CM = 1.0
+
 
 def arc_flag(angle, length, next_length, short_link, next_short_link):
-    if short_link or next_short_link:
-        return False
-    if next_length is not None and next_length + margin < 2.0 * CORNER_ARC_RADIUS_CM + CORNER_ARC_MIN_LEG_MARGIN_CM:
-        return False
-    return abs(angle) == 90
+    """2026-11-10：所有行关闭滚动圆弧，一律走枢轴（参数保留以稳调用点）。"""
+    return False
 
 
-def row(count, angle, geometric, note, turn=None, cruise=60, short_link=0, arc=False, action=None):
+def at_transistor(x, y):
+    return any(abs(x - qx) < TRANSISTOR_CORNER_TOL_CM and abs(y - qy) < TRANSISTOR_CORNER_TOL_CM
+               for qx, qy in TRANSISTOR_CORNERS_CM)
+
+
+def corner_approach(wx, wy):
+    return 'TURN_TRANSISTOR_STRAIGHT_CM' if at_transistor(wx, wy) else 'TURN_RIGHT_ANGLE_STRAIGHT_CM'
+
+
+def advance(wx, wy, wh, angle, geometric):
+    """Mirror of route_start(): waypoint = previous corner + geometric * heading."""
+    wx += geometric * math.cos(wh)
+    wy += geometric * math.sin(wh)
+    wh += math.radians(angle)
+    return wx, wy, wh
+
+
+def row(count, angle, geometric, note, turn=None, cruise=60, short_link=0, arc=False,
+        action=None, turn_approach='TURN_RIGHT_ANGLE_STRAIGHT_CM'):
     if turn is None:
         turn = globals().get('turn_speed_default', 16)
     if action is None:
@@ -68,21 +98,26 @@ def row(count, angle, geometric, note, turn=None, cruise=60, short_link=0, arc=F
     length = geometric - margin
     assert length > 0
     arc_text = 'true ' if arc else 'false'
-    return (f'    {{ {count}, {turn:.1f}f, {action:11s}, {cruise:3}, {angle:7.1f}f,{arc_text}, {length:6.1f}f, {short_link:.1f}f}},'
+    if action not in ('LEFT', 'RIGHT', 'CUSTOM_TURN'):
+        turn_approach = '0.0f'
+    return (f'    {{ {count}, {turn:.1f}f, {action:11s}, {cruise:3}, {angle:7.1f}f,{arc_text}, {length:6.1f}f, {short_link:.1f}f, {turn_approach}}},'
             f' /* {note}；几何 {geometric:g} - 5 = {length:g} cm */\n')
 
 body = '#if (ROUTE_SCHEME_SELECT == 0)\n'
 debug_rows = [(1,50,-90,60),(4,200,-90,180),(2,200,-90,60),(3,200,0,200)]
+_wx, _wy, _wh = 0.0, 110.0, -math.pi / 2
 for n, (count, cruise, angle, length) in enumerate(debug_rows):
     nxt = debug_rows[n+1][3] - margin if n+1 < len(debug_rows) else None
+    _wx, _wy, _wh = advance(_wx, _wy, _wh, angle, length)
     body += row(count, angle, length, f'调试 {n}', turn=50, cruise=cruise,
-                arc=arc_flag(angle, length, nxt, 0, 0))
+                arc=arc_flag(angle, length, nxt, 0, 0), turn_approach=corner_approach(_wx, _wy))
 for key, scheme in manifest['schemes'].items():
     body += f'\n#elif (ROUTE_SCHEME_SELECT == {key})\n    /* {scheme["name"]} */\n'
     scheme_cruise = int(scheme.get('cruise_speed_cm_s', cruise_default))
     scheme_turn = float(scheme.get('turn_speed_cm_s', turn_default))
     steps = scheme['steps']
     short_steps = scheme.get('short_link_steps', [])
+    wx, wy, wh = 0.0, 110.0, -math.pi / 2
     for n, step in enumerate(steps):
         count, angle, geometric, note = step[0], step[1], step[2], step[3]
         action = step[4] if len(step) > 4 else None
@@ -92,17 +127,19 @@ for key, scheme in manifest['schemes'].items():
             assert abs(steps[n-1][1]) == 90
         nxt = (steps[n+1][2] - margin) if n+1 < len(steps) else None
         next_short = (steps[n+1][2] if (n+1) in short_steps else 0) if n+1 < len(steps) else 0
+        wx, wy, wh = advance(wx, wy, wh, angle, geometric)
         body += row(count, angle, geometric, f'{n}: {note}', turn=scheme_turn, cruise=scheme_cruise,
                     short_link=short_link, arc=arc_flag(angle, geometric-margin, nxt, short_link, next_short),
-                    action=action)
+                    action=action, turn_approach=corner_approach(wx, wy))
 c_source = header + body + '\n#endif\n};\n\nconst size_t route_count = sizeof(route) / sizeof(route[0]);\n'
 parser_path = simulator / 'src/sim/route_parser.ts'
 parser = parser_path.read_text()
 marker = 'export const DEFAULT_ROUTE_TABLE_C = `'
 start = parser.index(marker)
 end = parser.index('`;', start) + 2
-# Keep firmware default scheme 0; GUI opens the official dashed route.
-bundled = c_source.replace('#define ROUTE_SCHEME_SELECT 0', '#define ROUTE_SCHEME_SELECT 1')
+# The browser bundle keeps the debug scheme 0 as its default (firmware_sync.test.ts
+# pins this, and the firmware default may point at any competition scheme).
+bundled = re.sub(r'(#define ROUTE_SCHEME_SELECT )\d+', r'\g<1>0', c_source)
 parser = parser[:start] + marker + bundled + '`;' + parser[end:]
 outputs = {root / 'src/route_table.c': c_source, parser_path: parser}
 checking = '--check' in sys.argv

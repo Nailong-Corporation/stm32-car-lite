@@ -787,7 +787,26 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
     float base_speed = LINE_FOLLOW_SPEED_CM_S;
 #endif
 #if PRESET_ROUTE_ENABLED
-    if(f->route.pose_mode && f->route.pose_cross_valid &&
+    if(route_bar_hold_active(&f->route,f->odometry.distance_cm)) {
+        /* A transistor stroke must not regain the position PID merely because
+         * a non-target node cleared after 2 cm or its candidate was cancelled. */
+        f->state=LINE_JUNCTION;pid_reset(&f->pid);
+        if(!f->abnormal) {
+            f->abnormal=true;f->abnormal_origin_cm=f->odometry.distance_cm;
+        }
+        float cap=fminf(base_speed,fminf(step.turn_speed,JUNCTION_SETTLE_SPEED_CM_S));
+        float correction=HEADING_KP_CM_S_PER_RAD*
+            (f->route.bar_hold_heading_rad-f->odometry.heading_rad)-
+            JUNCTION_YAW_DAMPING*f->turn_yaw_rate_rad_s;
+        straight_targets(f,cap,correction,dt);
+        float peak=fmaxf(f->left_target_cm_s,f->right_target_cm_s);
+        if(peak>cap) {
+            float scale=cap/peak;
+            f->left_target_cm_s*=scale;f->right_target_cm_s*=scale;
+            f->base=.5f*(f->left_target_cm_s+f->right_target_cm_s);
+            f->correction=.5f*(f->left_target_cm_s-f->right_target_cm_s);
+        }
+    } else if(f->route.pose_mode && f->route.pose_cross_valid &&
        f->route.state==ROUTE_FOLLOW && step.action!=HEXAGON) {
         /* 2026-11-08 现场修复：直行段的横向纠偏必须由灰度位置 PID 主导。
          * 旧实现把“位姿线段”当成控制对象，灰度仅以 POSE_GRAY_TRIM=25% 的权重
@@ -867,6 +886,22 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                 HEADING_KP_CM_S_PER_RAD*(f->route.entry_heading-f->odometry.heading_rad)-
                     JUNCTION_YAW_DAMPING*f->turn_yaw_rate_rad_s,dt);
         }
+    } else if(f->route.turn_exit_search) {
+        f->state=LINE_JUNCTION;f->abnormal=false;f->exit_accelerating=false;
+        pid_reset(&f->pid);
+        float cap=fminf(step.turn_speed,JUNCTION_EXIT_SEARCH_SPEED_CM_S);
+        float correction=HEADING_KP_CM_S_PER_RAD*
+            (f->route.entry_heading+route_turn_target_rad(&f->route)-f->odometry.heading_rad)-
+            JUNCTION_YAW_DAMPING*f->turn_yaw_rate_rad_s;
+        /* Grey edges cannot steer this search; cap both wheels after mixing. */
+        straight_targets(f,cap,correction,dt);
+        float peak=fmaxf(f->left_target_cm_s,f->right_target_cm_s);
+        if(peak>cap) {
+            float scale=cap/peak;
+            f->left_target_cm_s*=scale;f->right_target_cm_s*=scale;
+            f->base=.5f*(f->left_target_cm_s+f->right_target_cm_s);
+            f->correction=.5f*(f->left_target_cm_s-f->right_target_cm_s);
+        }
     } else if(f->route.component_recovery_active) {
         f->state=LINE_JUNCTION;f->abnormal=false;f->exit_accelerating=false;
         pid_reset(&f->pid);
@@ -941,6 +976,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         float base=.5f*outer;
         float correction=direction*base;
         if(f->route.turn_approaching) {
+            /* 横线确认后的直走段只保持入口航向；三极管的偏侧笔画不参与位置 PID。 */
             pid_reset(&f->pid);
             straight_targets(f,outer,HEADING_KP_CM_S_PER_RAD*
                 (f->route.action_start_heading-f->odometry.heading_rad),dt);
@@ -1225,20 +1261,20 @@ void line_follow_update_heading(LineFollow *f, GrayObservation obs, EncoderCount
 /* 灰度是否可信（决定直行段由位置 PID 纠偏还是按位姿保持）。
  * 2026-11-08 现场：位姿横偏已漂到 ≈-16.5 cm 时，旧实现仍用“位姿期望位置”否决
  * mask=0x04 的真实线，于是车按航向直行、对身边的线视而不见，越走越偏直到停车。
- * 因此把否决权限制为“位姿自己说仍在线段上”的情况：
- *  - 居中窄线本身无歧义（快速枢轴后位姿可能差几厘米），直接可信；
- *  - 位姿横偏超过 ROUTE_WAYPOINT_GATE_CM：先怀疑位姿漂移，不再否决灰度；
- *  - 位姿说自己在线段上，而这条窄线与位姿对不上：更可能是 24 cm 前视探头
- *    提前压到另一条真实导线（环岛斜边）或印刷笔画，交给位姿保持。 */
+ * 2026-11-10：位姿对“单区域窄线”的否决权全部取消（换赛道审查的第 1 条）。
+ * 表内没有动作的折线（非 90° 弯、圆弧）在 24 cm 前视探头上表现为“线滑到杆边沿”，
+ * 旧实现用 `expected=-pose_cross/0.55` + 4 权重带宽把它判成不可信，于是按位姿航向
+ * 直行；主机探针 position=+5 时差速 0.00，随后线离开探头，35.1 cm 后 LINE_STOP_LOST。
+ * 现在只有“印刷图形/宽线/多区域”会被否决（它们本来就不是 route_is_narrow_line）：
+ *  - 单区域窄线（含贴边 2~3 路）一律可信，横向位置交给位置 PID；
+ *  - 宽线、多区域、空心图形、无线仍由位姿保持或按丢线处理。
+ * 代价：印刷笔画若只露出 1~3 路，会被短暂当作线跟随（元件窗口的计数/恢复逻辑不变）。 */
 static LINE_FOLLOW_MAYBE_UNUSED inline bool gray_plausible(LineFollow *f,GrayObservation obs)
 {
 #if PRESET_ROUTE_ENABLED
+    /* Without a valid pose segment there is nothing to compare against. */
     if(!f->route.pose_mode || !f->route.pose_cross_valid) return true;
-    if(!route_is_narrow_line(obs)) return false;
-    if(fabsf(obs.position)<=JUNCTION_CENTER_LIMIT) return true;
-    if(fabsf(f->route.pose_cross_cm)>ROUTE_WAYPOINT_GATE_CM) return true;
-    float expected=-f->route.pose_cross_cm/0.55f;
-    return fabsf(obs.position-expected)<=JUNCTION_POSE_GRAY_SPREAD;
+    return route_is_narrow_line(obs);
 #else
     (void)f;(void)obs;return true;
 #endif

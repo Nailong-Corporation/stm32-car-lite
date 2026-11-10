@@ -7,7 +7,7 @@ test_binary=$(mktemp "${TMPDIR:-/tmp}/car_stm32_smooth.XXXXXX")
 case "$test_binary" in /*/car_stm32_smooth.*) ;; *) exit 1 ;; esac
 trap 'rm -f -- "$test_binary"' EXIT HUP INT TERM
 for invert in 0 1; do
-    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
         -fsanitize=address,undefined -fno-omit-frame-pointer \
         -I"$project_dir/include" -DGRAY_INVERT_ENABLED="$invert" \
         "$project_dir/test/test_smooth_center_branch.c" \

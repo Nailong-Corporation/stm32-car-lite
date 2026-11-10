@@ -46,6 +46,77 @@ bool route_is_clear_line(const RoutePlanner *p,GrayObservation o)
     return route_current_action(p)!=STRAIGHT ||
         (fabsf(o.position)<=JUNCTION_CENTER_LIMIT && o.white_count<=JUNCTION_STRAIGHT_EXIT_MAX_WIDTH);
 }
+bool route_bar_hold_active(const RoutePlanner *p,float d)
+{
+    if(p->index>=p->count || p->bar_hold_state==ROUTE_BAR_HOLD_NONE ||
+       p->bar_hold_index!=p->index || p->bar_hold_complete) return false;
+    bool phase=p->state==ROUTE_FOLLOW || p->state==ROUTE_CANDIDATE ||
+        p->state==ROUTE_BRAKING || (p->state==ROUTE_CLEARING && p->passing_junction) ||
+        (p->state==ROUTE_EXECUTING && p->turn_approaching);
+    return phase && d>=p->bar_hold_origin_cm &&
+        d-p->bar_hold_origin_cm<p->steps[p->index].turn_approach_cm;
+}
+static void unbind_bar_hold(RoutePlanner *p)
+{
+    if(p->bar_hold_state==ROUTE_BAR_HOLD_PENDING) p->bar_hold_state=ROUTE_BAR_HOLD_PASS;
+}
+/* 横杠什么时候是“本行的角点”而不是路过的印刷元件：只有枢轴起点
+ * （横杠首帧 + 本行直走距离）把 24 cm 前伸杆带到段末时才算。
+ * 角点三极管的横杠在探头到达角点时被看到，车轴还在角点后约 24 cm，
+ * 因此门禁（段末 − ROUTE_GATE_LOOKAHEAD_CM）常常比横杠首帧晚几厘米；
+ * 若此时按“通过型节点”丢弃，横杠又只出现这一次，本行动作永远不会授权
+ * （实车方案 1 第 3 行：横杠 152.4、门禁 157.15，之后盲行 30 cm 停车）。
+ * 反过来，行中段的印刷电阻端壁（如方案 1 第 16 行的 R19）离段末更远，
+ * 其枢轴起点带不到段末，仍按通过型计数，不会提前起转。 */
+static bool bar_marks_corner(const RoutePlanner *p)
+{
+    if(p->bar_hold_state!=ROUTE_BAR_HOLD_PENDING || p->bar_hold_index!=p->index) return false;
+    const RouteStep *s=&p->steps[p->index];
+    if(s->segment_length_cm<=0.0f || s->turn_approach_cm<=0.0f) return false;
+    float pivot=p->bar_hold_origin_cm+s->turn_approach_cm;
+    if(pivot+GRAY_FORWARD_OFFSET_CM<
+       p->origin_cm+s->segment_length_cm+ROUTE_WAYPOINT_MARGIN_CM) return false;
+    return route_target_ready(p,pivot,false);
+}
+static void update_bar_hold(RoutePlanner *p,GrayObservation o,float d,float h,uint32_t now)
+{
+    RouteStep s=p->steps[p->index];
+    bool phase=p->state==ROUTE_FOLLOW || p->state==ROUTE_CANDIDATE ||
+        (p->state==ROUTE_CLEARING && p->passing_junction) ||
+        (p->state==ROUTE_EXECUTING && p->turn_approaching) || p->state==ROUTE_BRAKING;
+    bool eligible=s.turn_approach_cm>0 && !s.corner_arc_enabled && s.short_link_cm==0 &&
+        (s.action==LEFT || s.action==RIGHT || s.action==CUSTOM_TURN);
+    if(!eligible || !phase || p->bar_hold_index!=p->index) {
+        p->bar_hold_state=ROUTE_BAR_HOLD_NONE;p->bar_hold_clear_count=0;
+    }
+    if(p->bar_hold_state!=ROUTE_BAR_HOLD_NONE) {
+        if(!p->bar_hold_complete) {
+            if((uint32_t)(now-p->bar_hold_ms)>=JUNCTION_APPROACH_TIMEOUT_MS) {
+                fail(p,ROUTE_FAILURE_EXIT_RECAPTURE);return;
+            }
+            if(d-p->bar_hold_origin_cm>=s.turn_approach_cm) p->bar_hold_complete=true;
+        }
+        if(p->bar_hold_complete) {
+            bool center=p->state==ROUTE_FOLLOW && route_is_narrow_line(o) &&
+                o.white_count<=JUNCTION_STRAIGHT_EXIT_MAX_WIDTH &&
+                fabsf(o.position)<=JUNCTION_CENTER_LIMIT &&
+                (uint32_t)(now-p->last_sample_ms)<=CONTROL_MAX_INTERVAL_MS;
+            if(!center) p->bar_hold_clear_count=0;
+            else if(p->bar_hold_clear_count<LINE_CONFIRM_SAMPLES) ++p->bar_hold_clear_count;
+            if(p->bar_hold_clear_count>=LINE_CONFIRM_SAMPLES &&
+               p->bar_hold_state!=ROUTE_BAR_HOLD_PENDING)
+                p->bar_hold_state=ROUTE_BAR_HOLD_NONE;
+        }
+        return;
+    }
+    /* Steering freezes on the first filtered bar; node confirmation remains
+     * independent. An early bar can never be reused after the distance gate. */
+    if(!eligible || !phase || p->state==ROUTE_BRAKING || p->state==ROUTE_EXECUTING ||
+       o.line_mask!=0xffU) return;
+    p->bar_hold_index=p->index;p->bar_hold_origin_cm=d;p->bar_hold_heading_rad=h;
+    p->bar_hold_ms=now;p->bar_hold_clear_count=0;p->bar_hold_complete=false;
+    p->bar_hold_state=p->state==ROUTE_CLEARING?ROUTE_BAR_HOLD_PASS:ROUTE_BAR_HOLD_PENDING;
+}
 static bool separated_center_branch(GrayObservation o)
 {
     /* Two regions with a center-bearing group and a disjoint outer branch.
@@ -113,7 +184,7 @@ static void reset_evidence(RoutePlanner *p, uint32_t now)
     p->arc_last_heading=p->entry_heading;p->arc_exit_lead_rad=0.0f;
     p->turn_rewind_active=p->turn_rewind_pending=false;
     p->line_exit_confirmed=p->turn_ended_on_line=p->capture_line_seen=false;
-    p->capture_line_samples=0;
+    p->capture_line_samples=0;p->turn_exit_search=false;
     p->next_junction_samples=0;p->candidate_separated=false;
     p->turn_branch_samples=0;p->turn_branch_sides=0;
     p->line_confirmed_exit_used=false;
@@ -142,6 +213,7 @@ void route_init(RoutePlanner *p, const RouteStep *steps, size_t count,
         p->valid=(s.junction_count>0 || s.segment_length_cm>0) && (unsigned)s.action<=(unsigned)HEXAGON &&
             s.cruise_speed>0 && s.cruise_speed<=WHEEL_TARGET_MAX_CM_S &&
             isfinite(s.turn_speed) && s.turn_speed>0 && s.turn_speed<=s.cruise_speed &&
+            isfinite(s.turn_approach_cm) && s.turn_approach_cm>=0 &&
             isfinite(s.segment_length_cm) && s.segment_length_cm>=0 &&
             (s.segment_length_cm==0 || (BRAKING_CALIBRATION_CONFIRMED &&
              isfinite(BRAKING_SAFE_DECEL_CM_S2) && BRAKING_SAFE_DECEL_CM_S2>0)) &&
@@ -164,6 +236,7 @@ void route_init(RoutePlanner *p, const RouteStep *steps, size_t count,
 void route_start(RoutePlanner *p,float d,uint32_t now)
 {
     p->short_link_tracking=p->short_link_active=p->turn_approaching=false;
+    p->bar_hold_state=ROUTE_BAR_HOLD_NONE;p->bar_hold_clear_count=0;
     p->post_turn_slow=false;p->post_turn_samples=0;
     p->arc_just_exited=false;p->arc_active=false;
     /* Absolute corner waypoints: anchored start pose plus the cumulative table
@@ -252,20 +325,34 @@ uint32_t route_action_timeout_ms(const RoutePlanner *p)
 /* Old automatic retry could erase junction identity; only explicit START can reset it. */
 bool route_resume(RoutePlanner *p,RouteState phase,float d,float h,uint32_t now)
 { (void)p;(void)phase;(void)d;(void)h;(void)now;return false; }
+/* 表内正值是确认路口后的直走总距离；零值兼容未配置此列的旧表。 */
+static float row_pivot_approach_cm(const RoutePlanner *p)
+{
+    float approach=p->steps[p->index].turn_approach_cm;
+    return approach>0.0f?approach:TURN_PIVOT_APPROACH_CM;
+}
 static void begin_action(RoutePlanner *p,float d,float h,uint32_t now)
 {
+    bool configured=p->steps[p->index].turn_approach_cm>0.0f;
+    float approach_origin=configured && p->state==ROUTE_BRAKING?p->entry_cm:d;
+    float approach_heading=configured && p->state==ROUTE_BRAKING?p->entry_heading:h;
+    if(configured && p->bar_hold_state==ROUTE_BAR_HOLD_TARGET &&
+       p->bar_hold_index==p->index && !p->short_link_active) {
+        approach_origin=p->bar_hold_origin_cm;approach_heading=p->bar_hold_heading_rad;
+    }
     p->state=ROUTE_EXECUTING; p->phase_ms=now;
     p->entry_cm=d;
-    if(!p->short_link_active) p->entry_heading=h;
+    if(!p->short_link_active) p->entry_heading=approach_heading;
     p->action_start_heading=p->entry_heading;
-    p->turn_approach_origin_cm=d;
+    p->turn_approach_origin_cm=approach_origin;
     p->turn_approach_cm=fmaxf(0.0f,
-        TURN_PIVOT_APPROACH_CM-(p->pose_mode?p->pose_trigger_late_cm:0.0f));
-    p->turn_approaching=!p->passing_junction &&
-        ((false && p->steps[p->index].action==HEXAGON) ||
-         (!route_uses_corner_arc(p) &&
-          fabsf(fabsf(route_turn_target_rad(p))-JUNCTION_TURN_TARGET_RAD)<0.0001f &&
-          p->steps[p->index].action!=HEXAGON));
+        row_pivot_approach_cm(p)-(!configured && p->pose_mode?p->pose_trigger_late_cm:0.0f));
+    /* Explicit distances also apply to non-90 degree custom turns. The
+     * approach controller holds the confirmed entry heading across symbols. */
+    p->turn_approaching=!p->passing_junction && !route_uses_corner_arc(p) &&
+        p->steps[p->index].action!=HEXAGON &&
+        route_current_action(p)!=STRAIGHT && route_current_action(p)!=STOP &&
+        (configured || fabsf(fabsf(route_turn_target_rad(p))-JUNCTION_TURN_TARGET_RAD)<0.0001f);
     reset_evidence(p,now);
     p->last_arc_ms=now;p->arc_just_exited=false;
     if(p->steps[p->index].action==HEXAGON && !p->passing_junction) {
@@ -340,7 +427,7 @@ static void enter_clear(RoutePlanner *p,float d,uint32_t now)
             begin_action(p,d,p->short_link_heading,now);
             p->short_link_active=true;
             float remaining=p->steps[p->index].short_link_cm-p->short_link_pivot_lead_cm-p->short_link_forward_cm;
-            p->turn_approach_origin_cm=d-(TURN_PIVOT_APPROACH_CM-remaining);
+            p->turn_approach_origin_cm=d-(row_pivot_approach_cm(p)-remaining);
             return;
         }
     }
@@ -352,6 +439,51 @@ static void enter_clear(RoutePlanner *p,float d,uint32_t now)
     if(route_current_action(p)==STRAIGHT) {
         p->capture_line_ms=now;p->capture_line_cm=d;
     }
+}
+/* The estimated corner may drift when a real node authorizes a later turn.
+ * Full angle ends the pivot, but never grants a short link without a real exit. */
+static void begin_turn_exit_search(RoutePlanner *p,float d,uint32_t now)
+{
+    p->turn_exit_search=true;
+    p->capture_line_ms=now;p->capture_line_cm=d;
+    p->capture_line_samples=p->exit_count=0;p->exit_candidate_pending=false;
+    p->turn_capturing=p->capture_line_seen=p->line_exit_confirmed=false;
+    p->turn_ended_on_line=false;p->turn_rewind_active=p->turn_rewind_pending=false;
+    p->component_recovery_active=false;
+}
+static void update_turn_exit_search(RoutePlanner *p,GrayObservation o,float d,float h,
+                                    uint32_t now,bool adjacent)
+{
+    /* Deadlines precede even the third valid exit frame. Noise never renews them. */
+    if((uint32_t)(now-p->capture_line_ms)>=JUNCTION_EXIT_SEARCH_TIMEOUT_MS ||
+       fabsf(d-p->capture_line_cm)>=JUNCTION_EXIT_SEARCH_MAX_CM) {
+        fail(p,ROUTE_FAILURE_EXIT_RECAPTURE);return;
+    }
+    if(p->short_link_tracking && p->index+1<p->count) {
+        float lead=fmaxf(WHEEL_TRACK_CM*.5f,fabsf(p->short_link_lateral_cm));
+        if(lead>SHORT_LINK_MAX_LATERAL_CM ||
+           p->steps[p->index+1].short_link_cm-lead-p->short_link_forward_cm<1.0f) {
+            fail(p,ROUTE_FAILURE_EXIT_RECAPTURE);return;
+        }
+    }
+    /* On a short link, waiting for perfect centering can spend the remaining
+     * pivot room even with a real narrow exit visible (Q13: position +3).
+     * Qualify every frame by the outgoing heading; enter_clear still charges
+     * all search travel to the link and preserves its spatial safety limits. */
+    bool short_exit=p->short_link_tracking && p->index+1<p->count &&
+        p->steps[p->index+1].short_link_cm>0.0f;
+    float position_limit=short_exit?JUNCTION_SHORT_LINK_EXIT_POSITION_LIMIT:JUNCTION_CENTER_LIMIT;
+    bool exit=adjacent && route_is_narrow_line(o) &&
+        o.white_count<=JUNCTION_STRAIGHT_EXIT_MAX_WIDTH &&
+        fabsf(o.position)<=position_limit &&
+        (!short_exit || fabsf(h-p->short_link_heading)<=SHORT_LINK_MAX_HEADING_RAD);
+    if(!exit) p->exit_count=0;
+    else if(p->exit_count<LINE_CONFIRM_SAMPLES) ++p->exit_count;
+    p->capture_line_samples=p->exit_count;
+    if(p->exit_count<LINE_CONFIRM_SAMPLES) return;
+    p->turn_exit_search=false;p->capture_line_seen=true;
+    p->line_exit_confirmed=true;p->line_exit_heading_rad=h;
+    enter_clear(p,d,now);
 }
 static bool complete_clear(RoutePlanner *p,float d,uint32_t now)
 {
@@ -621,8 +753,14 @@ bool route_target_ready(const RoutePlanner *p,float d,bool next)
 {
     RouteStep s=p->steps[p->index];
     /* Positive distance is mandatory; a confirmed grey node must still call
-     * this gate. Count-only rows retain their zero-distance semantics. */
-    if(s.segment_length_cm>0.0f) return d-p->origin_cm>=s.segment_length_cm;
+     * this gate. Count-only rows retain their zero-distance semantics.
+     * 2026-11-10：里程按探头位置计。8 路杆在轮轴前 24 cm，角点由探头先看到；
+     * 只按轮轴里程时，目标角点会在门禁前约 24 cm 被确认，并被当作“通过型节点”
+     * 丢弃，动作永远授权不了（实车第 0 行）。前瞻量还包含杆的半跨：角点横杠先被
+     * 最外通道看到，只留 24 cm 时余量不足 1.5 cm（实车第 2 行差 1.37 cm 被判过口，
+     * 之后无节点、盲行 30 cm 停车）。ROUTE_GATE_LOOKAHEAD_CM=0 恢复旧判据。 */
+    if(s.segment_length_cm>0.0f)
+        return d+ROUTE_GATE_LOOKAHEAD_CM-p->origin_cm>=s.segment_length_cm;
     return s.junction_count>0 &&
         (uint32_t)p->junctions_seen+(next?1U:0U)>=s.junction_count;
 }
@@ -637,6 +775,7 @@ bool route_recover_navigation(RoutePlanner *p,float d,float h,uint32_t now)
     default: return false; /* Invalid feedback/config and sustained loss remain stops. */
     }
     p->short_link_tracking=p->short_link_active=p->turn_approaching=false;
+    p->bar_hold_state=ROUTE_BAR_HOLD_NONE;p->bar_hold_clear_count=0;
     p->navigation_warning=p->failure;
     if(p->navigation_recoveries<UINT32_MAX) ++p->navigation_recoveries;
     p->failure=ROUTE_FAILURE_NONE;
@@ -756,6 +895,8 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
         p->pose_cross_cm=0.0f;p->pose_cross_bar_cm=0.0f;
     }
     RouteStep s=p->steps[p->index];
+    update_bar_hold(p,o,d,h,now);
+    if(p->state==ROUTE_FAILED) return;
     if(p->short_link_tracking) {
         float ds=d-p->short_link_last_cm,dh=h-p->short_link_last_heading;
         float half=.5f*dh;
@@ -773,7 +914,7 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
                 fail(p,ROUTE_FAILURE_EXIT_RECAPTURE);return;
             }
             float remaining=s.short_link_cm-p->short_link_pivot_lead_cm-p->short_link_forward_cm;
-            p->turn_approach_origin_cm=d-(TURN_PIVOT_APPROACH_CM-remaining);
+            p->turn_approach_origin_cm=d-(row_pivot_approach_cm(p)-remaining);
         }
     }
     if(p->state==ROUTE_RECOVERING) {
@@ -860,6 +1001,7 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
         if(!shape || !adjacent) {
             p->candidate_reject=!adjacent?JUNCTION_REJECT_SAMPLE_GAP:
                 smooth?JUNCTION_REJECT_SMOOTH_EDGE:!history?JUNCTION_REJECT_HISTORY:JUNCTION_REJECT_SHAPE;
+            unbind_bar_hold(p);
             if(smooth) ++p->smooth_edge_rejections;
             p->candidate_count=0;p->candidate_separated=false;
             p->candidate_kind=JUNCTION_EVIDENCE_NONE;p->candidate_sides=0;
@@ -867,6 +1009,7 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
         }
         p->candidate_reject=JUNCTION_REJECT_NONE;
         if(p->state==ROUTE_CANDIDATE && !(p->candidate_sides&sides)) {
+            unbind_bar_hold(p);
             ++p->candidate_restarts;p->candidate_reject=JUNCTION_REJECT_SIDE_CHANGE;
             p->candidate_count=0;p->candidate_separated=false;p->state=ROUTE_FOLLOW;
             p->candidate_kind=JUNCTION_EVIDENCE_NONE;p->candidate_sides=0;
@@ -900,7 +1043,12 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
         if(p->candidate_count<samples || d-p->entry_cm<distance) return;
         p->last_confirmed_kind=p->candidate_kind;
         if(p->junctions_seen<UINT16_MAX) ++p->junctions_seen; /* Saturate; lock until clearance. */
-        p->passing_junction=!route_target_ready(p,d,false);
+        p->passing_junction=!route_target_ready(p,d,false) && !bar_marks_corner(p);
+        if(p->passing_junction) unbind_bar_hold(p);
+        else if(p->bar_hold_state==ROUTE_BAR_HOLD_PENDING && p->bar_hold_index==p->index)
+            p->bar_hold_state=ROUTE_BAR_HOLD_TARGET;
+        else if(p->bar_hold_state!=ROUTE_BAR_HOLD_TARGET)
+            p->bar_hold_state=ROUTE_BAR_HOLD_NONE;
         p->search_pending=false;
         if(p->passing_junction) { begin_action(p,d,h,now);enter_clear(p,d,now);return; }
         /* 直行过口无强转风险，不设入口轮速门禁；转弯/STOP 仍先降速到位。 */
@@ -950,7 +1098,7 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
         if(p->short_link_active && !entry_speed_ready(p)) {
             p->state=ROUTE_BRAKING;p->phase_ms=now;p->entry_cm=d;return;
         }
-        p->turn_approaching=false;
+        p->turn_approaching=false;p->bar_hold_state=ROUTE_BAR_HOLD_NONE;
         /* Approach wheel inertia may already yaw the chassis; retain the
          * action's heading reference, including for explicit short links. */
         p->phase_ms=now;p->entry_cm=d;reset_evidence(p,now);
@@ -975,7 +1123,7 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
         corner_arc_update(p,h,axle_x_cm,axle_y_cm,arc_dt);
         p->last_arc_ms=now;
     }
-    if(p->pose_mode && action!=STRAIGHT && !p->passing_junction) {
+    if(p->pose_mode && action!=STRAIGHT && !p->passing_junction && !p->turn_exit_search) {
         if(arc_row) {
             /* 滚动转弯按自己的切线交出，不用“轴距角点 14 cm”的枢轴交接
              * （那个会提前 ~7° 接管）；且只在 EXECUTING 内，否则会每帧重置 CLEARING 计时。 */
@@ -1015,8 +1163,14 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
         fail(p,turn<0?ROUTE_FAILURE_WRONG_WAY:ROUTE_FAILURE_TURN_LIMIT);return;
     }
     if(p->state==ROUTE_EXECUTING) {
+        if(p->turn_exit_search) {
+            update_turn_exit_search(p,o,d,h,now,adjacent);return;
+        }
         if((uint32_t)(now-p->phase_ms)>=route_action_timeout_ms(p)) {
             fail(p,ROUTE_FAILURE_ACTION_TIMEOUT);return;
+        }
+        if(p->pose_mode && !p->passing_junction && ordinary_right_angle(s) && turn>=target) {
+            begin_turn_exit_search(p,d,now);return;
         }
         if(action==STRAIGHT) {
             /* A target straight action also needs a real narrow exit before

@@ -104,8 +104,58 @@ static void test_user_row_requires_grey_junction(void)
     puts("PASS: user 50 cm row stays straight beyond 80 cm until a grey junction, arc off/on");
 }
 
+/* A transverse entry line authorizes the action; transistor strokes must not
+ * steer during the configured straight approach, including non-90 degree turns. */
+static void test_transistor_approach_holds_heading(void)
+{
+    for(unsigned left=0;left<2;++left) {
+        RouteStep steps[]={{2,28,CUSTOM_TURN,80,left?-110.0f:110.0f,false,135,0,14},
+                           {1,28,STOP,80,0,false,100,0,0}};
+        line_follow_init(&follow,calibration(),steps,2,NULL,NULL);
+        follow.route.repeat_count=1;
+        counts=(EncoderCounts){30000,30000};imu_heading=0;now_ms=0;
+        GrayObservation center=gray_classify(0x18,true,0);
+        for(unsigned i=0;i<3;++i) feed(center,i==2,0,0);
+        CHECK(follow.start_result==LINE_START_ACCEPTED);
+        for(unsigned i=0;i<2000 && follow.odometry.distance_cm<120.0f;++i)
+            feed(center,false,.08f,.08f);
+        CHECK(follow.route.state==ROUTE_FOLLOW);
+        for(unsigned i=0;i<8 && follow.route.state!=ROUTE_EXECUTING;++i)
+            feed(gray_classify(0xff,true,0),false,.08f,.08f);
+        CHECK(follow.route.state==ROUTE_EXECUTING);
+        CHECK(follow.route.turn_approaching);
+        CHECK(!follow.route.passing_junction && follow.route.junctions_seen==1);
+        float origin=follow.route.turn_approach_origin_cm;
+        unsigned approach_samples=0;
+        const uint8_t masks[]={0xff,0x04,0x20,0x00,0x23,0x18};
+        for(unsigned i=0;i<300 && follow.route.turn_approaching;++i) {
+            imu_heading=(i==8 || i==9)?.05f:0.0f;
+            feed(gray_classify(masks[i%6],true,0),false,.08f,.08f);
+            CHECK(follow.state==LINE_JUNCTION && follow.route.state==ROUTE_EXECUTING);
+            CHECK(follow.route.index==0 && follow.route.junctions_seen==1);
+            if(follow.route.turn_approaching) {
+                if(imu_heading>0) CHECK(differential()<-.1f);
+                /* Returning the heading input to zero still leaves filtered
+                 * yaw: damping must decay before equal-wheel steady state. */
+                else if(i<8 || i>80) CHECK(fabsf(differential())<.1f);
+                else CHECK(differential()>=-.1f && differential()<8.0f);
+                CHECK(follow.odometry.distance_cm-origin<14.0f);
+                ++approach_samples;
+            }
+        }
+        CHECK(approach_samples>100);
+        CHECK(!follow.route.turn_approaching);
+        CHECK(follow.odometry.distance_cm-origin>=14.0f);
+        CHECK(follow.odometry.distance_cm-origin<14.1f);
+        if(left) CHECK(differential()<-1.0f);
+        else CHECK(differential()>1.0f);
+    }
+    puts("PASS: +/-110 degree turns hold entry heading for 14 cm across transistor strokes");
+}
+
 int main(void)
 {
+    test_transistor_approach_holds_heading();
     test_user_row_requires_grey_junction();
     /* 1) 直行段：灰度位置 PID 必须真正纠偏（旧实现约 0.16 cm/s，几乎为 0）。 */
     for (unsigned side = 0; side < 2; ++side) {
@@ -216,6 +266,27 @@ int main(void)
     float black_travel = follow.odometry.distance_cm - distance_before_black;
     CHECK(black_travel < POSE_BOUNDED_LOSS_CM + 8.0f);
     CHECK(black_travel > 0.0f);
+
+    /* 5) 表内没有动作的折线：线滑到前视杆边沿（3 路、position ±5）时仍必须由
+     *    灰度位置 PID 纠偏。旧实现用“与位姿期望位置相差≤4 权重”否决窄线，
+     *    于是差速为 0、车按位姿航向直行，随后线离开探头在 35.1 cm 后停车
+     *    （换到有 45°/圆弧弯的赛道就是直线冲出）。 */
+    for (unsigned side = 0; side < 2; ++side) {
+        start_driving();
+        GrayObservation edge = gray_classify(side ? 0x07 : 0xE0, true, 0);
+        CHECK(edge.kind == GRAY_VALID && edge.region_count == 1 && edge.white_count == 3);
+        CHECK(fabsf(edge.position) > 4.5f);
+        for (unsigned i = 0; i < 8; ++i) feed(edge, false, 0.9f, 0.9f);
+        CHECK(follow.state == LINE_TRACKING);
+        CHECK(!follow.abnormal);
+        float diff = differential();
+        if (side) CHECK(diff <= -3.0f);   /* line left of centre -> right wheel faster */
+        else      CHECK(diff >=  3.0f);
+        /* The line must not be followed as if it were a junction: only passing
+         * state, the route row must not advance. */
+        CHECK(follow.route.state == ROUTE_FOLLOW);
+        CHECK(follow.route.index == 0);
+    }
 
     printf("PASS: blank bar arms the bounded loss window without pose help "
            "(stopped after %.1f cm) and straight-line steering is owned by the "

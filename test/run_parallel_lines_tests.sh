@@ -5,7 +5,7 @@ test_binary=$(mktemp "${TMPDIR:-/tmp}/car_parallel_lines.XXXXXX")
 trap 'rm -f "$test_binary"' EXIT HUP INT TERM
 for invert in 0 1; do
     for seam in 0 1; do
-        "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -g \
+        "${CC:-cc}" -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g \
             -fsanitize=address,undefined -fno-omit-frame-pointer \
             -I"$project_dir/include" -DGRAY_INVERT_ENABLED="$invert" \
             -DFLOOR_SEAM_FILTER_ENABLED="$seam" \

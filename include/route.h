@@ -15,6 +15,12 @@ typedef struct {
     bool corner_arc_enabled;
     float segment_length_cm; /* START / previous action completion -> target; 0 means unknown. */
     float short_link_cm;     /* Explicit full corner-to-corner geometry, 0 disables; 20..40 cm. */
+    /* 转弯前保持入口航向的直走总距离（cm），含候选确认和入口减速行程。
+     * 配置正值的普通行遇全排横线，从首个滤波横线帧起锁航向；无横线则从路口确认起算。
+     * 正值也适用于非90° CUSTOM_TURN；此阶段不使用灰度位置 PID。
+     * 正值直接使用，不叠加全局接近距离；0 保留旧行为（仅90°用 TURN_PIVOT_APPROACH_CM）。
+     * route_table.c 用宏分别配置普通直角和三极管角点；显式短连接仍按几何定位。 */
+    float turn_approach_cm;
 } RouteStep;
 typedef enum {
     ROUTE_FOLLOW, ROUTE_CANDIDATE, ROUTE_EXECUTING, ROUTE_CLEARING,
@@ -66,6 +72,9 @@ typedef struct {
      * 由 hexagon_update 每周期写入，line_follow 直接采用。 */
     float speed_cm_s;
 } HexagonNavigation;
+typedef enum {
+    ROUTE_BAR_HOLD_NONE, ROUTE_BAR_HOLD_PENDING, ROUTE_BAR_HOLD_PASS, ROUTE_BAR_HOLD_TARGET
+} RouteBarHoldState;
 typedef struct {
     HexagonNavigation hexagon;
     RouteFailure navigation_warning;
@@ -86,7 +95,14 @@ typedef struct {
     float origin_cm, entry_cm, entry_heading, clear_cm, approach_center_cm;
     float action_start_heading;
     float turn_approach_origin_cm;
-    bool turn_approaching; /* Front detection precedes axle turn-in by L-track/2. */
+    /* First transverse bar owns steering across candidate/pass transitions.
+     * Only its original confirmed target may borrow these approach references. */
+    size_t bar_hold_index;
+    float bar_hold_origin_cm, bar_hold_heading_rad;
+    uint32_t bar_hold_ms;
+    uint8_t bar_hold_state, bar_hold_clear_count;
+    bool bar_hold_complete; /* Latched once: deadline is checked before first completion. */
+    bool turn_approaching; /* Straight approach before pivot, configured by the row. */
     bool turn_rewind_active, turn_rewind_pending;
     uint32_t turn_rewind_ms; /* Continuous near-target loss before one bounded rewind. */
     /* Position relative to the preceding pivot, integrated in its outgoing axis. */
@@ -126,9 +142,8 @@ typedef struct {
     bool turn_capturing, lap_boundary; /* 出口线捕获 / 非末轮 STOP 的闭合动作。 */
     bool capture_line_seen, line_exit_confirmed;
     uint8_t capture_line_samples;
-    /* Compatibility flag for fixtures written against the post-2026-11-08
-     * strict-exit build.  The restored (full-lap) exit contract never sets it;
-     * those fixtures are gated behind ROUTE_NEW_ALGO_TESTS. */
+    /* Pose pivot reached its full angle away from the estimated corner.
+     * Remains EXECUTING until a real exit is confirmed within capture_line_ms/cm. */
     bool turn_exit_search;
     uint32_t capture_line_ms;
     float capture_line_cm;
@@ -179,6 +194,7 @@ typedef struct {
 /* Speed feedback must be updated before route_update in production. */
 void route_set_speed(RoutePlanner *planner, float left_cm_s, float right_cm_s);
 bool route_target_ready(const RoutePlanner *planner, float distance_cm, bool next_junction);
+bool route_bar_hold_active(const RoutePlanner *planner, float distance_cm);
 /* Start a bounded soft recovery; false means a hard safety/loss fault. */
 bool route_recover_navigation(RoutePlanner *planner, float distance_cm, float heading_rad, uint32_t now_ms);
 size_t route_planning_index(const RoutePlanner *planner);

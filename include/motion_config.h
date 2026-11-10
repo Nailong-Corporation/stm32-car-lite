@@ -134,12 +134,29 @@
  * 轮径 4.8 cm 与贴地滚动周长仍需赛道实测复核。
  */
 #define ODOMETRY_DISTANCE_SCALE       1.0f
-/* 2026-11-07 ST-Link：当前0.77系数下退出测得90.0528°，用户确认实际约75°。
- * 新系数=0.77*75/90.0528≈0.641；只修正编码器轮差估角，不改直线距离/轮速。
- * 此为目测修正，非精密标定；IMU可用时仍直接采用IMU航向，不乘此系数。
- * 主机理想几何回归可显式置1，生产固件仅使用本头文件默认值。 */
+/* 编码器轮差 → 车体转角的比例（打滑增益）。只用于 IMU 不可用时的降级估角；
+ * IMU 可用时直接用实测航向，不乘此系数。
+ *
+ * 2026-11-10 实车差分实测（同一份固件、同一段赛道、同一条 90° CUSTOM_TURN 行）：
+ *   IMU 初始化成功 → 车体实际正好 90°；IMU 初始化失败（编码器降级）→ 车体约 105°。
+ * 两个分支控制律完全相同，唯一差别是 `turn` 的来源，因此 15° 全部来自估角偏小：
+ * 估角 90° 时车体已经转了 105°，即 估计/真值 = 90/105。
+ * 修正后的系数 = 旧值 × 实测/命令 = 0.641 × 105/90 ≈ 0.748。
+ * （历史的 0.641 来自 2026-11-07 一次单点目测“估角 90.05°、实际约 75°”，
+ *  与本次差分实测互相矛盾；差分实测只切换航向来源、其余全同，可信度更高，
+ *  且与 2026-11-08 稳定性审计“0.641 使降级转向角系统性偏小”的判断一致。）
+ *
+ * 现场标定方法（下次可直接算出准确值，不必再目测）：
+ *   1. 让车跑一条 90° 行并用 SWD 读 `follow.turn_exit[i].handoff_turn_rad`
+ *      （进入 CLEARING 时的估角，单位 rad）；
+ *   2. 量车体实际转角 A（度）；
+ *   3. 新系数 = 当前系数 × A / (handoff_turn_rad × 180/π)。
+ * 打滑随地面、胎压、电池电压变化，单点标定只保证量级；要求更高就每次换场地重标，
+ * 或者让 IMU 保持健康（IMU 正常时本系数完全不参与）。
+ * 允许的合理区间约 0.65~0.85；落在区间外先怀疑 WHEEL_TRACK_CM /
+ * ODOMETRY_DISTANCE_SCALE 标定，而不是继续拧这个系数。 */
 #ifndef ODOMETRY_HEADING_SCALE
-#define ODOMETRY_HEADING_SCALE        0.641f
+#define ODOMETRY_HEADING_SCALE        0.748f
 #endif
 #define LEFT_WHEEL_DIAMETER_CM        4.8f /* 左轮有效直径，单位 cm（2026-11-08 用户更新为 48mm）。 */
 #define RIGHT_WHEEL_DIAMETER_CM       4.8f /* 右轮有效直径，单位 cm（2026-11-08 用户更新为 48mm）。 */
@@ -157,6 +174,12 @@
  * 触发点与实际路口中心的偏差以及轮胎打滑需实车验证。
  */
 #define GRAY_FORWARD_OFFSET_CM       24.0f
+/* 8 路杆的半跨：权重 -7～+7 共 3.5 个单位，通道间距 1.1 cm（与仿真
+ * map_data.ts 的 ±0.55/±1.65/±2.75/±3.85 一致），最外通道距杆中心 3.85 cm。
+ * 角点/元件横杠先被最外通道看到，所以“探头到线”比“杆中心到线”早最多半跨，
+ * 段距门禁（ROUTE_GATE_LOOKAHEAD_CM）必须把这段算进去。 */
+#define GRAY_SENSOR_PITCH_CM         1.1f
+#define GRAY_SENSOR_HALF_SPAN_CM     (3.5f * GRAY_SENSOR_PITCH_CM)
 #define CORNER_RADIUS_CM             24.0f
 #define CORNER_MAX_HALF_RATIO         0.8f /* 圆弧航向修正有界，保证两轮目标均为正。 */
 #define CORNER_HEADING_KP            8.0f /* 编码器轨迹航向误差到轮速半差。 */
@@ -309,13 +332,20 @@
 #define JUNCTION_TURN_MAX_RAD          2.1f
 #define JUNCTION_WRONG_WAY_RAD         0.35f
 #define JUNCTION_CENTER_LIMIT          2.0f
+/* 显式短连接到角找线：位置权重±3约为探头观测中心偏移±1.65 cm。
+ * 仍须单区至多3路、连续3帧、出口航向合格；普通出口保留±2。 */
+#define JUNCTION_SHORT_LINK_EXIT_POSITION_LIMIT 3.0f
 #define JUNCTION_CAPTURE_MIN_RAD       0.70f
 #define JUNCTION_EXIT_ALIGNMENT_RAD    0.15f /* Capture alone does not certify a completed 90-degree turn. */
-/* ±90° 动作的轮轴接近距离：节点由 8 路杆最外通道先看到（半跨约 3.85 cm），
- * 确认后还要滑行，因而不宜用满 24 cm。该值与仿真器 TURN_PIVOT_APPROACH_CM 同步。
- * 2026-11-08 用户实测：从灰度确认路口到真正起转走了约 17 cm，偏迟；要求“检测到
- * 路口再走 10 cm 就起转”，故 17 → 10（是一条可直接微调的旋钮：回到 17 即恢复旧行为）。 */
-#define TURN_PIVOT_APPROACH_CM         10.0f
+/* 旧表（turn_approach_cm==0）的 ±90° 轮轴接近距离。
+ * 当前路径表的正值由 route_table.c 两个宏直接配置：普通直角 4 cm、三极管 6 cm，
+ * 不叠加本常量。以下为旧几何依据：节点由 8 路杆先看到（杆在轮轴前 GRAY_FORWARD_OFFSET_CM=24 cm），
+ * 而原地枢轴是绕轮轴旋转、轮轴本身不前进，所以“探头到角点”就等于“轮轴到角点”：
+ * 从灰度确认路口到起转应走满 24 cm。该值与仿真器 TURN_PIVOT_APPROACH_CM 同步。
+ * 2026-11-10 实车：取 24 - track/2 = 17 cm 时，枢轴在角点前 6.5 cm 起转，转完轮轴
+ * 停在出弯线外侧 6.5 cm，24 cm 前伸的探头看不到线 → 盲行、与线平行、丢线停车。
+ * 另：旧记录“用户要求检测到路口再走 10 cm”已被用户明确否认，不要再采用 10 cm。 */
+#define TURN_PIVOT_APPROACH_CM         GRAY_FORWARD_OFFSET_CM
 /* 滚动转弯（2026-11-08 原型）：90° 普通转角改为一条与两段相切的圆弧，
  * 内轮不再刹到 0：外轮 v*(1+track/2R)、内轮 v*(1-track/2R)。
  * 出弯切点 X = 角点 + R*出弯方向，出弯控制在到达切点前
@@ -392,6 +422,10 @@
 #define JUNCTION_SETTLE_MIN_DIFF_CM_S   6.0f /* 比例尾段的最小轮速差，保证最后几度能转完 */
 #define JUNCTION_YAW_DAMPING           2.5f /* (cm/s)/(rad/s)，输出轮速半差。 */
 #define JUNCTION_YAW_FILTER_TAU_S      0.030f
+/* 满角后尚无出口线：独立低速搜索预算，不因居中噪声或轻微欠角续期。 */
+#define JUNCTION_EXIT_SEARCH_SPEED_CM_S 16.0f
+#define JUNCTION_EXIT_SEARCH_MAX_CM 12.0f
+#define JUNCTION_EXIT_SEARCH_TIMEOUT_MS 1200U
 #define JUNCTION_EXIT_SPEED_CM_S      20.0f /* 转弯 CLEARING 上限，另受 turn_speed/cruise 限制。 */
 /* 通过型节点（已计数但不是本段目标）不再把目标压到 16 cm/s 爬行：16 会让每个
  * 被计数的电阻/节点吃掉 ~1 s；60 与 JUNCTION_PASS_SPEED 一致，仍低于任何转弯
@@ -492,8 +526,21 @@
 #define ROUTE_START_X_CM 0.0f
 #define ROUTE_START_Y_CM 110.0f
 #define ROUTE_START_HEADING_RAD (-1.570796327f) /* track frame: 0=+x east, +pi/2=+y south */
-#define ROUTE_WAYPOINT_MARGIN_CM 5.0f
-#define ROUTE_WAYPOINT_CONFIRM_CM 2.5f /* 已停用：普通行动作只由“段距+灰度节点”授权，配置保留供旧夹具/仿真对照 */
+#define ROUTE_WAYPOINT_MARGIN_CM          5.0f
+#define ROUTE_WAYPOINT_CONFIRM_CM         2.5f /* 已停用：普通行动作只由“段距+灰度节点”授权，配置保留供旧夹具/仿真对照 */
+/* 2026-11-10：普通行的段距门禁按「探头位置」计，而不是轮轴里程。
+ * 8 路杆在轮轴前 GRAY_FORWARD_OFFSET_CM(24 cm)，路口总是由探头先看到：如果门禁
+ * 只按轮轴里程，目标角点会在门禁前约 24 cm 就被确认，并按“通过型节点”计数丢弃，
+ * 动作永远授权不了（实车：方案 1 第 0 行 105 cm 行完全不转弯，角点在 d=86.7 被当过口）。
+ * 只加 24 cm 时余量只有约 1 cm：2026-11-10 20:xx 实车方案 1 第 2 行（135 cm、-90°）
+ * 角点节点在 d=620.28 确认、门禁在 621.65，差 1.37 cm 被判“通过型”丢弃，
+ * 之后 30 cm 无任何线 → LINE_STOP_LOST，动作从未授权。
+ * 角点横杠由杆的最外通道先看到（最多提前 GRAY_SENSOR_HALF_SPAN_CM），加上枢轴蠕行
+ * （每 90° 约 10 cm，计入 origin）造成的表长误差，所以门禁额外加半跨作为余量。
+ * 设 0.0f 恢复纯轮轴判据（旧夹具对照）。 */
+#ifndef ROUTE_GATE_LOOKAHEAD_CM
+#define ROUTE_GATE_LOOKAHEAD_CM           (GRAY_FORWARD_OFFSET_CM + GRAY_SENSOR_HALF_SPAN_CM)
+#endif
 /* 2026-11-08：位姿“已过角点”的最大滞后。超过该值说明位姿与表格不再一致（例如
  * 上电后旋转过车体、或表内该行段长为 0 导致 waypoint 退化），此时必须由灰度节点
  * 决定，禁止在 d≈0 就把第一行动作交出去（现场表现：一按 START 就左转）。 */
@@ -508,11 +555,9 @@
  * （原 ROUTE_WAYPOINT_SLOW_CM=30 的“提前窗口”已删除：它会把目标提前压到 vt 并保持。） */
 #define BRAKING_ENVELOPE_MARGIN_CM 4.0f
 #define ROUTE_CLEAR_POSE_CM 2.0f /* pose-mode clearance travel before the next row */
-/* 位姿对灰度线的否决带宽（权重）。gray_plausible() 仍然生效，但只覆盖
- * “非居中窄线 + 位姿自认在线段上 + 与位姿期望位置相差超过此值”这一种情况：
- * 居中窄线永远可信，位姿横偏超过 ROUTE_WAYPOINT_GATE_CM 也改信灰度。
- * 注意：表内没有动作的折线（非 90° 弯、连续弯）会以“线滑到杆边沿”的形式出现，
- * 恰好落在这条否决带里，见 README 的换赛道限制。 */
+/* 已停用：2026-11-10 起单区域窄线一律可信，位姿只否决印刷图形/宽线/多区域，
+ * 不再按“与位姿期望位置的权重差”否决窄线（该规则会挡住表内没有动作的折线）。
+ * 常量保留仅为与仿真器同名参数一一对应。 */
 #define JUNCTION_POSE_GRAY_SPREAD 4.0f
 #define JUNCTION_CROSS_KP 2.0f /* (cm/s) differential per cm of pose cross-track */
 #define POSE_PURSUIT_LOOKAHEAD_CM 30.0f
