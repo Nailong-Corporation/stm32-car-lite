@@ -7,7 +7,7 @@
 
 typedef enum { LEFT, RIGHT, STRAIGHT, STOP, CUSTOM_TURN, HEXAGON } Action;
 typedef struct {
-    uint16_t junction_count; /* Maximum junctions before action; 0 ignores count. */
+    uint16_t junction_count; /* Count-only authorization when segment length is 0; otherwise diagnostic. */
     float turn_speed;        /* Maximum measured wheel speed before entering a turn, cm/s. */
     Action action;
     int cruise_speed;        /* cm/s, not PWM. */

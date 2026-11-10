@@ -1,4 +1,4 @@
-/* Latest user contract: count OR distance arms the next confirmed grey node. */
+/* Latest user contract: distance arms the next confirmed grey node. */
 #define main historical_navigation_main
 #include "test_navigation.c"
 #undef main
@@ -18,11 +18,11 @@ int main(void)
  /* Distance reached: the next confirmed node turns despite count below four. */
  junction(&p,&d,&t,0xff,0);
  CHECK(p.state==ROUTE_EXECUTING && p.junctions_seen==1 && !p.passing_junction);
- /* Count includes the candidate node and can win before distance. */
+ /* Count includes the candidate, but cannot bypass a positive distance. */
  init(&p,steps,2);p.junctions_seen=3;
- CHECK(route_target_ready(&p,10,true));CHECK(!route_target_ready(&p,10,false));
+ CHECK(!route_target_ready(&p,10,true));CHECK(!route_target_ready(&p,10,false));
  d=10;t=0;junction(&p,&d,&t,0xff,0);
- CHECK(p.state==ROUTE_EXECUTING && p.junctions_seen==4);
+ CHECK(p.state==ROUTE_CLEARING && p.passing_junction && p.junctions_seen==4);
  /* Zero disables that individual condition. */
  steps[0].junction_count=0;init(&p,steps,2);p.junctions_seen=40;
  CHECK(!route_target_ready(&p,20,true));CHECK(route_target_ready(&p,105,true));
@@ -37,6 +37,6 @@ int main(void)
  CHECK(p.junctions_seen==1 && p.state==ROUTE_CLEARING && p.passing_junction);
  update(&p,&d,&t,0x24,0,8);
  CHECK(p.junctions_seen==1);
- printf("PASS: count OR distance arms the next confirmed node, confirmed node required, resistor counted once (%u checks)\n",checks);
+ printf("PASS: positive distance then confirmed node, confirmed node required, resistor counted once (%u checks)\n",checks);
  return 0;
 }

@@ -1,6 +1,5 @@
-/* Real grey nodes authorize normal legs even when odometry/pose drifts. */
+/* Positive distance arms the next confirmed grey node, never a turn. */
 #include "route.h"
-#include "motion_config.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -9,62 +8,108 @@ static unsigned checks;
 #define CHECK(x) do { ++checks; assert(x); } while (0)
 static uint32_t now;
 static float distance;
-static void feed(RoutePlanner *p,uint8_t m,float ds,bool at_waypoint)
+static bool use_pose;
+static void feed(RoutePlanner *p,uint8_t mask,float ds)
 {
     distance+=ds;now+=5;
-    /* h=0 points north: locate the bar either at or far from the waypoint. */
-    float y=at_waypoint?p->waypoint_y_cm[0]+GRAY_FORWARD_OFFSET_CM:90.0f;
-    route_update_pose(p,gray_classify(m,true,0),distance,0,now,0,y);
+    /* A drifted pose must not veto a real grey node after the distance gate. */
+    route_update_pose(p,gray_classify(mask,true,0),distance,0,now,
+                      use_pose?80.0f:NAN,use_pose?90.0f:NAN);
 }
 static void setup(RoutePlanner *p,const RouteStep *s)
 {
-    route_init(p,s,2,NULL,NULL);route_start(p,0,0);p->repeat_count=1;
+    route_init(p,s,s[0].action==STOP?1:2,NULL,NULL);route_start(p,0,0);p->repeat_count=1;
     route_set_speed(p,5,5);distance=0;now=0;
     CHECK(p->valid);
 }
-static void node(RoutePlanner *p,bool at_waypoint)
+static void node(RoutePlanner *p)
 {
-    for(unsigned i=0;i<4;++i) feed(p,0x18,.06f,at_waypoint);
-    feed(p,0x3c,.06f,at_waypoint);
-    for(unsigned i=0;i<5;++i) feed(p,0x24,.06f,at_waypoint);
+    for(unsigned i=0;i<4;++i) feed(p,0x18,.06f);
+    for(unsigned i=0;i<4;++i) feed(p,0x1f,.06f);
+}
+static void clear_node(RoutePlanner *p)
+{
+    for(unsigned i=0;i<45;++i) feed(p,0x18,.06f);
+    CHECK(p->state==ROUTE_FOLLOW);
+}
+static void no_blind_turn(bool arc,float angle,uint8_t mask)
+{
+    /* Exact user row, including short_link_cm=0; only angle/arc vary. */
+    RouteStep s[]={{2,20,CUSTOM_TURN,50,angle,arc,50,0},
+                   {3,20,STOP,50,90,false,40,0}};
+    RoutePlanner p;setup(&p,s);
+    for(unsigned i=0;i<1000;++i) {
+        distance+=.25f;now+=5;
+        /* Exact pose crosses both the expected corner and distance fallback. */
+        route_update_pose(&p,gray_classify(mask,true,0),distance,0,now,
+                          use_pose?0:NAN,use_pose?110-distance:NAN);
+        CHECK(p.state==ROUTE_FOLLOW);
+        CHECK(p.junctions_seen==0 && p.index==0);
+    }
+    node(&p);
+    CHECK(p.state==ROUTE_EXECUTING && !p.passing_junction);
+    CHECK(p.junctions_seen==1);
+}
+static void distance_then_node(Action action,bool arc)
+{
+    RouteStep s[]={{1,20,action,50,90,arc,50,0},
+                   {3,20,STOP,50,0,false,40,0}};
+    if(action==STOP) {s[0]=s[1];s[0].segment_length_cm=50;}
+    RoutePlanner p;setup(&p,s);
+    CHECK(!route_target_ready(&p,49.99f,true));
+    CHECK(route_target_ready(&p,50.0f,false));
+    /* Even enough counted nodes before 50 cm cannot authorize the action. */
+    for(unsigned i=0;i<3;++i) {
+        node(&p);
+        CHECK(p.state==ROUTE_CLEARING && p.passing_junction);
+        CHECK(p.junctions_seen==i+1 && p.index==0);
+        clear_node(&p);
+        CHECK(p.origin_cm==0);
+    }
+    distance=49.0f;
+    for(unsigned i=0;i<100;++i) feed(&p,0x18,.1f);
+    CHECK(p.state==ROUTE_FOLLOW && p.index==0 && p.junctions_seen==3);
+    /* This node is well beyond the old waypoint, and count is irrelevant. */
+    node(&p);
+    CHECK(p.state==(action==STOP?ROUTE_FINISHED:ROUTE_EXECUTING));
+    CHECK(!p.passing_junction && p.junctions_seen==4);
+}
+static void zero_distance_uses_count(void)
+{
+    RouteStep s[]={{2,20,CUSTOM_TURN,50,90,false,0,0},
+                   {3,20,STOP,50,0,false,40,0}};
+    RoutePlanner p;setup(&p,s);
+    node(&p);CHECK(p.state==ROUTE_CLEARING && p.passing_junction);
+    clear_node(&p);node(&p);
+    CHECK(p.state==ROUTE_EXECUTING && p.junctions_seen==2);
+}
+static void entry_speed_gate(void)
+{
+    RouteStep s[]={{2,20,CUSTOM_TURN,50,90,false,50,0},
+                   {3,20,STOP,50,0,false,40,0}};
+    RoutePlanner p;setup(&p,s);distance=60;route_set_speed(&p,60,60);
+    node(&p);CHECK(p.state==ROUTE_BRAKING && p.junctions_seen==1);
+    route_set_speed(&p,5,5);feed(&p,0x18,.06f);
+    CHECK(p.state==ROUTE_EXECUTING && p.junctions_seen==1);
 }
 int main(void)
 {
-    for(unsigned max_count=2;max_count<=3;++max_count) {
-        RouteStep s[]={{max_count,18,CUSTOM_TURN,160,90,false,120,0},
-                       {1,18,STOP,160,0,false,105,0}};
-        RoutePlanner p;setup(&p,s);
-        /* Pose reaching/passing the corner, or distance overrun, is not a node. */
-        feed(&p,0x18,.06f,true);
-        CHECK(p.state==ROUTE_FOLLOW && p.junctions_seen==0);
-        distance=150;feed(&p,0,.06f,false);
-        CHECK(p.state==ROUTE_FOLLOW && p.junctions_seen==0);
-
-        setup(&p,s);
-        /* A first resistor near a drifted waypoint still counts only as #1. */
-        node(&p,true);
-        CHECK(p.junctions_seen==1 && p.state==ROUTE_CLEARING && p.passing_junction);
-        /* Neither two cm nor a wide trailing cap releases the same symbol. */
-        for(unsigned i=0;i<12;++i) feed(&p,0x24,.3f,true);
-        for(unsigned i=0;i<5;++i) feed(&p,0x3c,.1f,true);
-        CHECK(p.junctions_seen==1 && p.state==ROUTE_CLEARING);
-        for(unsigned i=0;i<45;++i) feed(&p,0x18,.06f,false);
-        CHECK(p.state==ROUTE_FOLLOW && p.junctions_seen==1);
-        /* A real target must not be vetoed by the drifted pose (field stop). */
-        p.junctions_seen=(uint16_t)(max_count-1);
-        node(&p,false);
-        CHECK(p.state==ROUTE_EXECUTING && !p.passing_junction);
-        CHECK(p.junctions_seen==max_count);
-
-        setup(&p,s);distance=121;
-        node(&p,true);
-        CHECK(p.state==ROUTE_EXECUTING && p.junctions_seen==1);
-        setup(&p,s);p.junctions_seen=(uint16_t)(max_count-1);
-        node(&p,false);
-        CHECK(p.state==ROUTE_EXECUTING && !p.passing_junction);
-        CHECK(p.junctions_seen==max_count);
+    for(unsigned pose=0;pose<2;++pose) {
+        use_pose=pose==0;
+        for(unsigned arc=0;arc<2;++arc) {
+            no_blind_turn(arc!=0,90,0x18);
+            no_blind_turn(arc!=0,-90,0);
+            distance_then_node(CUSTOM_TURN,arc!=0);
+        }
+        no_blind_turn(false,62,0x18);
+        no_blind_turn(false,122,0x18);
+        distance_then_node(LEFT,false);
+        distance_then_node(RIGHT,false);
+        distance_then_node(HEXAGON,false);
+        distance_then_node(STRAIGHT,false);
+        distance_then_node(STOP,false);
+        zero_distance_uses_count();entry_speed_gate();
     }
-    puts("PASS: pose cannot bypass normal node authorization; resistor clearance and count OR distance");
-    printf("%u checks\n",checks);
+    printf("PASS: distance AND confirmed grey node, pose and grey-only (%u checks)\n",checks);
     return 0;
 }

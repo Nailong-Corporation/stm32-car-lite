@@ -806,10 +806,15 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             }
             if(f->abnormal) { pid_reset(&f->pid); speed_control_reset(&f->speed); }
             f->abnormal=false;
-        } else if(!f->abnormal && fabsf(f->route.pose_cross_cm)>ROUTE_WAYPOINT_GATE_CM) {
+        } else if(!f->abnormal &&
+                  (obs.line_mask==0U || fabsf(f->route.pose_cross_cm)>ROUTE_WAYPOINT_GATE_CM)) {
             /* The pose itself says the car is off the segment: from here the
              * grey loss is real, so arm the bounded loss window instead of
-             * trusting the path follower. */
+             * trusting the path follower.
+             * A completely blank bar must arm the window on its own: a pose
+             * can still believe it is on the segment (or its cross-track can
+             * be invalid), and without this the car would hold heading at
+             * cruise indefinitely with no line under the sensor. */
             f->abnormal=true;f->abnormal_origin_cm=f->odometry.distance_cm;
         }
         if(usable) {

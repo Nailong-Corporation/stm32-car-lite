@@ -1,6 +1,5 @@
 #!/bin/sh
-# 2026-11-09 现场：位姿交棒必须等本行表内段距（表=几何-5）后才允许执行动作；
-# 提前出现的灰度节点只能按“通过型节点”计数。圆弧/90° 枢轴保留原来的前杆提前量。
+# Grey nodes authorize entry after distance; preserve custom-turn angle regression.
 set -eu
 project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 test_binary=$(mktemp "${TMPDIR:-/tmp}/car_pose_turn_distance.XXXXXX")

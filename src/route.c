@@ -618,12 +618,11 @@ float route_cruise_speed(const RoutePlanner *p)
 bool route_target_ready(const RoutePlanner *p,float d,bool next)
 {
     RouteStep s=p->steps[p->index];
-    /* 最多路口数与总段距离任一满足后，仍须由调用方确认真实灰度节点。
-     * 距离本身不触发动作；计数包含当前正在确认的节点。 */
-    bool count_ready=s.junction_count>0 &&
+    /* Positive distance is mandatory; a confirmed grey node must still call
+     * this gate. Count-only rows retain their zero-distance semantics. */
+    if(s.segment_length_cm>0.0f) return d-p->origin_cm>=s.segment_length_cm;
+    return s.junction_count>0 &&
         (uint32_t)p->junctions_seen+(next?1U:0U)>=s.junction_count;
-    bool distance_ready=s.segment_length_cm>0 && d-p->origin_cm>=s.segment_length_cm;
-    return count_ready || distance_ready;
 }
 bool route_recover_navigation(RoutePlanner *p,float d,float h,uint32_t now)
 {
@@ -807,63 +806,7 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
     if(p->state==ROUTE_FOLLOW || p->state==ROUTE_CANDIDATE || p->state==ROUTE_CLEARING)
         refresh_distance(p,d,now);
     if(p->state==ROUTE_FOLLOW || p->state==ROUTE_CANDIDATE) {
-        /* Parallel pose trigger: the table corner is known in track coordinates,
-         * so encoders+IMU can hand the row over even when a printed symbol
-         * hides the wire or the leg is shorter than the 24 cm look-ahead. */
-        /* 表内 segment_length_cm==0 的行没有可用的角点（waypoint 退化到起点/上一角），
-         * 这时位姿不能代替灰度交棒，否则启动第一帧就会把角点判成“已过”并立即执行
-         * 第一行动作（2026-11-08 现场：在线上启动就左转）。该类行只按灰度节点计数执行。 */
-        if(p->pose_mode && p->state==ROUTE_FOLLOW && s.segment_length_cm>0.0f) {
-            float wx=p->waypoint_x_cm[p->index],wy=p->waypoint_y_cm[p->index];
-            float wh=h-(float)M_PI*.5f;
-            float sx=axle_x_cm+GRAY_FORWARD_OFFSET_CM*cosf(wh);
-            float sy=axle_y_cm+GRAY_FORWARD_OFFSET_CM*sinf(wh);
-            float case_gap=hypotf(axle_x_cm-wx,axle_y_cm-wy);
-            float bar_gap=hypotf(sx-wx,sy-wy);
-            float proj=(wx-axle_x_cm)*cosf(wh)+(wy-axle_y_cm)*sinf(wh);
-            float lateral=fabsf(-(wx-axle_x_cm)*sinf(wh)+(wy-axle_y_cm)*cosf(wh));
-            float bar_proj=proj-GRAY_FORWARD_OFFSET_CM;
-            /* “已过角点”只允许合理滞后：位姿一旦错位/退化，几十厘米以外的角点
-             * 也会满足 bar_proj<=确认半径，从而在 d≈0 直接触发动作。 */
-            bool passed=bar_proj<=ROUTE_WAYPOINT_CONFIRM_CM &&
-                bar_proj>=-ROUTE_WAYPOINT_MAX_PASSED_LAG_CM && lateral<=ROUTE_WAYPOINT_GATE_CM;
-            bool reached=bar_gap<=ROUTE_WAYPOINT_CONFIRM_CM || passed;
-            bool fallback=s.segment_length_cm>0.0f &&
-                d-p->origin_cm>=s.segment_length_cm+ROUTE_WAYPOINT_FALLBACK_CM;
-            (void)case_gap;
-            p->pose_trigger_late_cm=bar_proj<0.0f?-bar_proj:0.0f;
-            /* 2026-11-09 现场：旧实现只要求“前杆压到角点”就交棒动作，因此
-             *  ① 车轴还没走到表内段距就起转（比表早约 24 cm）；
-             *  ② 完全不需要看到任何灰度节点 —— 看起来就是“没路口也转弯”。
-             * 24 cm 提前量只对下面两种动作成立：
-             *  - 滚动圆弧：入弯切点 E=K-R·u 本来就在角点前 13 cm，晚交棒就过切点；
-             *  - 90° 枢轴：交棒后还有 TURN_PIVOT_APPROACH_CM 接近段吃掉这段提前量。
-             * 其他动作（非 90° 自定义角、STOP、通过型节点）没有接近段，交棒即动作，
-             * 必须走满本行表内段距（表=几何-5，即物理角点前 5 cm）才允许交给动作层。
-             * 这样起转点重新由“每行距离设置”决定，而不是由前杆固定的 24 cm 提前量
-             * 决定；改表内距离就会改起转点。 */
-            /* STOP / LEFT / RIGHT / HEXAGON 保持原交棒时机（STOP 还有落点标定问题，
-             * 不在本次“提前转弯”的范围内）；只有非 90° 自定义角既没有接近段、也没有
-             * 离口位置 PID 补偿，必须等本行段距。 */
-            bool immediate_action=!route_uses_corner_arc(p) &&
-                s.action==CUSTOM_TURN &&
-                fabsf(fabsf(route_turn_target_rad(p))-JUNCTION_TURN_TARGET_RAD)>=1e-4f;
-            /* 2026-11-10 现场：“转弯位置提前、出弯后与线平行”。表内段距是几何−5，
-             * 车轴走到 d=段距 时还在物理角点前 5 cm；枢轴就在那里起转，出弯整条线
-             * 横向错 5 cm，灰度只看得到边沿（mask=0x03、position=±6）。位姿交棒改到
-             * waypoint（=段距+5 = 物理角点），即“灰度看到路口后继续走到角点再转”。 */
-            bool distance_ready=s.segment_length_cm>0.0f &&
-                d-p->origin_cm>=s.segment_length_cm+ROUTE_WAYPOINT_MARGIN_CM;
-            bool pose_ready=immediate_action?distance_ready:(reached||fallback);
-            if((reached||fallback) && pose_ready && s.action!=STRAIGHT) {
-                p->candidate_count=0;p->search_pending=false;p->passing_junction=false;
-                if(p->junctions_seen<UINT16_MAX) ++p->junctions_seen;
-                if(route_current_action(p)!=STRAIGHT && !entry_speed_ready(p)) {
-                    p->state=ROUTE_BRAKING;p->phase_ms=now;p->entry_cm=d;p->entry_heading=h;return;
-                }
-                accept_target(p,d,h,now);return;
-            }
-        }
+        /* Pose predicts speed and geometry; only grey evidence authorizes a node. */
         bool narrow=route_is_narrow_line(o);
         bool center=narrow && fabsf(o.position)<=JUNCTION_CENTER_LIMIT;
         /* Post-turn slow ends as soon as the outgoing line is re-centred: the
@@ -955,24 +898,7 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
         if(p->candidate_count<samples || d-p->entry_cm<distance) return;
         p->last_confirmed_kind=p->candidate_kind;
         if(p->junctions_seen<UINT16_MAX) ++p->junctions_seen; /* Saturate; lock until clearance. */
-        bool pose_matches=true;
-        /* 0 段长的行没有角点可核对，退化为纯灰度节点行（距离 0 = 忽略距离）。 */
-        if(p->pose_mode && s.segment_length_cm>0.0f) {
-            float gate=s.action==HEXAGON?ROUTE_WAYPOINT_RING_CONFIRM_CM:ROUTE_WAYPOINT_GATE_CM;
-            float wh=h-(float)M_PI*.5f;
-            float sx=axle_x_cm+GRAY_FORWARD_OFFSET_CM*cosf(wh);
-            float sy=axle_y_cm+GRAY_FORWARD_OFFSET_CM*sinf(wh);
-            pose_matches=hypotf(sx-p->waypoint_x_cm[p->index],sy-p->waypoint_y_cm[p->index])<=gate;
-        }
-        /* 2026-11-09：计数（junction_count）只是“最多可提前经过几个路口”的容错上限，
-         * 不是动作授权；动作仍须先走满本行表内段距（表=几何-5）。旧实现把它当成
-         * 与距离并列的 OR，于是只要计数够了，车会在这个“物理路口”直接起转，改表内
-         * 距离完全不生效。距离未到时只把这个节点按“通过型节点”计数（索引不变），
-         * 动作留给随后到达距离门禁的位姿交棒/下一个真实目标节点。HEXAGON 有自己的
-         * 入口判据，段长 0 的行按纯灰度节点语义，两者保持原样。 */
-        bool distance_gate=!p->pose_mode || s.action==HEXAGON || s.action==STRAIGHT ||
-            s.segment_length_cm<=0.0f || d-p->origin_cm>=s.segment_length_cm;
-        p->passing_junction=!distance_gate || !route_target_ready(p,d,false) || !pose_matches;
+        p->passing_junction=!route_target_ready(p,d,false);
         p->search_pending=false;
         if(p->passing_junction) { begin_action(p,d,h,now);enter_clear(p,d,now);return; }
         /* 直行过口无强转风险，不设入口轮速门禁；转弯/STOP 仍先降速到位。 */
