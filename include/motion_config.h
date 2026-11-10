@@ -485,19 +485,22 @@
 #ifndef POSE_NAV_ENABLED
 #define POSE_NAV_ENABLED 1
 #endif
-#define ROUTE_MAX_STEPS 32U
+/* 表内行数上限。路线表是绝对几何：位姿导航（滚动圆弧、弯前包络、环岛校验）
+ * 只在 count<=ROUTE_MAX_STEPS 时启用，超限的行数会被 route_init 判定为非法，
+ * 而不是静默退化成纯灰度。2026-11-10 由 32 提到 64（方案 1 已用 30 行）。 */
+#define ROUTE_MAX_STEPS 64U
 #define ROUTE_START_X_CM 0.0f
 #define ROUTE_START_Y_CM 110.0f
 #define ROUTE_START_HEADING_RAD (-1.570796327f) /* track frame: 0=+x east, +pi/2=+y south */
 #define ROUTE_WAYPOINT_MARGIN_CM 5.0f
-#define ROUTE_WAYPOINT_CONFIRM_CM 2.5f /* bar-to-corner radius that confirms a row */
+#define ROUTE_WAYPOINT_CONFIRM_CM 2.5f /* 已停用：普通行动作只由“段距+灰度节点”授权，配置保留供旧夹具/仿真对照 */
 /* 2026-11-08：位姿“已过角点”的最大滞后。超过该值说明位姿与表格不再一致（例如
  * 上电后旋转过车体、或表内该行段长为 0 导致 waypoint 退化），此时必须由灰度节点
  * 决定，禁止在 d≈0 就把第一行动作交出去（现场表现：一按 START 就左转）。 */
-#define ROUTE_WAYPOINT_MAX_PASSED_LAG_CM 30.0f
-#define ROUTE_WAYPOINT_FALLBACK_CM 18.0f /* odometry overrun that still hands the row over */
-#define ROUTE_WAYPOINT_RING_CONFIRM_CM 6.0f /* ring vertex: axle, not the look-ahead bar */
-#define ROUTE_WAYPOINT_GATE_CM 12.0f /* grey node must be this close to the row corner */
+#define ROUTE_WAYPOINT_MAX_PASSED_LAG_CM 30.0f /* 已停用：位姿不再交棒（同上） */
+#define ROUTE_WAYPOINT_FALLBACK_CM 18.0f /* 已停用：里程超限不再单独交棒（同上） */
+#define ROUTE_WAYPOINT_RING_CONFIRM_CM 6.0f /* 已停用：环岛入口只按灰度节点授权（同上） */
+#define ROUTE_WAYPOINT_GATE_CM 12.0f /* 位姿横偏超过此值即改信灰度，且用于丢线窗口 arm */
 #define ROUTE_WAYPOINT_EXIT_CM 14.0f /* pose turn hand-off distance from the corner */
 #define ROUTE_WAYPOINT_EXIT_ANGLE_RAD 0.12f /* looser hand-off covers a faster pivot's residual */
 /* 连续弯前减速包络的收尾余量：包络在 d=0 时正好等于入弯速度，实测轮速还有
@@ -505,7 +508,12 @@
  * （原 ROUTE_WAYPOINT_SLOW_CM=30 的“提前窗口”已删除：它会把目标提前压到 vt 并保持。） */
 #define BRAKING_ENVELOPE_MARGIN_CM 4.0f
 #define ROUTE_CLEAR_POSE_CM 2.0f /* pose-mode clearance travel before the next row */
-#define JUNCTION_POSE_GRAY_SPREAD 4.0f /* 保留常量；2026-11-08 起位姿不再否决窄线（见 gray_plausible）。 */
+/* 位姿对灰度线的否决带宽（权重）。gray_plausible() 仍然生效，但只覆盖
+ * “非居中窄线 + 位姿自认在线段上 + 与位姿期望位置相差超过此值”这一种情况：
+ * 居中窄线永远可信，位姿横偏超过 ROUTE_WAYPOINT_GATE_CM 也改信灰度。
+ * 注意：表内没有动作的折线（非 90° 弯、连续弯）会以“线滑到杆边沿”的形式出现，
+ * 恰好落在这条否决带里，见 README 的换赛道限制。 */
+#define JUNCTION_POSE_GRAY_SPREAD 4.0f
 #define JUNCTION_CROSS_KP 2.0f /* (cm/s) differential per cm of pose cross-track */
 #define POSE_PURSUIT_LOOKAHEAD_CM 30.0f
 #define POSE_GRAY_TRIM 0.25f /* 遗留常量：直行段已改由灰度位置 PID 主导，位姿不再按此权重微调。 */

@@ -1,5 +1,18 @@
 # 项目协作约定
 
+## 2026-11-10 换赛道硬编码审查 + 表行数上限修复（最新）
+
+- 用户问“还有没有死板问题，换一个赛道就可能出错”。本轮=**审查 + 一条修复**；未改控制律、阈值、路线数值；未访问硬件、未烧录。
+- 修复：`ROUTE_MAX_STEPS` 32→**64**；`src/route.c:route_init` 增加 `count<=ROUTE_MAX_STEPS`。旧实现只在 `pose_valid` 里比较上限，表超限时仍判合法但位姿导航（滚动圆弧、弯前包络、环岛校验、位姿横偏回线）被**静默**关闭。主机实测旧实现 33 行表 `valid=1 pose_mode=0`；新回归在旧实现下 `pose_nav_alive(33)` 断言失败。
+- 新增 `test/test_route_capacity.c` + `run_route_capacity_tests.sh`（4 配置各 8 项 PASS），已入 `run_host_tests.sh`。
+- 审查发现的未修硬编码（README “更换赛道移植清单”有完整表）：
+  1. **非表内动作的折线会被位姿否决**（最高风险）：`gray_plausible()` 的 `expected=-cross/0.55` + `JUNCTION_POSE_GRAY_SPREAD=4` 仍生效。探针：position=+4 走位置 PID（差速 17.0 cm/s），+5 进 `LINE_GAP_HOLD`（差速 0.00），之后丢线 **35.1 cm** 后 `LINE_STOP_LOST`。当前赛道全 90° 表内弯所以看不到。
+  2. 段距达成立即 `search_pending` 把基础速度封到入口上限，直到路口出现 → 距离设短就长距离低速爬行。
+  3. `route_start()` 的 waypoint 链是累加的：单行段距改动会平移其后所有角点，影响弯前包络/圆弧/环岛。
+  4. 起点位姿、六边形圆心/边长/角度、`CORNER_ARC_RADIUS_CM=13`、路口确认窗口（3 帧/0.1 cm、100 ms、1.5 cm/250 ms、2 cm 去重）都是当前赛道的绝对值。
+  5. 死常量 `ROUTE_WAYPOINT_CONFIRM_CM/MAX_PASSED_LAG/FALLBACK/RING_CONFIRM`、`JUNCTION_APPROACH_SPEED_CM_S`、`JUNCTION_SEARCH_MAX_CM` 已无引用（头文件标注停用）；`JUNCTION_POSE_GRAY_SPREAD` 旧注释与代码不符，已改正。
+- 验证：`pio run` SUCCESS（Flash 51164 B / RAM 11160 B，+256 B 来自 waypoint 数组）；`git diff --check` 通过；主机套件跑到既有 `test_hexagon.c:63` 夹具（仍旧红，与本轮无关）为止全 PASS。仿真器无对应行数常量（TS 无固定数组），本轮不需要同步。
+
 ## 2026-11-10 普通转弯必须距离达标且确认灰度路口（最新，优先于历史位姿交棒）
 
 - 用户给定普通调试行 `{2,20,CUSTOM_TURN,50,90,false,50,0}`，反馈圆弧 true/false 都在直线上提前转弯；明确本次不是短连接。修复后用户反馈“效果很好”，随后要求同步仿真器。

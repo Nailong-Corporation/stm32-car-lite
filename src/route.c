@@ -134,7 +134,9 @@ void route_init(RoutePlanner *p, const RouteStep *steps, size_t count,
     p->start_x_cm=ROUTE_START_X_CM;p->start_y_cm=ROUTE_START_Y_CM;
     p->start_heading_rad=ROUTE_START_HEADING_RAD;
     p->repeat_action=ROUTE_REPEAT_ACTION; p->stop_callback=callback; p->callback_context=context;
-    p->valid=steps!=NULL && count>0;
+    /* 行数上限必须显式失败：旧实现只在 pose_valid 里比较 ROUTE_MAX_STEPS，
+     * 表超过上限时位姿导航（圆弧/弯前包络/环岛校验）会被静默关掉。 */
+    p->valid=steps!=NULL && count>0 && count<=ROUTE_MAX_STEPS;
     for(size_t i=0;p->valid && i<count;++i) {
         RouteStep s=steps[i];
         p->valid=(s.junction_count>0 || s.segment_length_cm>0) && (unsigned)s.action<=(unsigned)HEXAGON &&

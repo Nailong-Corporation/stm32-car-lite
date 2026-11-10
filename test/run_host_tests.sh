@@ -24,6 +24,8 @@ sh "$project_dir/test/run_straight_gray_steer_tests.sh"
 sh "$project_dir/test/run_pose_turn_distance_tests.sh"
 # Production pose navigation must not invent ordinary nodes or unlock a symbol early.
 sh "$project_dir/test/run_pose_node_authorization_tests.sh"
+# A table longer than ROUTE_MAX_STEPS must fail loudly, not lose pose navigation.
+sh "$project_dir/test/run_route_capacity_tests.sh"
 run_optional "$project_dir/test/run_turn_angle_exit_tests.sh"
 sh "$project_dir/test/run_parallel_lines_tests.sh"
 # Latest user distance/count rule and generated route distance margins.
