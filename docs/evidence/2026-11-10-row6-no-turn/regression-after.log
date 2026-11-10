@@ -1,0 +1,80 @@
+pose_clear_anchor mode=working-tree route=src/route.c; all other dependencies=working-tree
+BUILD polarity=0 ASan/UBSan
+RUN polarity=0 case=right90
+PASS lock angle=90: first anchor=507 ms=54005, row1 progress=2.000
+PASS right90: 50 checks
+EXIT: 0
+RUN polarity=0 case=left90
+PASS lock angle=-90: first anchor=507 ms=54005, row1 progress=2.000
+PASS left90: 50 checks
+EXIT: 0
+RUN polarity=0 case=right62
+PASS lock angle=62: first anchor=507 ms=54005, row1 progress=2.000
+PASS right62: 50 checks
+EXIT: 0
+RUN polarity=0 case=left62
+PASS lock angle=-62: first anchor=507 ms=54005, row1 progress=2.000
+PASS left62: 50 checks
+EXIT: 0
+RUN polarity=0 case=timeout
+PASS static CLEARING expires at its original deadline
+PASS timeout: 313 checks
+EXIT: 0
+RUN polarity=0 case=reentry
+PASS leaving/reentering the 14 cm pose window preserves the first anchor
+PASS reentry: 22 checks
+EXIT: 0
+RUN polarity=0 case=controller
+PASS controller row4 -> row5: anchor=507.005035 ms=54253 clear_progress=2.069
+PASS row5 previous node=566.452: counted without turn
+PASS row5 corner=623.505: EXECUTING approach, gate margin=14.350 cm
+PASS row5 left pivot after >=9 cm: targets=0.000/28.000
+PASS controller: 8270 checks
+EXIT: 0
+RUN polarity=0 case=controller_row6
+PASS synthetic row5 pose exit: first anchor=665.962463 turn=1.4548 rad; not a measured field anchor
+PASS row5 -> row6 after 2.083 cm, original anchor retained
+PASS row6 ff/fd/d0/none: count=1 EXECUTING approach, first filtered bar=687.070 gate margin=3.958
+PASS row6 left pivot after 9.013 cm: targets=0.000/28.000; table lengths=130/45
+PASS controller_row6: 4272 checks
+EXIT: 0
+BUILD polarity=1 ASan/UBSan
+RUN polarity=1 case=right90
+PASS lock angle=90: first anchor=507 ms=54005, row1 progress=2.000
+PASS right90: 50 checks
+EXIT: 0
+RUN polarity=1 case=left90
+PASS lock angle=-90: first anchor=507 ms=54005, row1 progress=2.000
+PASS left90: 50 checks
+EXIT: 0
+RUN polarity=1 case=right62
+PASS lock angle=62: first anchor=507 ms=54005, row1 progress=2.000
+PASS right62: 50 checks
+EXIT: 0
+RUN polarity=1 case=left62
+PASS lock angle=-62: first anchor=507 ms=54005, row1 progress=2.000
+PASS left62: 50 checks
+EXIT: 0
+RUN polarity=1 case=timeout
+PASS static CLEARING expires at its original deadline
+PASS timeout: 313 checks
+EXIT: 0
+RUN polarity=1 case=reentry
+PASS leaving/reentering the 14 cm pose window preserves the first anchor
+PASS reentry: 22 checks
+EXIT: 0
+RUN polarity=1 case=controller
+PASS controller row4 -> row5: anchor=507.005035 ms=54253 clear_progress=2.069
+PASS row5 previous node=566.452: counted without turn
+PASS row5 corner=623.505: EXECUTING approach, gate margin=14.350 cm
+PASS row5 left pivot after >=9 cm: targets=0.000/28.000
+PASS controller: 8270 checks
+EXIT: 0
+RUN polarity=1 case=controller_row6
+PASS synthetic row5 pose exit: first anchor=665.962463 turn=1.4548 rad; not a measured field anchor
+PASS row5 -> row6 after 2.083 cm, original anchor retained
+PASS row6 ff/fd/d0/none: count=1 EXECUTING approach, first filtered bar=687.070 gate margin=3.958
+PASS row6 left pivot after 9.013 cm: targets=0.000/28.000; table lengths=130/45
+PASS controller_row6: 4272 checks
+EXIT: 0
+RESULT: PASS=16 FAIL=0

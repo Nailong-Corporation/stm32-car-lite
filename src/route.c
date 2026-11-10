@@ -1123,7 +1123,11 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
         corner_arc_update(p,h,axle_x_cm,axle_y_cm,arc_dt);
         p->last_arc_ms=now;
     }
-    if(p->pose_mode && action!=STRAIGHT && !p->passing_junction && !p->turn_exit_search) {
+    /* Completion is a one-shot EXECUTING transition. Re-entering here from
+     * CLEARING refreshed its deadline and moved the next segment origin every
+     * frame while the axle remained within the corner exit radius. */
+    if(p->state==ROUTE_EXECUTING && p->pose_mode && action!=STRAIGHT &&
+       !p->passing_junction && !p->turn_exit_search) {
         if(arc_row) {
             /* 滚动转弯按自己的切线交出，不用“轴距角点 14 cm”的枢轴交接
              * （那个会提前 ~7° 接管）；且只在 EXECUTING 内，否则会每帧重置 CLEARING 计时。 */

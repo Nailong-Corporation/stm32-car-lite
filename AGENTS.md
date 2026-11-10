@@ -1,5 +1,13 @@
 # 项目协作约定
 
+## 2026-11-10 Q13前短连接停车：前一弯到角搜索拒绝位置+3窄出口（最新）
+
+- 用户报索引9 `{1,28,CUSTOM_TURN,80,-90,false,25,30,TURN_TRANSISTOR_STRAIGHT_CM}` 处停车。只读DAP halt→读→resume→detach→结束受管OpenOCD，未复位/烧录/写内存/START/操作电机，不检查固件一致性。读取了RAM和steps[8]/[9]指针指向的Flash常量表行，仅解释参数；未做Flash镜像转储/比较。证据 `docs/evidence/2026-11-10-q13-short-link-stop/`，读取时ELF和旧route.c已归档。IMG_1111.HEIC成功转换查看。
+- 实停index8/EXECUTING/turn_exit_search，已左转约89.4°；STOP_ROUTE/EXIT_RECAPTURE，IMU正常、速度故障无、recoveries0。搜索39755ms/d1094.814→40510/d1106.690（755ms/11.876cm未到1200/12）；forward19.738579、lateral9.272799，30−max(7,lateral)−forward=0.988622<1触发停车。40405起mask0x70/valid/单区3路/position+3，被旧±2拒绝，未交给索引9。
+- 仅route.c update_turn_exit_search对正跟踪且下一行short_link_cm>0的出口采用新JUNCTION_SHORT_LINK_EXIT_POSITION_LIMIT=3.0f（探头观测中心约±1.65cm）；每帧同时要求出口轴航向差≤原0.30rad、valid单区≤3路、邻接采样，连续3帧。普通search±2不变。1200ms/12cm、lead≤14、remaining<1先停（恰好1仍允许），投影/入口实速/控制律/表值全保留；不重走14cm、不加新硬件动作。
+- 新test_short_link_exit_capture两极性12组ASan/UBSan PASS，真实128帧输入检查点重放第三帧40415交给9，remaining2.5190cm、航向差0.007449rad；合成续行2.5525cm后目标0/19.46向左。旧route.c对应6正向FAIL/6反例PASS，已入host入口；含左右镜像、无link/未tracking/无下一行、形状/采样/航向中断和期限/几何截止优先。相邻exit_search16、bottom_right2×2826、pose_node4×24302、bar_hold38 PASS。完整入口仍停既有test_hexagon.c:63，不宣称全绿；pio run SUCCESS Flash53776/RAM11180（+60B/结构体不变）。README两幅Mermaid与navigation同步、未渲染。
+- 边界：仅从索引8已授权搜索检查点重放，不证明前面整圈。有效偏侧线不保证语义识别/实际横偏已消除，航向保持接管也不主动横向校正；Q13起转/出弯和入环仍需实车复测。未烧录、未实车复测、未改外部仿真器。
+
 ## 2026-11-10 方案1索引7右下角：左转未授权，单行段距275→265（最新）
 
 - 用户报 `{5,28,CUSTOM_TURN,80,-90,false,275,0,TURN_RIGHT_ANGLE_STRAIGHT_CM}` 本应左转却右偏。按要求仅DAP只读halt→读→resume→detach→close，不检查固件一致性、不读/比较Flash、不复位/烧录/写内存/START/操作电机。证据 `docs/evidence/2026-11-10-bottom-right-left-turn/`，读取前ELF已保留。附件IMG_1110.HEIC本机未能打开，结论依据日志。

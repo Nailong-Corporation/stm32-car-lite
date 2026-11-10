@@ -23,6 +23,8 @@ sh "$project_dir/test/run_straight_gray_steer_tests.sh"
 sh "$project_dir/test/run_bottom_right_turn_tests.sh"
 # A transverse bar freezes grey steering before authorization and across passing clearance.
 sh "$project_dir/test/run_transverse_bar_hold_tests.sh"
+# A pose exit completes once; clearance cannot move the next row origin or swallow its corner.
+sh "$project_dir/test/run_pose_clear_anchor_tests.sh"
 # 2026-11-09 field rule: the pose hand-off must not execute an action before the
 # row's table distance (turns used to start ~24 cm early, with no grey node).
 sh "$project_dir/test/run_pose_turn_distance_tests.sh"
