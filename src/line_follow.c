@@ -817,7 +817,14 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
          * 不可用（丢线、宽线/多区域、印刷图形）时保持线段方向与横偏回线。
          * 陀螺仪只做横摆阻尼抑制抖动，不再作为直行转向指令。 */
         bool trusted=gray_plausible(f,obs);
-        bool usable=trusted && narrow;
+        /* 2026-11-10 实车（方案 4 第 11 行）：x345 南下穿过环岛右侧顶点时，24 cm 前伸
+         * 杆同时压住主线与环岛斜边，滤波后是“单区域但带中心+侧支”（现场 0x70、
+         * position=+3）。旧实现把它当窄线交给位置 PID，单区域质心偏向支路一侧，车被
+         * 带进环岛，之后位姿/路径对不上并丢线。分支并入时航向不该由灰度决定：保持
+         * 本行线段方向（含横偏回线），等支路离开杆后再交回位置 PID。它是结构而不是
+         * 丢线，因此不启动丢线窗口。 */
+        bool branch=route_gray_shows_branch(obs);
+        bool usable=trusted && narrow && !branch;
         if(usable) {
             if(stable) {
                 f->have_reliable=true;f->last_reliable_ms=now_ms;

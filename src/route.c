@@ -169,6 +169,16 @@ static JunctionEvidence junction_shape(GrayObservation o,uint8_t *sides)
     *sides=0;
     return JUNCTION_EVIDENCE_NONE;
 }
+/* 巡线层的“这一帧是不是合并进来的支路”：与路由计数共用同一形状分型，避免两处
+ * 规则漂移。单区域但带“中心两路 + 侧支”，或两区域/空心图形，都表示杆下不只是
+ * 本行那一条线。2026-11-10 实车（方案 4 第 11 行）：环岛右侧顶点处环岛斜边与主线
+ * 合并成 0x70(position=+3)，旧实现把它当窄线交给位置 PID，质心偏向支路一侧，
+ * 车被带进环岛，之后位姿/路径对不上并丢线。 */
+bool route_gray_shows_branch(GrayObservation o)
+{
+    uint8_t sides=0;
+    return junction_shape(o,&sides)!=JUNCTION_EVIDENCE_NONE && sides!=0;
+}
 static void reset_evidence(RoutePlanner *p, uint32_t now)
 {
     p->next_segment_origin_valid=false;
@@ -473,14 +483,31 @@ static void update_turn_exit_search(RoutePlanner *p,GrayObservation o,float d,fl
     bool short_exit=p->short_link_tracking && p->index+1<p->count &&
         p->steps[p->index+1].short_link_cm>0.0f;
     float position_limit=short_exit?JUNCTION_SHORT_LINK_EXIT_POSITION_LIMIT:JUNCTION_CENTER_LIMIT;
-    bool exit=adjacent && route_is_narrow_line(o) &&
+    bool narrow_exit=adjacent && route_is_narrow_line(o) &&
         o.white_count<=JUNCTION_STRAIGHT_EXIT_MAX_WIDTH &&
-        fabsf(o.position)<=position_limit &&
         (!short_exit || fabsf(h-p->short_link_heading)<=SHORT_LINK_MAX_HEADING_RAD);
-    if(!exit) p->exit_count=0;
+    bool centered=narrow_exit && fabsf(o.position)<=position_limit;
+    if(!centered) p->exit_count=0;
     else if(p->exit_count<LINE_CONFIRM_SAMPLES) ++p->exit_count;
     p->capture_line_samples=p->exit_count;
-    if(p->exit_count<LINE_CONFIRM_SAMPLES) return;
+    bool confirmed=p->exit_count>=LINE_CONFIRM_SAMPLES;
+    /* Off-centre fallback (2026-11-10 实车，索引 9 → 环岛)。搜索只保持出口航向、
+     * 冻结灰度位置 PID，所以枢轴留下的横向残差会让真正的出口线一直停在 8 路杆
+     * 最外侧（0x03，position=-6），在 12 cm 预算内不可能自己回中；旧规则要求
+     * 连续 3 帧居中，于是搜索必然超限 EXIT_RECAPTURE，车停在环岛斜边与 x=345
+     * 线的交点之前。持续可见的窄单区域线本身就是出口证据，交给离口位置 PID
+     * 回中即可；宽线/多区域/空心图形和单帧笔画仍不满足下面的稳定窗口。 */
+    if(narrow_exit && !short_exit && !confirmed) {
+        if(!p->exit_candidate_pending) {
+            p->exit_candidate_pending=true;
+            p->exit_candidate_ms=now;p->exit_candidate_cm=d;
+        } else if((uint32_t)(now-p->exit_candidate_ms)>=JUNCTION_EXIT_SEARCH_EDGE_STABLE_MS &&
+                  d-p->exit_candidate_cm>=JUNCTION_EXIT_SEARCH_EDGE_STABLE_CM) {
+            confirmed=true;
+        }
+    } else if(!narrow_exit) p->exit_candidate_pending=false;
+    if(!confirmed) return;
+    p->exit_candidate_pending=false;
     p->turn_exit_search=false;p->capture_line_seen=true;
     p->line_exit_confirmed=true;p->line_exit_heading_rad=h;
     enter_clear(p,d,now);

@@ -231,6 +231,9 @@ float route_turn_threshold_rad(const RoutePlanner *planner, float right_angle_th
 uint32_t route_action_timeout_ms(const RoutePlanner *planner);
 bool route_is_narrow_line(GrayObservation obs);
 bool route_is_clear_line(const RoutePlanner *planner, GrayObservation obs);
+/* 单区域但仍带“中心两路 + 侧支”证据 = 目标线与支路在 24 cm 杆下合并（环岛/分叉
+ * 入口）。此时单区域质心偏向支路一侧，不能当作本行那一条线交给位置 PID。 */
+bool route_gray_shows_branch(GrayObservation obs);
 /* Caller MUST physically issue motor_stop / disabled output before dispatch.
  * Called in the main task, never an ISR. Callback must be short/nonblocking. */
 void route_dispatch_stop_callback(RoutePlanner *planner);

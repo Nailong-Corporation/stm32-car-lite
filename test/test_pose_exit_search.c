@@ -260,6 +260,38 @@ static void test_handoff(void)
     }
 }
 
+/* 2026-11-10 实车（索引 9，Q13 左转 90° 后去环岛）：枢轴转满角后出口线
+ * 一直以 0x03 两路单区域停在探头最外侧（position=-6）。搜索冻结灰度 PID、
+ * 只按出口航向直行，这条线永远回不到中心；旧规则要求连续 3 帧居中，于是
+ * 直行 12 cm 后 EXIT_RECAPTURE 停车，车停在环岛斜边与 x=345 线的交点之前。
+ * 持续可见的窄单区域线应当允许交接；单帧笔画/扫线残影仍必须被拒绝。 */
+static void test_edge_line_stable(void)
+{
+    for(unsigned mirror=0;mirror<2;++mirror) {
+        float sign=mirror?-1:1;
+        uint8_t edge=mirror?0xc0:0x03; /* 单区域两路，停在 8 路杆最外侧 */
+        Fixture f;arm(&f,sign,false);
+        uint32_t ms=f.now;
+        CHECK(f.p.turn_exit_search && f.p.state==ROUTE_EXECUTING);
+        /* 单帧边缘线不是出口证据：即便随后久等，也不能凭它交接。 */
+        tick(&f,edge,.1f,f.h,5);
+        CHECK(f.p.exit_count==0 && f.p.turn_exit_search && !f.p.line_exit_confirmed);
+        for(unsigned i=0;i<20;++i) tick(&f,0,.1f,f.h,5); /* 2 cm 中断，窗口重置 */
+        CHECK(f.p.turn_exit_search && !f.p.line_exit_confirmed);
+        tick(&f,edge,.1f,f.h,5);
+        CHECK(f.p.exit_count==0 && f.p.turn_exit_search);
+        /* 连续可见的窄边缘线走满稳定窗口后按真实出口交接。 */
+        unsigned i=0;
+        while(f.p.turn_exit_search && i<200) {tick(&f,edge,.1f,f.h,5);++i;}
+        CHECK(!f.p.turn_exit_search);
+        CHECK(f.p.line_exit_confirmed && f.p.capture_line_seen);
+        CHECK(f.p.state==ROUTE_CLEARING && f.p.index==FIELD_INDEX);
+        CHECK(f.d-f.p.capture_line_cm>=5.5f);
+        CHECK(f.d-f.p.capture_line_cm<search_cm);
+        CHECK(f.now-ms<SEARCH_MS);
+    }
+}
+
 static void test_geometry(void)
 {
     for(unsigned mirror=0;mirror<2;++mirror) for(unsigned lateral=0;lateral<2;++lateral) {
@@ -389,7 +421,8 @@ int main(int argc,char **argv)
 {
     struct Test {const char *name;void (*run)(void);} tests[]={
         {"authorization",test_authorization},{"search",test_search},{"noise",test_noise},
-        {"deadline",test_deadline},{"handoff",test_handoff},{"geometry",test_geometry},
+        {"deadline",test_deadline},{"handoff",test_handoff},{"edge_line",test_edge_line_stable},
+        {"geometry",test_geometry},
         {"reset",test_reset},{"controller",test_controller}
     };
     bool found=false;

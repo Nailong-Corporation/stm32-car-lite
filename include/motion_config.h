@@ -426,6 +426,14 @@
 #define JUNCTION_EXIT_SEARCH_SPEED_CM_S 16.0f
 #define JUNCTION_EXIT_SEARCH_MAX_CM 12.0f
 #define JUNCTION_EXIT_SEARCH_TIMEOUT_MS 1200U
+/* 搜索期间灰度 PID 冻结、只按出口航向直行，枢轴留下的横向残差不会自己回中。
+ * 2026-11-10 实车（索引 9，Q13 左转 90° 后去环岛）：出口线一直以 0x03 两路单区域
+ * 停在探头最外侧（position=-6），旧的“连续3帧居中 ±2”永远不成立，直行 12 cm 后
+ * EXIT_RECAPTURE 停车，车停在环岛斜边与 x=345 线的交点之前。可见的窄单区域线本身
+ * 就是出口证据，交给离口位置 PID 拉回中心即可；但仍要求它**持续**可见，避免把
+ * 单帧笔画/扫线残影当成出口。 */
+#define JUNCTION_EXIT_SEARCH_EDGE_STABLE_MS  250U
+#define JUNCTION_EXIT_SEARCH_EDGE_STABLE_CM  6.0f
 #define JUNCTION_EXIT_SPEED_CM_S      20.0f /* 转弯 CLEARING 上限，另受 turn_speed/cruise 限制。 */
 /* 通过型节点（已计数但不是本段目标）不再把目标压到 16 cm/s 爬行：16 会让每个
  * 被计数的电阻/节点吃掉 ~1 s；60 与 JUNCTION_PASS_SPEED 一致，仍低于任何转弯
