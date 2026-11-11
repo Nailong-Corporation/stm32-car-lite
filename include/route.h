@@ -47,6 +47,13 @@ typedef enum {
     JUNCTION_REJECT_SAMPLE_GAP, JUNCTION_REJECT_SIDE_CHANGE,
     JUNCTION_REJECT_SMOOTH_EDGE
 } JunctionReject;
+/* Track-frame start anchor of the compiled table (x east, y south). The
+ * production tables start at P(0,110) heading north; a scenario table whose
+ * geometry is not reachable from P (e.g. the scheme 8 ring test, which starts
+ * on the x=345 approach to the ring at (310,165)) may re-anchor it. */
+typedef struct {
+    float x_cm, y_cm, heading_rad;
+} RouteStartPose;
 /* Independent sub-FSM while RouteState remains EXECUTING. */
 typedef enum {
     HEXAGON_OFF, HEXAGON_ENTERING, HEXAGON_FOLLOWING,
@@ -73,7 +80,8 @@ typedef struct {
     float speed_cm_s;
 } HexagonNavigation;
 typedef enum {
-    ROUTE_BAR_HOLD_NONE, ROUTE_BAR_HOLD_PENDING, ROUTE_BAR_HOLD_PASS, ROUTE_BAR_HOLD_TARGET
+    ROUTE_BAR_HOLD_NONE, ROUTE_BAR_HOLD_PENDING, ROUTE_BAR_HOLD_PASS, ROUTE_BAR_HOLD_TARGET,
+    ROUTE_BAR_HOLD_SIDE /* Partial passage evidence; no corner anchor until a fresh full bar. */
 } RouteBarHoldState;
 typedef struct {
     HexagonNavigation hexagon;
@@ -116,6 +124,7 @@ typedef struct {
     float exit_candidate_cm;
     bool exit_candidate_pending; /* 接近退出角时的连续中心出口线证据。 */
     Action repeat_action; /* 非最终轮末项的闭合动作，由 motion_config.h 初始化。 */
+    uint8_t short_exit_edge_side, short_exit_edge_samples; /* Same-side short-link search window. */
     uint32_t repeat_count, completed_laps; /* 0 无限；完成末项路口确认后累计，START 清零。 */
     uint8_t candidate_count, exit_count, approach_center_count;
     bool have_approach_center;
@@ -178,7 +187,8 @@ typedef struct {
      * look-ahead bar), active segment heading; pose_valid is false when the
      * caller has no pose (legacy grey-only contract / host tests). */
     /* Track-frame pose the route table is anchored on (production: P heading
-     * north); a scenario may re-anchor it before route_start. */
+     * north; route_scenario_start_pose() may select another one). A scenario
+     * can still re-anchor it before route_start. */
     float start_x_cm, start_y_cm, start_heading_rad;
     bool pose_mode;
     bool pose_valid, pose_cross_valid;
@@ -191,6 +201,13 @@ typedef struct {
     float waypoint_x_cm[ROUTE_MAX_STEPS], waypoint_y_cm[ROUTE_MAX_STEPS];
 } RoutePlanner;
 
+/* Scenario start anchor selected by the compiled route table.
+ * route.c ships a weak default = ROUTE_START_*; a table that needs another
+ * origin (scheme 8 ring test) provides a strong definition. */
+const RouteStartPose *route_scenario_start_pose(void);
+/* Explicit table-row exception for a resistor immediately followed by a corner.
+ * It shortens passage dedup only after a real center corridor, never the target gate. */
+bool route_scenario_close_corner(const RouteStep *step);
 /* Speed feedback must be updated before route_update in production. */
 void route_set_speed(RoutePlanner *planner, float left_cm_s, float right_cm_s);
 bool route_target_ready(const RoutePlanner *planner, float distance_cm, bool next_junction);

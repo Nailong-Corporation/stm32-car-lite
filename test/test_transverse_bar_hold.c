@@ -558,6 +558,88 @@ static void test_completed_wait(void)
     CHECK(f.p.junctions_seen==2 && f.p.passing_junction && f.p.state==ROUTE_CLEARING);
 }
 
+/* Side-on Q4: the field entry was 0x1f -> 0x0f, never a full bar.
+ * These are synthetic continuations through the V arms, not a full field replay. */
+static void test_side_pass(void)
+{
+    for(unsigned mirror=0;mirror<2;++mirror) {
+        init(CUSTOM_TURN,false,false);rows[3].cruise_speed=160;
+        travel(7.2f,.1f,0x18,0);
+        uint8_t branch=mirror?0xf8:0x1f;
+        float origin=0;
+        for(unsigned i=0;i<12 && !origin;++i) {
+            tick(branch,.1f,0,false);alive();
+            if(car.observation.line_mask==branch) {origin=distance();CHECK(!car.pid.primed);}
+        }
+        CHECK(origin>0);
+        for(unsigned i=0;i<8;++i) {tick(branch,.1f,0,false);CHECK(!car.pid.primed);}
+        CHECK(car.route.junctions_seen==1 && car.route.passing_junction);
+        const uint8_t arms[]={0x0f,0x07,0x03,0x01,0x04};
+        for(unsigned i=0;distance()-origin<18.7f && i<500;++i) {
+            uint8_t mask=arms[i/25<4?i/25:4];
+            if(mirror) {
+                uint8_t reversed=0;
+                for(unsigned bit=0;bit<8;++bit) reversed|=((mask>>bit)&1U)<<(7-bit);
+                mask=reversed;
+            }
+            tick(mask,.08f,0,false);alive();unapproved();
+            if(distance()-origin>=3) frozen();
+            NEAR(difference(),0,.12f);CHECK(car.route.junctions_seen==1);
+        }
+        CHECK(car.route.state==ROUTE_FOLLOW && distance()-origin>18.5f);
+        travel(origin+20,.08f,0x18,0);
+        for(unsigned i=0;i<20;++i) tick(mirror?0x20:0x04,.08f,0,false);
+        alive();CHECK(car.pid.primed && car.state==LINE_TRACKING);
+        CHECK(mirror?difference()>1:difference()<-1);
+        CHECK(car.route.junctions_seen==1);unapproved();
+    }
+}
+static void test_side_heading_and_loss(void)
+{
+    init(CUSTOM_TURN,false,false);travel(7.2f,.1f,0x18,0);
+    node(0x1f,.1f,0);
+    for(unsigned i=0;i<30;++i) {tick(0x04,.06f,.08f,false);frozen();}
+    CHECK(difference()<-.1f);
+    for(unsigned i=0;i<30;++i) {tick(0x20,.06f,-.08f,false);frozen();}
+    CHECK(difference()>.1f);
+    for(unsigned i=0;i<500 && car.state!=LINE_STOPPED;++i) tick(0,.02f,0,false);
+    CHECK(car.state==LINE_STOPPED && car.stop_reason==LINE_STOP_LOST);
+    CHECK(!car.command.enabled && car.route.index==3);
+}
+/* Latest DAP: origin=310.967285, first full bar=463.053223, confirm=463.414612.
+ * The bar is before the 468.117285 distance gate. Test current corner binding
+ * both directly and after a partial leading edge of the same live candidate. */
+static void test_field_corner_bar(void)
+{
+    for(unsigned partial=0;partial<2;++partial) {
+        DeadlineFixture f;memset(&f,0,sizeof(f));
+        f.steps[0]=(RouteStep){3,28,CUSTOM_TURN,160,90,false,185,0,19};
+        f.steps[1]=(RouteStep){1,28,STOP,80,0,false,100,0,0};
+        route_init(&f.p,f.steps,2,NULL,NULL);route_start(&f.p,310.967285f,0);
+        gray_sensor_init(&f.gray);route_set_speed(&f.p,23.1f,23.5f);
+        for(unsigned i=0;i<6;++i) deadline_tick(&f,0x18,462.8f+.02f*i,100+5*i);
+        if(partial) {
+            deadline_tick(&f,0x1f,462.93f,130);
+            deadline_tick(&f,0x1f,462.94f,135);
+            CHECK(f.p.state==ROUTE_CANDIDATE);
+        }
+        float first=0;
+        for(unsigned i=0;i<8 && f.p.state!=ROUTE_EXECUTING;++i) {
+            GrayObservation o=deadline_tick(&f,0xff,463.0f+.053223f*i,140+5*i);
+            if(o.line_mask==0xff && !first) first=f.d;
+        }
+        CHECK(first>0 && f.p.state==ROUTE_EXECUTING && f.p.turn_approaching);
+        CHECK(!f.p.passing_junction && f.p.junctions_seen==1);
+        CHECK(!route_target_ready(&f.p,f.d,false));
+        NEAR(f.p.turn_approach_origin_cm,first,.001f);
+        while(f.p.turn_approaching && f.d-first<20) {
+            deadline_tick(&f,0x81,f.d+.1f,f.ms+5);
+            CHECK(f.p.failure==ROUTE_FAILURE_NONE && f.p.state==ROUTE_EXECUTING);
+        }
+        CHECK(!f.p.turn_approaching && f.d-first>=19 && f.d-first<19.11f);
+    }
+}
+
 int main(int argc,char **argv)
 {
     const struct {const char *name;void (*run)(void);} tests[]={
@@ -570,7 +652,9 @@ int main(int argc,char **argv)
         {"exclusions",test_exclusions},{"restart",test_restart},
         {"recovery",test_recovery},{"index_change",test_index_change},
         {"late_bar",test_late_bar},{"deadline_completion",test_deadline_completion},
-        {"completed_wait",test_completed_wait}
+        {"completed_wait",test_completed_wait},
+        {"side_pass",test_side_pass},{"side_heading_and_loss",test_side_heading_and_loss},
+        {"field_corner_bar",test_field_corner_bar}
     };
     bool found=false;
     for(unsigned i=0;i<sizeof(tests)/sizeof(tests[0]);++i) {

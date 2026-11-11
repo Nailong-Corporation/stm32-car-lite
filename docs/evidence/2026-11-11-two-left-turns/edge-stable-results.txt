@@ -1,0 +1,81 @@
+2026-11-11 Q13 short-link edge exit regression
+
+Evidence and boundary
+- Input: supplied state-short.txt, decoded with the supplied read-time.elf layout;
+  no firmware comparison and no hardware access in this task.
+- stop_snapshot: index 8, EXECUTING -> EXIT_RECAPTURE at 32948 ms,
+  d=1097.76245; search origin 32173 ms / 1085.75916 cm.
+- Search expired by distance: 775 ms / 12.00330 cm. Remaining short-link space
+  was 2.28214 cm, not exhausted.
+- Recorded navigation_trace has exactly 128 samples at 5 ms from 32313 through
+  32948. Final filtered 0xe0/+5 starts at 32888 and is rejected by the old +/-3
+  short-link fast path. Earlier turn_trace 07 -> 03 -> 01 samples are sparse
+  20 ms observations only; no earlier raw GPIO frames are fabricated/replayed.
+
+Change
+- Only update_turn_exit_search's short_exit path gains same-side edge capture.
+- Existing +/-3 continuous-three-frame fast confirmation remains unchanged.
+- A farther edge must be a valid single region, 1..3 active channels, finite
+  position, adjacent samples, and each sample must satisfy outgoing-axis
+  heading error <= SHORT_LINK_MAX_HEADING_RAD (0.30 rad).
+- Same side must persist for >=50 ms AND >=0.5 cm with >=3 frames. Loss, wide
+  or multiple regions, invalid metadata, sampling gaps, nonfinite position,
+  heading failures, center return, and side changes clear/restart the window.
+- Time/distance search deadlines and short-link space checks still run first.
+- A successful edge window supplies the multi-frame exit proof required by
+  the previous enter_clear no-grey-transfer guard.
+- Ordinary search retains its existing 250 ms / 6 cm edge behavior.
+- Constants: JUNCTION_SHORT_LINK_EXIT_EDGE_STABLE_MS=50U and
+  JUNCTION_SHORT_LINK_EXIT_EDGE_STABLE_CM=0.5f. The 50 ms window is based on
+  this approximately 55 ms final visible edge interval, with displacement
+  still independently required. No path table or existing +/-3 constant edit.
+- Two uint8_t state fields occupy existing padding: host RoutePlanner size
+  1040 bytes before/after; final target RAM remains 11180 bytes.
+
+New regression
+- test/test_short_link_edge.c
+- test/run_short_link_edge_tests.sh [--before]
+- Runner parses the 128 real frames from state-short.txt and builds only
+  temporary generated field_trace data/binaries. Both GPIO polarities use
+  the same desired-line patterns after the recorded raw-level conversion.
+- Controller replay warms the real majority filter, initializes a search
+  checkpoint with recorded entry/outgoing headings, and reverses the final
+  forward/lateral projection to 32313. It feeds recorded GPIO, encoder counts,
+  and IMU heading, checks all 128 filtered outputs, and preserves the original
+  search budget. It does not claim preceding-node authorization/full-lap replay.
+- AFTER: capture at 32938 ms, d=1097.59937, mask=0xe0, position=+5,
+  heading error=0.01294 rad, remaining=2.44730 cm.
+- Explicitly synthetic continuation after the recorded window: approach
+  travel 2.46033 cm (not a restarted 14 cm), then left wheel target 0.000 /
+  right 21.700; second left pivot and real-filter center-exit confirmation
+  reach index 10 / FOLLOW / TRACKING with heading=-3.16773 rad.
+- ASan/UBSan, two polarities, 7 groups each: 14 PASS / 0 FAIL. Groups cover
+  field replay, left/right turn and edge mirrors, same-side 07/03/01 motion,
+  unchanged fast path, interrupted/cross-side/sample-gap/shape/heading cases,
+  cutoff/space precedence, exact 1 cm remaining, ordinary-search scope,
+  independent time/displacement requirements, and inclusive 0.30 rad heading.
+- BEFORE uses docs/evidence/2026-11-11-two-left-turns/route-before.c alone;
+  all other sources/headers/table are the working tree. 4 PASS / 10 FAIL.
+  Replay reproduces the original 32948 ms distance-limit stop with 2.28214 cm
+  remaining. This archived source also predates the independent no-grey
+  enter_clear guard; these cases start in already-authorized search, so that
+  difference does not account for the edge-capture regression.
+- Logs: edge-stable-before.log and edge-stable-after.log.
+
+Other validation
+- run_short_link_exit_capture_tests.sh: 12/12 PASS, including historical
+  40415 ms fast capture / 2.5190 cm remaining.
+- run_two_turn_short_link_tests.sh: 10/10 PASS, including no-grey pose guard,
+  both turns through exit, mirrors, BRAKING and inertial heading.
+- Initial run_pose_exit_search_tests.sh: 14/16 PASS because the old controller
+  noise fixture held one edge for ~60 ms and >0.5 cm. Coordinated follow-up
+  changed the noise case to 40 ms below 0.5 cm and separately asserted that
+  a stable qualified edge does transfer: final 16/16 PASS (pose_exit_search.log).
+- Coordinated final pio run: SUCCESS, Flash 55132 B, RAM 11180 B
+  (build-final.log; default selected scheme). Target RoutePlanner remains
+  992 B, LineFollow 9816 B. New fields follow repeat_action at offsets 262/263;
+  repeat_action stays at 261 and repeat_count at 264, preserving old offsets.
+- sh -n new runner: PASS. git diff --check: PASS.
+- No README/AGENTS/host-entry edits, firmware upload, target writes, hardware
+  access, physical test, or claim that visible narrow edges identify semantic
+  road topology. Archived read-time.elf and raw evidence are preserved.

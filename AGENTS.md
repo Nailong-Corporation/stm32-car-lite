@@ -1,5 +1,32 @@
 # 项目协作约定
 
+## 2026-11-11 30 cm短连接偶发左转 / 电阻后漏角点 / 索引3三极管保持（最新）
+
+- 用户本轮要求读取DAP且不检查固件完整性；随后连续补充索引3侧面经过三极管偏航、目标三极管右转未执行、短连接再次失败。自定义脚本受管OpenOCD→GDB halt→读RAM及解释表行→resume→detach→关闭；1MHz响应不匹配后500kHz成功。未比较/转储Flash镜像、未复位/烧录/写控制变量/START/操作电机。归档读取时ELF及三个现场，证据 `docs/evidence/2026-11-11-two-left-turns/`。按读取时布局解释自洽，不代表板上二进制一致。
+- 现场1：索引3/FOLLOW/count1，节点进度7.469、mask0x1f→0x0f；进度40.534时LINE_STOP_LOST。新增门禁前至少4路有效分支的SIDE航向保持，按本行turn_approach_cm（19cm）有界冻结灰度PID，跨过口也不追窄斜臂。SIDE不能提前授权；仅同一未中断候选随后见FF可独立锁存FF基准，取消/已通过转PASS，旧图形不借给新目标。正常贴边窄线、原丢线/反馈保护保留。
+- 现场2：索引3/FOLLOW/count4，原点310.967285、FF首帧463.053223（进度152.086）、确认463.414612（152.447），门禁157.15；被当过口，进度182.175丢线。**未起右转**。保留本轮开始前用户WIP `bar_marks_corner()`（全排原候选+首帧接近投影到段末），按精确现场数字及部分前沿→FF补回归，均PASS；此授权修正before已包含，不得说是本轮新增。未改185/19cm或其它表值。
+- 215cm行：本轮未取得该行现场；主机复现passing CLEARING满2cm清历史并丢当帧，吞掉电阻后的相邻角点。仅位姿passing路径新增真实中心走廊3帧/20ms/0.3cm，原2cm后保留最后中心时间/里程，将当帧交正常候选；持续图形无走廊不能自建历史重复计数，新横线独立原点。正距离优先保留，count5/6不影响187.15cm门禁。
+- 现场3：索引8/EXECUTING→EXIT_RECAPTURE，前一弯已左转约89.27°、索引9未执行；搜索32173ms/d1085.75916→32948/d1097.76245（775ms/12.003cm），末段0xe0/position+5/3路有效单区被±3拒绝，剩余几何2.282cm。短连接保留±3三帧快确认，新增同侧偏边至少3帧+50ms+0.5cm，逐帧出口轴差≤0.30rad且连续采样；中断/跨侧重建，期限/空间先检查。普通search未改。enter_clear显式短连接另要求真实多帧出口，位姿无线假line_exit_confirmed先交有界搜索。
+- 验证：bar_hold44/44（before-side2PASS/4FAIL）；passing_corner40/40（before16/24）；two_turn_short_link10/10（before4/6）；short_link_edge14/14（before4/10），均ASan/UBSan。真实128帧从32313ms授权搜索检查点回放，32938ms确认+5边线、剩余2.44730cm；后续合成续行2.460cm后左转并完成出口，不能称为实车第二弯成功。历史short_link_exit_capture12、pose_exit_search16、pose_turn_distance、pose_node_authorization、bottom_right_turn、straight_gray_steer全PASS；旧pose_exit_search controller的60ms“噪声”改为40ms且位移低于0.5，另断言稳定边确会交接。新增脚本已入host入口。
+- 最终pio run SUCCESS Flash55132/RAM11180，diff检查通过。完整host仍停既有pose_clear_anchor controller_row6:403（两极性，共14PASS/2FAIL），本轮归档before同样复现；不能宣称全绿或说本轮聚合跑到了更后的HEXAGON夹具。新增edge两字节放repeat_action后的padding，RoutePlanner992B/LineFollow9816B不变；历史现场仍用read-time.elf。README两幅Mermaid同步未渲染。未改外部仿真器，助手未烧录、未实车复测；窄偏边可能是同形笔画，50ms窗口通用性/实际横偏消除需实测。
+
+## 2026-11-11 方案 8 环岛测试不进入环岛：起跑位姿锚点改到环岛北侧（最新）
+
+- 用户报 `ROUTE_SCHEME_SELECT == 8` 的 `{1,28.0f,HEXAGON,80,360.0f,false,20.0f,0.0f,0.0f}` “不进入环岛”。本轮回读只读 DAP：`read_route_state.sh` + `read_hexagon_state.sh`（受管 openocd→gdb halt→读→resume→detach→关闭），未复位/烧录/写内存/请求 START/操作电机；读取时本地 bin 与片上 flash sha256 不一致（工作树有未提交改动），但片上 steps[0..1] 与方案 8 逐字段一致、stop_snapshot/trace 自洽，按读取时布局解释。证据 `docs/evidence/2026-11-11-ring-scheme8-entry/`。
+- 现场：`LINE_STOPPED/LINE_STOP_ROUTE`，`ROUTE_FAILED/EXIT_LOST(11)`，**`navigation_warning=ENTRY_SPEED(10)`、`navigation_recoveries=2`**，`index 0/count 2/junctions_seen 2`，`hexagon.state=HEXAGON_OFF`（恢复的 reset_evidence 清零），`entry_cm=84.695`、`distance=132.39`；`stop_snapshot` 恢复态 `clear_progress=12.01 cm`（恰好耗尽恢复 12 cm）。trace 最后 640 ms 全 `RECOVERING`、`mask=0`。即：环岛入口节点在 d≈24 已确认，但入环直行 35 cm 上限内到不了位姿里的 V0，两次 `ENTRY_SPEED` 后丢线停车；`HEXAGON` 从没到 `FOLLOWING`。
+- 根因：`HEXAGON` 环岛几何是绝对坐标（中心(310,165)、右顶点 V0(345,165)），而方案 8 仍用生产起点 P(0,110) 朝北 → 位姿离 V0 约 380 cm，`HEXAGON_ENTRY_APPROACH_MAX_CM=35` 必超。另：`route_update_pose()` 写死 `wh=h-π/2`、`atan2+π/2`（等价“起点朝北”），朝南起点会把前伸 24 cm 杆算到车后、期望航向算反 180°。
+- 修复：新增 `RouteStartPose` 与 `route_scenario_start_pose()`（`include/route.h`）。`src/route.c` 提供弱默认=P，`route_init()` 采用它；探头位置/线段期望航向改按 `start_heading_rad` 换算（P 朝北时与原值逐位等价）。`src/route_table.c` 强定义：**仅方案 8** 锚在 `(345,110)`、航向 `+π/2`（朝南，环岛北侧 x=345 主线，y≈110、右顶点前约 55 cm），其它方案仍 P。生成器头模板同步该符号。环岛几何/速度/门限/表值/控制律未改。
+- 回归：新增 `test_ring_test_start_pose.c` + `run_ring_test_start_pose_tests.sh`（已入 `run_host_tests.sh`，放在既有红测 `test_hexagon.c` 前）。真实方案 8 表：d≈24 节点确认后 HEXAGON `ENTERING`→走到 V0 前进入 `FOLLOWING/turning`（turn_index=0，V1=(327.5,195.3)）；旧锚点同输入必 `ENTRY_SPEED` 且停在 `ENTERING`；方案 1 仍 P。8 组（scheme 8/1 × 极性 × IMU）PASS，`regression-after.log`；去掉强覆盖的基线退出 134（`regression-before.log`）。定向 `pose_turn_distance` 4×3794、`pose_node_authorization` 4×24302、`pose_exit_search` 16、`short_link_exit_capture` 12、`pose_clear_anchor`、`bottom_right_turn` 2×2826、`route_capacity` 8、`straight_gray_steer` 11486 全 PASS；`pio run` SUCCESS（默认方案 4 Flash54100/RAM11180；`-DROUTE_SCHEME_SELECT=8` 也编译通过 Flash53128/RAM11180）；`git diff --check` 通过。完整入口仍停既有 `test_hexagon.c:63`，`run_hexagon_entry_tests.sh` 在当前工作树也是既有红测（用改前 route.c 复跑仍失败），不能宣称全绿。
+- 边界：**未烧录、未实车复测**。烧方案 8 后车必须放在环岛北侧 x=345、y≈110 并朝南再 START；放别处锚点仍不匹配，代码无法自动推断物理位置。环岛固定几何/打滑/IMU 漂移未验证；第 1 行 STOP 依赖底部 T 口 (345,220)。外部仿真器仍是固定 P 起点与 `h-π/2` 换算，未同步。
+
+## 2026-11-11 PC13 蓝灯：上电/复位后陀螺仪初始化成功常亮
+
+- 用户要求“上电或复位后，等待陀螺仪初始化，若初始化成功，PC13 蓝灯常亮”。本轮只改状态灯与相关文档/回归，未访问硬件、未烧录。
+- 新增 `include/status_led.h` / `src/status_led.c`：`status_led_init()` 先预置**灭灯电平**再把 PC13 切成低速推挽输出（避免初始化瞬间闪灯，`Error_Handler` 路径也不会误亮）；`status_led_set_imu_init_result(bool)` 只在初始化阶段调用一次。`board_config.h` 新增 `STATUS_LED_PORT=GPIOC`、`STATUS_LED_PIN=GPIO_PIN_13`、`STATUS_LED_ACTIVE_LOW`（默认 1，低电平点亮，可用 `-D` 覆盖）。
+- `src/main.c`：`sensor_gpio_init()` 之后 `status_led_init()`（熄灭），随后用既有 `mpu6050_init(&imu)` 的返回值并确认 `imu.ready` 后点亮；此后不再改引脚。灯仍只表示**上电/复位时**的初始化结果，运行中降级到编码器航向不会熄灭（当前帧可用看 `g_diagnostics.imu_ready`）；`MPU6050_ENABLED=0` 时保持熄灭。控制律、阈值、路径表、速度、编码器、`ControlDiagnostics` 布局均未改。
+- 验证：新增 `test/test_status_led.c` + `run_status_led_tests.sh`（两极性 × ASan/UBSan，已入 `run_host_tests.sh`）：复位态不亮、输出模式前已写好灭灯电平且速度为 LOW、初始化期间熄灭、成功后常亮且重复调用不变、`false` 分支保持熄灭。`pio run` SUCCESS（Flash 53104 B / RAM 11180 B，RAM 不变）；`git diff --check` 通过；README 未使用引脚小节与状态图新增说明。完整 `run_host_tests.sh` 跑到新套件 PASS 后仍停既有 `test_hexagon.c:63`，不宣称全绿。
+- 边界：未烧录、未实车确认核心板 PC13 LED 极性；若烧录后灯语义相反，把 `STATUS_LED_ACTIVE_LOW` 设为 0 后重编译，不要改初始化流程。证据 `docs/evidence/2026-11-11-status-led/`。
+
 ## 2026-11-10 Q13前短连接停车：前一弯到角搜索拒绝位置+3窄出口（最新）
 
 - 用户报索引9 `{1,28,CUSTOM_TURN,80,-90,false,25,30,TURN_TRANSISTOR_STRAIGHT_CM}` 处停车。只读DAP halt→读→resume→detach→结束受管OpenOCD，未复位/烧录/写内存/START/操作电机，不检查固件一致性。读取了RAM和steps[8]/[9]指针指向的Flash常量表行，仅解释参数；未做Flash镜像转储/比较。证据 `docs/evidence/2026-11-10-q13-short-link-stop/`，读取时ELF和旧route.c已归档。IMG_1111.HEIC成功转换查看。

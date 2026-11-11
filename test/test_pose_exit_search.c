@@ -385,15 +385,15 @@ static void test_controller(void)
         RouteStep rows[6];float sign=mirror?-1:1;
         controller_arm(rows,sign);controller_search_ok();
         uint32_t ms=follow.route.capture_line_ms;float cm=follow.route.capture_line_cm;
-        /* Identical encoder/IMU history with opposite graphic edges must yield
-         * identical targets; the real sensor filter is allowed to settle. */
+        /* Brief opposite graphic edges must yield identical search targets.
+         * Keep both time and travel below the short-link edge capture window. */
         LineFollow saved=follow;GraySensor saved_gray=controller_gray;
         EncoderCounts saved_counts=encoder_counts;uint32_t saved_ms=controller_ms;
-        float left[12],right[12];
+        float left[8],right[8];
         for(unsigned branch=0;branch<2;++branch) {
             follow=saved;controller_gray=saved_gray;encoder_counts=saved_counts;controller_ms=saved_ms;
-            for(unsigned i=0;i<12;++i) {
-                controller_tick(branch?0x80:0x01,false,.06f);controller_search_ok();
+            for(unsigned i=0;i<8;++i) {
+                controller_tick(branch?0x80:0x01,false,.04f);controller_search_ok();
                 if(!branch) {left[i]=follow.left_target_cm_s;right[i]=follow.right_target_cm_s;}
                 else {NEAR(follow.left_target_cm_s,left[i],.001f);NEAR(follow.right_target_cm_s,right[i],.001f);}
             }
@@ -408,6 +408,19 @@ static void test_controller(void)
         CHECK(follow.left_target_cm_s-follow.right_target_cm_s>.1f);
         CHECK(follow.route.capture_line_ms==ms);
         NEAR(follow.route.capture_line_cm,cm,.001f);
+        /* Independently, sustained qualified edge evidence must hand over the
+         * short link. Detailed interruptions/boundaries live in short_link_edge. */
+        follow=saved;controller_gray=saved_gray;encoder_counts=saved_counts;controller_ms=saved_ms;
+        controller_heading=sign*JUNCTION_TURN_TARGET_RAD;
+        for(unsigned i=0;i<12;++i) {
+            controller_tick(mirror?0x80:0x01,false,.06f);
+            if(i<11) controller_search_ok();
+        }
+        CHECK(follow.route.index==FIELD_INDEX+1 && follow.route.state==ROUTE_EXECUTING);
+        CHECK(follow.route.short_link_active && follow.route.turn_approaching);
+        CHECK(!follow.route.turn_exit_search && follow.stop_reason==LINE_STOP_NONE);
+        NEAR(follow.route.entry_heading,controller_heading,.0001f);
+        NEAR(follow.route.action_start_heading,controller_heading,.0001f);
         /* A real accepted START, following an explicit stop, clears the latch. */
         line_follow_stop(&follow,LINE_STOP_REQUEST);
         for(unsigned i=0;i<5;++i) controller_tick(0x18,false,0);

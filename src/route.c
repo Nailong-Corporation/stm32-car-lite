@@ -58,7 +58,8 @@ bool route_bar_hold_active(const RoutePlanner *p,float d)
 }
 static void unbind_bar_hold(RoutePlanner *p)
 {
-    if(p->bar_hold_state==ROUTE_BAR_HOLD_PENDING) p->bar_hold_state=ROUTE_BAR_HOLD_PASS;
+    if(p->bar_hold_state==ROUTE_BAR_HOLD_PENDING || p->bar_hold_state==ROUTE_BAR_HOLD_SIDE)
+        p->bar_hold_state=ROUTE_BAR_HOLD_PASS;
 }
 /* 横杠什么时候是“本行的角点”而不是路过的印刷元件：只有枢轴起点
  * （横杠首帧 + 本行直走距离）把 24 cm 前伸杆带到段末时才算。
@@ -107,15 +108,29 @@ static void update_bar_hold(RoutePlanner *p,GrayObservation o,float d,float h,ui
                p->bar_hold_state!=ROUTE_BAR_HOLD_PENDING)
                 p->bar_hold_state=ROUTE_BAR_HOLD_NONE;
         }
-        return;
+        /* A full transverse bar may follow the partial edge of the SAME live
+         * candidate. Give it its own anchor; a cancelled or confirmed passage
+         * has already become PASS and cannot lend an old symbol to a corner. */
+        if(p->bar_hold_state==ROUTE_BAR_HOLD_SIDE && !p->bar_hold_complete &&
+           p->state==ROUTE_CANDIDATE && o.line_mask==0xffU &&
+           (uint32_t)(now-p->last_sample_ms)<=CONTROL_MAX_INTERVAL_MS)
+            p->bar_hold_state=ROUTE_BAR_HOLD_NONE;
+        else return;
     }
     /* Steering freezes on the first filtered bar; node confirmation remains
      * independent. An early bar can never be reused after the distance gate. */
-    if(!eligible || !phase || p->state==ROUTE_BRAKING || p->state==ROUTE_EXECUTING ||
-       o.line_mask!=0xffU) return;
+    if(!eligible || !phase || p->state==ROUTE_BRAKING || p->state==ROUTE_EXECUTING) return;
+    bool full_bar=o.line_mask==0xffU;
+    /* A side-on transistor first covers only part of the bar (field: 0x1f,
+     * then 0x0f). Hold before its V arm becomes an ordinary narrow line.
+     * This partial observation can only grant passage, never a corner anchor. */
+    bool pass_branch=!route_target_ready(p,d,true) &&
+        o.white_count>=4 && route_gray_shows_branch(o);
+    if(!full_bar && !pass_branch) return;
     p->bar_hold_index=p->index;p->bar_hold_origin_cm=d;p->bar_hold_heading_rad=h;
     p->bar_hold_ms=now;p->bar_hold_clear_count=0;p->bar_hold_complete=false;
-    p->bar_hold_state=p->state==ROUTE_CLEARING?ROUTE_BAR_HOLD_PASS:ROUTE_BAR_HOLD_PENDING;
+    p->bar_hold_state=p->state==ROUTE_CLEARING?ROUTE_BAR_HOLD_PASS:
+        full_bar?ROUTE_BAR_HOLD_PENDING:ROUTE_BAR_HOLD_SIDE;
 }
 static bool separated_center_branch(GrayObservation o)
 {
@@ -207,13 +222,31 @@ static void reset_evidence(RoutePlanner *p, uint32_t now)
     p->last_sample_ms=now;
     p->hexagon=(HexagonNavigation){0};
 }
+/* Default scenario anchor: the production track's P(0,110) heading north.
+ * A route table can override this with a strong definition (see route_table.c).
+ * 2026-11-11: 方案 8（环岛单独测试）必须锚在环岛北侧入口，否则 HEXAGON 的
+ * 固定环岛中心 (310,165) 与车相距约 380 cm：入环阶段只允许直行 35 cm，
+ * 必然报 ENTRY_SPEED 后丢线停车，车根本进不了环岛。 */
+__attribute__((weak)) const RouteStartPose *route_scenario_start_pose(void)
+{
+    static const RouteStartPose pose={ROUTE_START_X_CM,ROUTE_START_Y_CM,
+        ROUTE_START_HEADING_RAD};
+    return &pose;
+}
+__attribute__((weak)) bool route_scenario_close_corner(const RouteStep *step)
+{
+    (void)step;
+    return false;
+}
 void route_init(RoutePlanner *p, const RouteStep *steps, size_t count,
                 RouteStopCallback callback, void *context)
 {
     memset(p,0,sizeof(*p));
     p->steps=steps; p->count=count; p->repeat_count=ROUTE_REPEAT_COUNT;
-    p->start_x_cm=ROUTE_START_X_CM;p->start_y_cm=ROUTE_START_Y_CM;
-    p->start_heading_rad=ROUTE_START_HEADING_RAD;
+    const RouteStartPose *start=route_scenario_start_pose();
+    p->start_x_cm=start?start->x_cm:ROUTE_START_X_CM;
+    p->start_y_cm=start?start->y_cm:ROUTE_START_Y_CM;
+    p->start_heading_rad=start?start->heading_rad:ROUTE_START_HEADING_RAD;
     p->repeat_action=ROUTE_REPEAT_ACTION; p->stop_callback=callback; p->callback_context=context;
     /* 行数上限必须显式失败：旧实现只在 pose_valid 里比较 ROUTE_MAX_STEPS，
      * 表超过上限时位姿导航（圆弧/弯前包络/环岛校验）会被静默关掉。 */
@@ -415,12 +448,17 @@ static void start_short_link_tracking(RoutePlanner *p,float d,float h,uint32_t n
     p->short_link_forward_cm=p->short_link_lateral_cm=0;
     p->short_link_last_cm=d;p->short_link_last_heading=h;p->short_link_ms=now;
 }
+static void begin_turn_exit_search(RoutePlanner *p,float d,uint32_t now);
 static void enter_clear(RoutePlanner *p,float d,uint32_t now)
 {
     if(p->short_link_tracking && !p->passing_junction && p->line_exit_confirmed &&
        p->index+1<p->count && p->steps[p->index+1].short_link_cm>0) {
-        /* Only a real confirmed preceding exit can grant this explicit geometry
-         * transfer. No node is synthesized and STOP is excluded by validation. */
+        /* Pose completion also sets line_exit_confirmed without grey evidence.
+         * An explicit link must first pass the existing bounded real-exit search;
+         * both grey exit paths supply LINE_CONFIRM_SAMPLES before entering here. */
+        if(p->exit_count<LINE_CONFIRM_SAMPLES) {
+            begin_turn_exit_search(p,d,now);return;
+        }
         if(fabsf(p->line_exit_heading_rad-p->short_link_heading)>SHORT_LINK_MAX_HEADING_RAD) {
             p->short_link_tracking=false;
         } else {
@@ -457,6 +495,7 @@ static void begin_turn_exit_search(RoutePlanner *p,float d,uint32_t now)
     p->turn_exit_search=true;
     p->capture_line_ms=now;p->capture_line_cm=d;
     p->capture_line_samples=p->exit_count=0;p->exit_candidate_pending=false;
+    p->short_exit_edge_side=p->short_exit_edge_samples=0;
     p->turn_capturing=p->capture_line_seen=p->line_exit_confirmed=false;
     p->turn_ended_on_line=false;p->turn_rewind_active=p->turn_rewind_pending=false;
     p->component_recovery_active=false;
@@ -491,21 +530,52 @@ static void update_turn_exit_search(RoutePlanner *p,GrayObservation o,float d,fl
     else if(p->exit_count<LINE_CONFIRM_SAMPLES) ++p->exit_count;
     p->capture_line_samples=p->exit_count;
     bool confirmed=p->exit_count>=LINE_CONFIRM_SAMPLES;
-    /* Off-centre fallback (2026-11-10 实车，索引 9 → 环岛)。搜索只保持出口航向、
-     * 冻结灰度位置 PID，所以枢轴留下的横向残差会让真正的出口线一直停在 8 路杆
-     * 最外侧（0x03，position=-6），在 12 cm 预算内不可能自己回中；旧规则要求
-     * 连续 3 帧居中，于是搜索必然超限 EXIT_RECAPTURE，车停在环岛斜边与 x=345
-     * 线的交点之前。持续可见的窄单区域线本身就是出口证据，交给离口位置 PID
-     * 回中即可；宽线/多区域/空心图形和单帧笔画仍不满足下面的稳定窗口。 */
-    if(narrow_exit && !short_exit && !confirmed) {
-        if(!p->exit_candidate_pending) {
-            p->exit_candidate_pending=true;
-            p->exit_candidate_ms=now;p->exit_candidate_cm=d;
-        } else if((uint32_t)(now-p->exit_candidate_ms)>=JUNCTION_EXIT_SEARCH_EDGE_STABLE_MS &&
-                  d-p->exit_candidate_cm>=JUNCTION_EXIT_SEARCH_EDGE_STABLE_CM) {
-            confirmed=true;
+    if(short_exit) {
+        /* Q13 leaves only a brief, same-side edge window before the 12 cm
+         * deadline. Keep the fast +/-3 exit; farther edges need both time and
+         * travel, with every sample qualified by the outgoing heading above. */
+        if(narrow_exit && isfinite(o.position) && fabsf(o.position)>position_limit) {
+            uint8_t side=o.position<0.0f?1U:2U;
+            if(!p->exit_candidate_pending || p->short_exit_edge_side!=side) {
+                p->exit_candidate_pending=true;p->exit_candidate_ms=now;p->exit_candidate_cm=d;
+                p->short_exit_edge_side=side;p->short_exit_edge_samples=0;
+            }
+            if(p->short_exit_edge_samples<LINE_CONFIRM_SAMPLES) ++p->short_exit_edge_samples;
+            if(p->short_exit_edge_samples>=LINE_CONFIRM_SAMPLES &&
+               (uint32_t)(now-p->exit_candidate_ms)>=JUNCTION_SHORT_LINK_EXIT_EDGE_STABLE_MS &&
+               d-p->exit_candidate_cm>=JUNCTION_SHORT_LINK_EXIT_EDGE_STABLE_CM) {
+                confirmed=true;
+                /* enter_clear also requires a real multi-frame exit proof. */
+                p->capture_line_samples=p->exit_count=LINE_CONFIRM_SAMPLES;
+            }
+        } else {
+            p->exit_candidate_pending=false;
+            p->short_exit_edge_side=p->short_exit_edge_samples=0;
         }
-    } else if(!narrow_exit) p->exit_candidate_pending=false;
+    }
+    if(!short_exit) {
+        /* The ordinary exit can first appear near the end of the 12 cm search
+         * (field: +5 -> +4 for 165 ms / 2.59 cm). Require a stable same-side
+         * line aligned with the outgoing axis, then let clearance PID recenter. */
+        bool edge=narrow_exit && isfinite(o.position) && !centered &&
+            fabsf(h-(p->entry_heading+route_turn_target_rad(p)))<=JUNCTION_EXIT_SEARCH_EDGE_HEADING_RAD;
+        if(edge && !confirmed) {
+            uint8_t side=o.position<0?1U:2U;
+            if(!p->exit_candidate_pending || p->short_exit_edge_side!=side) {
+                p->exit_candidate_pending=true;p->exit_candidate_ms=now;p->exit_candidate_cm=d;
+                p->short_exit_edge_side=side;p->short_exit_edge_samples=0;
+            }
+            if(p->short_exit_edge_samples<LINE_CONFIRM_SAMPLES) ++p->short_exit_edge_samples;
+            if(p->short_exit_edge_samples>=LINE_CONFIRM_SAMPLES &&
+               (uint32_t)(now-p->exit_candidate_ms)>=JUNCTION_EXIT_SEARCH_EDGE_STABLE_MS &&
+               d-p->exit_candidate_cm>=JUNCTION_EXIT_SEARCH_EDGE_STABLE_CM) {
+                confirmed=true;p->capture_line_samples=p->exit_count=LINE_CONFIRM_SAMPLES;
+            }
+        } else {
+            p->exit_candidate_pending=false;
+            p->short_exit_edge_side=p->short_exit_edge_samples=0;
+        }
+    }
     if(!confirmed) return;
     p->exit_candidate_pending=false;
     p->turn_exit_search=false;p->capture_line_seen=true;
@@ -895,12 +965,16 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
     p->pose_mode = p->pose_valid;
     p->pose_axle_x_cm=axle_x_cm;p->pose_axle_y_cm=axle_y_cm;
     if(p->pose_valid && p->index<p->count) {
-        float wh=h-(float)M_PI*.5f;
+        /* h 是相对 START 的里程航向（START 对齐 0），世界航向 = 起点航向 + h。
+         * 旧实现写死 `h - π/2`（= P 点朝北的起点），对方案 8 这种朝南起跑的
+         * 场景会把探头位置算到车后 24 cm、把线段期望航向算反 180°。改成按
+         * 实际 start_heading_rad 换算；生产 P 点朝北时 -π/2 与旧值完全相同。 */
+        float wh=h+p->start_heading_rad;
         float sx=axle_x_cm+GRAY_FORWARD_OFFSET_CM*cosf(wh);
         float sy=axle_y_cm+GRAY_FORWARD_OFFSET_CM*sinf(wh);
         p->pose_gap_bar_cm=hypotf(sx-p->waypoint_x_cm[p->index],sy-p->waypoint_y_cm[p->index]);
         p->pose_bearing_rad=atan2f(p->waypoint_y_cm[p->index]-axle_y_cm,
-            p->waypoint_x_cm[p->index]-axle_x_cm)+(float)M_PI*.5f;
+            p->waypoint_x_cm[p->index]-axle_x_cm)-p->start_heading_rad;
         float px=p->index>0?p->waypoint_x_cm[p->index-1]:p->start_x_cm;
         float py=p->index>0?p->waypoint_y_cm[p->index-1]:p->start_y_cm;
         float dx=p->waypoint_x_cm[p->index]-px,dy=p->waypoint_y_cm[p->index]-py;
@@ -909,7 +983,8 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
             p->pose_cross_cm=(-(axle_x_cm-px)*dy+(axle_y_cm-py)*dx)/len;
             p->pose_cross_bar_cm=p->pose_cross_cm+
                 GRAY_FORWARD_OFFSET_CM*sinf(wh-atan2f(dy,dx));
-            p->pose_seg_heading_rad=atan2f(dy,dx)+(float)M_PI*.5f;
+            /* 世界方向 -> 里程相对航向（0 = 起点车头方向）。 */
+            p->pose_seg_heading_rad=atan2f(dy,dx)-p->start_heading_rad;
             p->pose_cross_valid=true;
         } else {
             /* Degenerate (zero-length) row: there is no segment line, so hold
@@ -1276,9 +1351,62 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
     if((uint32_t)(now-p->phase_ms)>=JUNCTION_CLEAR_TIMEOUT_MS || d-p->clear_cm>JUNCTION_CLEAR_MAX_CM) {
         fail(p,ROUTE_FAILURE_ACTION_TIMEOUT);return;
     }
-    /* Pose mode: the corner is known, so the clearance dedup cannot gain any
-     * information; a couple of cm keeps the order without letting the outgoing
-     * line loss stop a short leg. */
+    /* A passed symbol can be followed by the target corner at the 2 cm
+     * boundary. Carry only a real, continuous center corridor across the pose
+     * clearance reset, then let the ordinary candidate consume this frame. */
+    if(p->pose_mode && p->passing_junction) {
+        uint8_t sides=0;
+        bool branch=junction_shape(o,&sides)!=JUNCTION_EVIDENCE_NONE;
+        bool center=route_is_narrow_line(o) && !branch &&
+            o.white_count<=JUNCTION_STRAIGHT_EXIT_MAX_WIDTH &&
+            fabsf(o.position)<=JUNCTION_CENTER_LIMIT;
+        if(adjacent && center) {
+            if(!p->exit_candidate_pending) {
+                p->exit_candidate_pending=true;p->exit_candidate_ms=now;p->exit_candidate_cm=d;
+                p->exit_count=0;
+            }
+            if(p->exit_count<LINE_CONFIRM_SAMPLES) ++p->exit_count;
+            if(p->exit_count>=LINE_CONFIRM_SAMPLES &&
+               (uint32_t)(now-p->exit_candidate_ms)>=JUNCTION_ADJACENT_EXIT_MS &&
+               d-p->exit_candidate_cm>=JUNCTION_ADJACENT_EXIT_CM) {
+                p->have_approach_center=true;
+                p->approach_center_ms=now;p->approach_center_cm=d;
+            }
+        } else {
+            p->exit_count=0;p->exit_candidate_pending=false;
+            if(!adjacent || !branch) p->have_approach_center=false;
+        }
+        bool history=adjacent && p->have_approach_center &&
+            (uint32_t)(now-p->approach_center_ms)<JUNCTION_CENTER_MEMORY_MS &&
+            d>=p->approach_center_cm && d-p->approach_center_cm<=JUNCTION_CENTER_MEMORY_CM;
+        if(!history) unbind_bar_hold(p);
+        /* A new bar after the proven corridor owns its own first sample, even
+         * if it starts just before clearance completes. Never promote the
+         * resistor's PASS hold, or restart this new bar on subsequent frames. */
+        if(history && branch && o.line_mask==0xffU && s.turn_approach_cm>0 &&
+           !s.corner_arc_enabled && s.short_link_cm==0 &&
+           (s.action==LEFT || s.action==RIGHT || s.action==CUSTOM_TURN) &&
+           p->bar_hold_state!=ROUTE_BAR_HOLD_PENDING) {
+            p->bar_hold_state=ROUTE_BAR_HOLD_PENDING;p->bar_hold_index=p->index;
+            p->bar_hold_origin_cm=d;p->bar_hold_heading_rad=h;p->bar_hold_ms=now;
+            p->bar_hold_clear_count=0;p->bar_hold_complete=false;
+        }
+        /* The marked R17 -> corner row has a short real center corridor but
+         * the new branch can finish inside the usual 2 cm shield. Only that
+         * table row may unlock on the already-proven corridor itself. */
+        bool close_corner=route_scenario_close_corner(&p->steps[p->index]);
+        float clear_distance=close_corner?JUNCTION_ADJACENT_EXIT_CM:ROUTE_CLEAR_POSE_CM;
+        if(d-p->clear_cm<clear_distance || (branch && !history) ||
+           (close_corner && !history)) return;
+        uint32_t center_ms=p->approach_center_ms;float center_cm=p->approach_center_cm;
+        if(history && p->bar_hold_state==ROUTE_BAR_HOLD_PASS &&
+           (branch || route_target_ready(p,d,false))) p->bar_hold_state=ROUTE_BAR_HOLD_NONE;
+        if(!complete_clear(p,d,now) || !history) return;
+        p->have_approach_center=true;p->approach_center_count=LINE_CONFIRM_SAMPLES;
+        p->approach_center_ms=center_ms;p->approach_center_cm=center_cm;
+        route_update_pose(p,o,d,h,now,axle_x_cm,axle_y_cm);return;
+    }
+    /* Target maneuvers retain their pose clearance and next-segment anchor. */
     if(p->pose_mode && d-p->clear_cm>=ROUTE_CLEAR_POSE_CM) {
         complete_clear(p,d,now);return;
     }

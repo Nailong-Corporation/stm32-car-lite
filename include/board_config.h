@@ -36,6 +36,20 @@
 #define ENCODER_RIGHT_PORT GPIOB
 #define ENCODER_RIGHT_A_PIN GPIO_PIN_6
 #define ENCODER_RIGHT_B_PIN GPIO_PIN_7
+/* PC13 状态灯（核心板蓝灯）：上电/复位后等待 MPU6050 初始化，成功常亮、
+ * 失败保持熄灭，不参与控制，也不随运行期 IMU 降级变化。 */
+#define STATUS_LED_PORT GPIOC
+#define STATUS_LED_PIN GPIO_PIN_13
+/* 核心板 PC13 LED 一般经限流电阻接 3.3 V、低电平点亮，故默认低有效；
+ * 若实物为高电平点亮，设为 0（也可用 -D STATUS_LED_ACTIVE_LOW=0 覆盖）。
+ * PC13 驱动能力约 3 mA 且 GPIO 速度上限 2 MHz，仅可直驱指示灯。 */
+#ifndef STATUS_LED_ACTIVE_LOW
+#define STATUS_LED_ACTIVE_LOW 1
+#endif
+#if STATUS_LED_ACTIVE_LOW != 0 && STATUS_LED_ACTIVE_LOW != 1
+#error "STATUS_LED_ACTIVE_LOW must be 0 or 1"
+#endif
+
 /* FT inputs: keep internal pulls disabled for signals above VDD + 0.3 V.
  * Open-drain outputs need a verified external pull-up, preferably to 3.3 V. */
 #define ENCODER_INPUT_PULL GPIO_NOPULL

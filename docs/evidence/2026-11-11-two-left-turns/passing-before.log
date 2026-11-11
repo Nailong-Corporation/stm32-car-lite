@@ -1,0 +1,44 @@
+route=/Users/zhendong/Documents/PlatformIO/Projects/car_stm32/docs/evidence/2026-11-11-two-left-turns/route-before.c sha256=8ae759aa2a4a63cc1976005d7c0fdc07c4b5d1b1d49dbf07d2030685606037c7
+Headers, grey filter and braking planner use the working tree.
+FAIL boundary target:94: f->route.state==ROUTE_EXECUTING && !f->route.passing_junction
+FAIL bar_origin target:94: f->route.state==ROUTE_EXECUTING && !f->route.passing_junction
+FAIL late_bar target:99: fabsf((origin)-(first))<0.002f
+FAIL no_corridor no_corridor:151: f.route.junctions_seen==1 && !f.route.turn_approaching
+PASS passing_corner_handoff short_corridor polarity=0 imu=0 checks=2470
+PASS passing_corner_handoff broken_history polarity=0 imu=0 checks=512
+FAIL distance_gate distance_gate:200: f.route.junctions_seen==count+1
+FAIL confirmation confirmation:217: f.route.state==ROUTE_CANDIDATE && f.route.junctions_seen==1
+PASS passing_corner_handoff deadlines polarity=0 imu=0 checks=215
+PASS passing_corner_handoff target_clear polarity=0 imu=0 checks=171
+FAIL boundary target:94: f->route.state==ROUTE_EXECUTING && !f->route.passing_junction
+FAIL bar_origin target:94: f->route.state==ROUTE_EXECUTING && !f->route.passing_junction
+FAIL late_bar target:99: fabsf((origin)-(first))<0.002f
+FAIL no_corridor no_corridor:151: f.route.junctions_seen==1 && !f.route.turn_approaching
+PASS passing_corner_handoff short_corridor polarity=0 imu=1 checks=2470
+PASS passing_corner_handoff broken_history polarity=0 imu=1 checks=512
+FAIL distance_gate distance_gate:200: f.route.junctions_seen==count+1
+FAIL confirmation confirmation:217: f.route.state==ROUTE_CANDIDATE && f.route.junctions_seen==1
+PASS passing_corner_handoff deadlines polarity=0 imu=1 checks=215
+PASS passing_corner_handoff target_clear polarity=0 imu=1 checks=171
+FAIL boundary target:94: f->route.state==ROUTE_EXECUTING && !f->route.passing_junction
+FAIL bar_origin target:94: f->route.state==ROUTE_EXECUTING && !f->route.passing_junction
+FAIL late_bar target:99: fabsf((origin)-(first))<0.002f
+FAIL no_corridor no_corridor:151: f.route.junctions_seen==1 && !f.route.turn_approaching
+PASS passing_corner_handoff short_corridor polarity=1 imu=0 checks=2470
+PASS passing_corner_handoff broken_history polarity=1 imu=0 checks=512
+FAIL distance_gate distance_gate:200: f.route.junctions_seen==count+1
+FAIL confirmation confirmation:217: f.route.state==ROUTE_CANDIDATE && f.route.junctions_seen==1
+PASS passing_corner_handoff deadlines polarity=1 imu=0 checks=215
+PASS passing_corner_handoff target_clear polarity=1 imu=0 checks=171
+FAIL boundary target:94: f->route.state==ROUTE_EXECUTING && !f->route.passing_junction
+FAIL bar_origin target:94: f->route.state==ROUTE_EXECUTING && !f->route.passing_junction
+FAIL late_bar target:99: fabsf((origin)-(first))<0.002f
+FAIL no_corridor no_corridor:151: f.route.junctions_seen==1 && !f.route.turn_approaching
+PASS passing_corner_handoff short_corridor polarity=1 imu=1 checks=2470
+PASS passing_corner_handoff broken_history polarity=1 imu=1 checks=512
+FAIL distance_gate distance_gate:200: f.route.junctions_seen==count+1
+FAIL confirmation confirmation:217: f.route.state==ROUTE_CANDIDATE && f.route.junctions_seen==1
+PASS passing_corner_handoff deadlines polarity=1 imu=1 checks=215
+PASS passing_corner_handoff target_clear polarity=1 imu=1 checks=171
+RESULT: PASS=16 FAIL=24
+FAILED: [(0, 0, 'boundary'), (0, 0, 'bar_origin'), (0, 0, 'late_bar'), (0, 0, 'no_corridor'), (0, 0, 'distance_gate'), (0, 0, 'confirmation'), (0, 1, 'boundary'), (0, 1, 'bar_origin'), (0, 1, 'late_bar'), (0, 1, 'no_corridor'), (0, 1, 'distance_gate'), (0, 1, 'confirmation'), (1, 0, 'boundary'), (1, 0, 'bar_origin'), (1, 0, 'late_bar'), (1, 0, 'no_corridor'), (1, 0, 'distance_gate'), (1, 0, 'confirmation'), (1, 1, 'boundary'), (1, 1, 'bar_origin'), (1, 1, 'late_bar'), (1, 1, 'no_corridor'), (1, 1, 'distance_gate'), (1, 1, 'confirmation')]

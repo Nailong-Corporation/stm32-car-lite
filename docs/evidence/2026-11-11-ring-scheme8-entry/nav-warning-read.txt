@@ -1,0 +1,18 @@
+# 只读补充：navigation_warning / hexagon / entry
+# 命令：openocd -f interface/cmsis-dap.cfg -f target/stm32f1x.cfg -c "adapter speed 1000" &
+#       arm-none-eabi-gdb -q -batch -x /tmp/read_nav_warning.gdb .pio/build/genericSTM32F103C8/firmware.elf
+# gdb 脚本：target extended-remote :3333 → monitor halt → p … → monitor resume → detach
+# （未复位、未烧录、未写内存、未请求 START、未操作电机）
+main () at src/main.c:203
+203	    for (;;) {
+$1 = ROUTE_FAILURE_ENTRY_SPEED          # follow.route.navigation_warning（最近一次恢复原因）
+$2 = 2                                  # follow.route.navigation_recoveries
+$3 = ROUTE_FAILURE_EXIT_LOST            # follow.route.failure（最终停车原因）
+$4 = {state = HEXAGON_OFF, ...}         # follow.route.hexagon（恢复的 reset_evidence 清零）
+$5 = 84.6953659                         # follow.route.entry_cm（最后一次入口减速起点）
+$6 = 0.660476804                        # follow.route.entry_heading
+$7 = 24                                 # follow.route.turn_approach_cm（HEXAGON 行默认接近值）
+$8 = 84.6953659                         # follow.route.turn_approach_origin_cm
+# 读取时本地 firmware.elf 与片上 flash 不一致（工作树有未提交改动），
+# 但片上 steps[0..1] 与方案 8 表逐字段一致，stop_snapshot/navigation_trace 自洽；
+# 本证据按读取时布局解释，不作“同一构建”声明。

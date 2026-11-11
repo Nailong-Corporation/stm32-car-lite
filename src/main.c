@@ -5,6 +5,7 @@
 #include "motor.h"
 #include "motion_config.h"
 #include "mpu6050.h"
+#include "status_led.h"
 #include "timing_guard.h"
 #include <math.h>
 
@@ -156,11 +157,15 @@ int main(void)
     if (HAL_Init() != HAL_OK || !clock_init()) Error_Handler();
     cycle_counter_ready = cycle_counter_init();
     sensor_gpio_init();
+    /* PC13 状态灯：初始化前熄灭（陀螺仪初始化最长约 1.4 s，期间不亮） */
+    status_led_init();
 #if MPU6050_ENABLED
     /* One bounded startup sequence, never while driving. Failed IMU calibration
      * no longer traps START in a retry-only loop: the controller uses encoders. */
-    (void)mpu6050_init(&imu);
+    bool imu_init_ok = mpu6050_init(&imu);
     publish_imu_init();
+    /* 只在初始化结果上点亮：成功后常亮，失败保持熄灭。 */
+    status_led_set_imu_init_result(imu_init_ok && imu.ready);
 #endif
 #if ENCODER_CONTROL_ENABLED
     if (!encoder_init()) Error_Handler();

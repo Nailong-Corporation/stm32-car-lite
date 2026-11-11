@@ -335,6 +335,10 @@
 /* 显式短连接到角找线：位置权重±3约为探头观测中心偏移±1.65 cm。
  * 仍须单区至多3路、连续3帧、出口航向合格；普通出口保留±2。 */
 #define JUNCTION_SHORT_LINK_EXIT_POSITION_LIMIT 3.0f
+/* 2026-11-11 Q13: 三路偏边出口只在截止前约55 ms可见。短连接另需
+ * 同侧连续采样、逐帧出口轴航向合格与实际前进，不能把单帧扫线当出口。 */
+#define JUNCTION_SHORT_LINK_EXIT_EDGE_STABLE_MS 50U
+#define JUNCTION_SHORT_LINK_EXIT_EDGE_STABLE_CM 0.5f
 #define JUNCTION_CAPTURE_MIN_RAD       0.70f
 #define JUNCTION_EXIT_ALIGNMENT_RAD    0.15f /* Capture alone does not certify a completed 90-degree turn. */
 /* 旧表（turn_approach_cm==0）的 ±90° 轮轴接近距离。
@@ -432,8 +436,11 @@
  * EXIT_RECAPTURE 停车，车停在环岛斜边与 x=345 线的交点之前。可见的窄单区域线本身
  * 就是出口证据，交给离口位置 PID 拉回中心即可；但仍要求它**持续**可见，避免把
  * 单帧笔画/扫线残影当成出口。 */
-#define JUNCTION_EXIT_SEARCH_EDGE_STABLE_MS  250U
-#define JUNCTION_EXIT_SEARCH_EDGE_STABLE_CM  6.0f
+/* 2026-11-11 右上角：偏边出口在搜索截止前只剩165 ms / 2.59 cm可见。
+ * 同侧连续窄线100 ms且0.5 cm、逐帧出口航向差<=0.30，才交离口PID回中。 */
+#define JUNCTION_EXIT_SEARCH_EDGE_STABLE_MS  100U
+#define JUNCTION_EXIT_SEARCH_EDGE_STABLE_CM  0.5f
+#define JUNCTION_EXIT_SEARCH_EDGE_HEADING_RAD 0.30f
 #define JUNCTION_EXIT_SPEED_CM_S      20.0f /* 转弯 CLEARING 上限，另受 turn_speed/cruise 限制。 */
 /* 通过型节点（已计数但不是本段目标）不再把目标压到 16 cm/s 爬行：16 会让每个
  * 被计数的电阻/节点吃掉 ~1 s；60 与 JUNCTION_PASS_SPEED 一致，仍低于任何转弯
@@ -531,6 +538,9 @@
  * 只在 count<=ROUTE_MAX_STEPS 时启用，超限的行数会被 route_init 判定为非法，
  * 而不是静默退化成纯灰度。2026-11-10 由 32 提到 64（方案 1 已用 30 行）。 */
 #define ROUTE_MAX_STEPS 64U
+/* 生产赛道的默认位姿锚点 P(0,110) 朝北。路线表可用强定义
+ * route_scenario_start_pose() 覆盖（方案 8 环岛测试锚在 (345,110) 朝南），
+ * 见 src/route_table.c；调试/回归仍可用这三个宏。 */
 #define ROUTE_START_X_CM 0.0f
 #define ROUTE_START_Y_CM 110.0f
 #define ROUTE_START_HEADING_RAD (-1.570796327f) /* track frame: 0=+x east, +pi/2=+y south */

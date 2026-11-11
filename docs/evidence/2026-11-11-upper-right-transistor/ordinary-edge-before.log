@@ -1,0 +1,95 @@
+ordinary_exit_edge route=/Users/zhendong/Documents/PlatformIO/Projects/car_stm32/docs/evidence/2026-11-11-upper-right-transistor/route-before.c
+Other sources, headers and scheme 4 table = working tree; --before changes only route.c.
+Checkpoint is an already-authorized search. No sparse turn_trace expansion; no hardware access.
+Polarity 1 preserves physical raw GPIO; polarity 0 complements GPIO to preserve the same line input.
+field missed edge: stop=45293 d=1472.33203 search_age=770 search_travel=12.01050 edge_age=165 edge_travel=2.58826
+field matched 128/128 recorded GPIO/filter/count/IMU/distance/speed frames; first=44658 last=45293
+FAIL field field_replay:437: capture_d>0 && car.state!=LINE_STOPPED
+FAIL polarity=0 case=field exit=1
+synthetic clearance index=13 travel=2.04089 origin=100.00000
+synthetic row13: early Q16 count1 + symbol count2 passed; fresh corner progress=70.32579 approach=9.01395 left targets=0.000/28.000
+PASS ordinary_exit_edge synthetic polarity=0 checks=3808
+FAIL mirrors captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=0 case=mirrors exit=1
+PASS ordinary_exit_edge fastcenter polarity=0 checks=162
+FAIL same_side captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=0 case=same_side exit=1
+FAIL minimum captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=0 case=minimum exit=1
+FAIL heading captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=0 case=heading exit=1
+FAIL priority captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=0 case=priority exit=1
+PASS ordinary_exit_edge short_unchanged polarity=0 checks=68
+PASS ordinary_exit_edge nan_heading polarity=0 checks=5
+PASS ordinary_exit_edge alternating polarity=0 checks=242
+FAIL break0 captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=0 case=break0 exit=1
+FAIL break1 captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=0 case=break1 exit=1
+FAIL break2 captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=0 case=break2 exit=1
+FAIL break3 captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=0 case=break3 exit=1
+FAIL break4 captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=0 case=break4 exit=1
+FAIL break5 captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=0 case=break5 exit=1
+FAIL break6 captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=0 case=break6 exit=1
+FAIL break7 captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=0 case=break7 exit=1
+FAIL break8 captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=0 case=break8 exit=1
+FAIL break9 captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=0 case=break9 exit=1
+FAIL break10 captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=0 case=break10 exit=1
+FAIL break11 captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=0 case=break11 exit=1
+field missed edge: stop=45293 d=1472.33203 search_age=770 search_travel=12.01050 edge_age=165 edge_travel=2.58826
+field matched 128/128 recorded GPIO/filter/count/IMU/distance/speed frames; first=44658 last=45293
+FAIL field field_replay:437: capture_d>0 && car.state!=LINE_STOPPED
+FAIL polarity=1 case=field exit=1
+synthetic clearance index=13 travel=2.04089 origin=100.00000
+synthetic row13: early Q16 count1 + symbol count2 passed; fresh corner progress=70.32579 approach=9.01395 left targets=0.000/28.000
+PASS ordinary_exit_edge synthetic polarity=1 checks=3808
+FAIL mirrors captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=1 case=mirrors exit=1
+PASS ordinary_exit_edge fastcenter polarity=1 checks=162
+FAIL same_side captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=1 case=same_side exit=1
+FAIL minimum captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=1 case=minimum exit=1
+FAIL heading captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=1 case=heading exit=1
+FAIL priority captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=1 case=priority exit=1
+PASS ordinary_exit_edge short_unchanged polarity=1 checks=68
+PASS ordinary_exit_edge nan_heading polarity=1 checks=5
+PASS ordinary_exit_edge alternating polarity=1 checks=242
+FAIL break0 captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=1 case=break0 exit=1
+FAIL break1 captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=1 case=break1 exit=1
+FAIL break2 captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=1 case=break2 exit=1
+FAIL break3 captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=1 case=break3 exit=1
+FAIL break4 captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=1 case=break4 exit=1
+FAIL break5 captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=1 case=break5 exit=1
+FAIL break6 captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=1 case=break6 exit=1
+FAIL break7 captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=1 case=break7 exit=1
+FAIL break8 captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=1 case=break8 exit=1
+FAIL break9 captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=1 case=break9 exit=1
+FAIL break10 captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=1 case=break10 exit=1
+FAIL break11 captured:73: f->p.index==12 && f->p.state==ROUTE_CLEARING && !f->p.turn_exit_search
+FAIL polarity=1 case=break11 exit=1
+RESULT PASS=10 FAIL=36

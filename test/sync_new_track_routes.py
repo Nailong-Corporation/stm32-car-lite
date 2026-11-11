@@ -50,6 +50,17 @@ header = '''#include "route.h"
 #define ROUTE_SCHEME_SELECT 0
 #endif
 
+/* 起跑位姿锚点：方案 8 的环岛测试必须锚在环岛北侧入口 (345,110) 朝南，
+ * 否则 HEXAGON 的固定环岛中心 (310,165) 离车约 380 cm，入环阶段 35 cm 后
+ * 必然 ENTRY_SPEED。其它方案仍用生产的 P(0,110) 朝北。 */
+#if (ROUTE_SCHEME_SELECT == 8)
+static const RouteStartPose route_scenario_pose={345.0f,110.0f,1.570796327f};
+#else
+static const RouteStartPose route_scenario_pose={ROUTE_START_X_CM,ROUTE_START_Y_CM,
+    ROUTE_START_HEADING_RAD};
+#endif
+const RouteStartPose *route_scenario_start_pose(void) { return &route_scenario_pose; }
+
 const RouteStep route[] = {
 '''
 

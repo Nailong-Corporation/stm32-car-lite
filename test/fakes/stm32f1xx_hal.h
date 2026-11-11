@@ -44,11 +44,12 @@ typedef struct {
     uint32_t EncoderMode, IC1Polarity, IC1Selection, IC1Prescaler, IC1Filter;
     uint32_t IC2Polarity, IC2Selection, IC2Prescaler, IC2Filter;
 } TIM_Encoder_InitTypeDef;
-extern GPIO_TypeDef fake_gpio_a, fake_gpio_b;
+extern GPIO_TypeDef fake_gpio_a, fake_gpio_b, fake_gpio_c;
 extern TIM_TypeDef fake_tim3;
 extern TIM_TypeDef fake_tim1, fake_tim4;
 #define GPIOA (&fake_gpio_a)
 #define GPIOB (&fake_gpio_b)
+#define GPIOC (&fake_gpio_c)
 #define TIM3 (&fake_tim3)
 #define TIM1 (&fake_tim1)
 #define TIM4 (&fake_tim4)
@@ -88,6 +89,7 @@ extern TIM_TypeDef fake_tim1, fake_tim4;
 #define TIM_ICPSC_DIV1 0U
 #define __HAL_RCC_GPIOA_CLK_ENABLE() ((void)0)
 #define __HAL_RCC_GPIOB_CLK_ENABLE() ((void)0)
+#define __HAL_RCC_GPIOC_CLK_ENABLE() ((void)0)
 #define __HAL_RCC_TIM3_CLK_ENABLE() ((void)0)
 #define __HAL_RCC_TIM1_CLK_ENABLE() ((void)0)
 #define __HAL_RCC_TIM4_CLK_ENABLE() ((void)0)

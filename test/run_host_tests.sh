@@ -16,6 +16,8 @@ run_optional() {
 }
 # Control-cycle timing guard: one over-budget cycle must not latch a fault (2026-11-08).
 sh "$project_dir/test/run_timing_guard_tests.sh"
+# 2026-11-11: PC13 blue LED reports the power-on gyro init result (steady on on success).
+sh "$project_dir/test/run_status_led_tests.sh"
 # 2026-11-08 field fix: on pose-mode straights the grey position PID owns the
 # steering (the gyro/pose only damps yaw and holds through grey loss).
 sh "$project_dir/test/run_straight_gray_steer_tests.sh"
@@ -23,6 +25,11 @@ sh "$project_dir/test/run_straight_gray_steer_tests.sh"
 sh "$project_dir/test/run_bottom_right_turn_tests.sh"
 # A transverse bar freezes grey steering before authorization and across passing clearance.
 sh "$project_dir/test/run_transverse_bar_hold_tests.sh"
+# A passed resistor cannot erase the center history of an adjacent corner.
+sh "$project_dir/test/run_passing_corner_handoff_tests.sh"
+# Explicit links require a real preceding exit, including bounded same-side edges.
+sh "$project_dir/test/run_two_turn_short_link_tests.sh"
+sh "$project_dir/test/run_short_link_edge_tests.sh"
 # A pose exit completes once; clearance cannot move the next row origin or swallow its corner.
 sh "$project_dir/test/run_pose_clear_anchor_tests.sh"
 # 2026-11-09 field rule: the pose hand-off must not execute an action before the
@@ -39,6 +46,9 @@ sh "$project_dir/test/run_short_link_exit_capture_tests.sh"
 sh "$project_dir/test/run_pose_node_authorization_tests.sh"
 # A table longer than ROUTE_MAX_STEPS must fail loudly, not lose pose navigation.
 sh "$project_dir/test/run_route_capacity_tests.sh"
+# Scheme 8 ring test: the pose anchor must be at the ring approach, otherwise the
+# fixed hexagon geometry is unreachable and the entry aborts with ENTRY_SPEED.
+sh "$project_dir/test/run_ring_test_start_pose_tests.sh"
 run_optional "$project_dir/test/run_turn_angle_exit_tests.sh"
 sh "$project_dir/test/run_parallel_lines_tests.sh"
 # Latest user distance/count rule and generated route distance margins.

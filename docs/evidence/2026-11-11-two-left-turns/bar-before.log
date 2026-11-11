@@ -1,0 +1,20 @@
+transverse_bar_hold mode=working-tree
+/Users/zhendong/Documents/PlatformIO/Projects/car_stm32/docs/evidence/2026-11-11-two-left-turns/route-before.c sha256=8ae759aa2a4a63cc1976005d7c0fdc07c4b5d1b1d49dbf07d2030685606037c7
+/Users/zhendong/Documents/PlatformIO/Projects/car_stm32/src/line_follow.c sha256=bed662d06530fb8a2f818e9ad358d542a03ea8126dc864a6a5f74c81213a4b0f
+Headers and remaining dependencies are from the working tree.
+BUILD polarity=0
+RUN polarity=0 case=side_pass
+FAIL side_pass/test_side_pass:587: fabsf((difference())-(0))<(.12f) [ms=590 d=10.3044 route=0 index=3 count=1 mask=07 pid=1 targets=0.000/11.300 stop=0 failure=0]
+RUN polarity=0 case=side_heading_and_loss
+FAIL side_heading_and_loss/frozen:57: car.left_target_cm_s<=28.001f && car.right_target_cm_s<=28.001f [ms=495 d=8.4485 route=3 index=3 count=1 mask=04 pid=0 targets=10.960/28.200 stop=0 failure=0]
+RUN polarity=0 case=field_corner_bar
+PASS transverse_bar_hold: field_corner_bar polarity=0 checks=390
+BUILD polarity=1
+RUN polarity=1 case=side_pass
+FAIL side_pass/test_side_pass:587: fabsf((difference())-(0))<(.12f) [ms=590 d=10.3044 route=0 index=3 count=1 mask=07 pid=1 targets=0.000/11.300 stop=0 failure=0]
+RUN polarity=1 case=side_heading_and_loss
+FAIL side_heading_and_loss/frozen:57: car.left_target_cm_s<=28.001f && car.right_target_cm_s<=28.001f [ms=495 d=8.4485 route=3 index=3 count=1 mask=04 pid=0 targets=10.960/28.200 stop=0 failure=0]
+RUN polarity=1 case=field_corner_bar
+PASS transverse_bar_hold: field_corner_bar polarity=1 checks=390
+RESULT: PASS=2 FAIL=4
+FAILED: [(0, 'side_pass'), (0, 'side_heading_and_loss'), (1, 'side_pass'), (1, 'side_heading_and_loss')]

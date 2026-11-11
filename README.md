@@ -4,6 +4,14 @@ STM32F103C8T6 + TB6612FNG + 八路 GPIO 数字灰度。固件使用 C / STM32Cub
 
 ## 当前状态与边界
 
+**2026-11-11 三处元件/相邻路口修复（本条优先）**：只读 DAP 分别取得索引 3 中途图形、索引 3 目标三极管和索引 8 短连接前停车快照；不检查固件完整性，按归档 `read-time.elf` 解释，未复位/烧录/写控制变量。证据和验证见 [本轮记录](docs/evidence/2026-11-11-two-left-turns/README.md)。
+
+- **30 cm 短连接左转**：本次实际停在前一行索引 8 的到角搜索，索引 9 尚未执行。保留位置 ±3 的三帧快确认，额外接受有效单区域至多 3 路的同侧边线，但须逐帧出口轴航向差 ≤0.30 rad、连续至少 3 帧、持续 50 ms 且前进 0.5 cm；中断/跨侧重建窗口。期限和空间检查仍先执行。真实 128 帧检查点回放由 32948 ms、12.003 cm 停车变为 32938 ms 确认 `0xE0/position=+5`，交接剩余 2.447 cm。后续合成输入再走约 2.460 cm 后左转；不代表实车完成第二弯。位姿近角点退出也必须先取得多帧真实出口，才能交接显式短连接。
+- **电阻后相邻角点晚转**：位姿 passing CLEARING 满 2 cm 原先直接清历史、丢掉当前帧。现在保留真实中心走廊（至少 3 帧/20 ms/0.3 cm）的最后时间和里程，去重后当前分支进入正常候选；新横线拥有自己的基准。持续图形无走廊不能自建历史重复计数。正段距行仍由距离和确认节点授权，所以 215 cm 行改计数 5/6 不影响门禁；本次未取得该行现场，修复由合成回归验证。
+- **索引 3 侧面经过三极管**：现场入口 `0x1F→0x0F` 不满足旧全排保持。门禁前至少 4 路的有效分支现在首帧锁入口航向，按本行 `turn_approach_cm`（该行 19 cm）有界直走并冻结位置 PID，跨过口去重也不追斜笔画。部分分支不能成为提前转弯基准；同一未中断候选随后出现全排横线时，另存全排首帧。取消或已通过的旧图形不能借给新目标。孤立贴边窄线仍由正常灰度 PID 控向；原丢线和反馈保护保留。
+
+索引 3 目标处另一次现场显示：全排首帧进度 152.086 cm、确认约 152.447 cm，比普通距离门禁 157.15 cm 早，因此被当作通过节点，最终 182.175 cm 丢线停车，根本未起转。保留并验证当前工作树已有的 `bar_marks_corner()`：只有原全排候选连续确认，且“首横线 + 表内接近距离 + 24 cm 探头”已到本行几何段末，才绑定本行动作；19 cm 仍从首横线计。精确现场数字及部分前沿→全排的输入均已回归，未改 185/19 cm 表值。以上均未由助手烧录或实车复测。
+
 2026-11-10 Q13前30 cm短连接停车修复：现场停在**前一行索引8的到角找线**，尚未执行索引9。索引8已左转约89.4°；最后连续单区3路窄线 `0x70 / position=+3` 被旧±2门槛拒绝，直行至短连接几何只剩0.989 cm，触发 `EXIT_RECAPTURE`。仅显式短连接搜索出口采用 `JUNCTION_SHORT_LINK_EXIT_POSITION_LIMIT=3`，每帧还须出口轴航向差≤0.30 rad、有效单区至多3路、连续3帧；普通搜索仍为±2。原1200 ms/12 cm和空间检查仍优先，恰好1 cm可用、低于1 cm停车。真实输入重放在40415 ms确认出口、转入索引9，余2.519 cm；再走2.5525 cm后左转，未重走14 cm。两极性12组ASan/UBSan PASS，旧代码6组新增正向用例失败；构建通过（Flash53776/RAM11180），完整主机入口仍停既有 `test_hexagon.c:63`。**未烧录、未实车复测**，偏侧观测本身不等于已消除实际横偏，后续Q13出弯/入环待复核。见[现场与回归证据](docs/evidence/2026-11-10-q13-short-link-stop/README.md)。
 
 2026-11-10 方案1索引7右下角实车门禁校准：用户配置的 `CUSTOM_TURN -90°` 未在角点获授权，现场仍为 `FOLLOW`。本段原点730.679、角点970.293（进度239.614），旧275 cm表值的门禁247.15晚7.536 cm，节点被计成通过。仅本行段距改为 **265 cm**，新门禁237.15，比角点提前2.464 cm；前节点205.564仍只通过。负角、计数5、速度及9 cm接近保持。新两极性回归各2826检查通过，确认角点授权、9 cm后左/右目标0/28；临时回退275均在授权处失败。交叉构建通过，完整主机入口仍停既有 `test_hexagon.c:63`。**未烧录、未实车复测**；表值参与waypoint累加，后续计算角点沿本段移动10 cm，后续整圈需复核；生成器仍会将此行还原275，不应直接重跑覆盖手工标定。日志不能还原整段右偏，不将其解释为已执行反向90°。见[右下角现场证据](docs/evidence/2026-11-10-bottom-right-left-turn/README.md)。
@@ -194,7 +202,9 @@ BRAKING速度合格但无线不转、RECOVERING保留索引/计数/总段起点�
 
 选择编码器之前，应用固件没有分配的常规候选是 **PA8、PA9、PA10、PA11、PA12、PB6、PB7、PB8、PB9、PB11**。PA9/PA10 原先仅是文档中的 UART 预留，未初始化串口。分配编码器后剩余 **PA10、PA11、PA12、PB8、PB9、PB11**；其中 PA11/PA12 如后续启用 USB 则不再可用，且须核对核心板现有 USB 接线。
 
-其他引脚有附带条件：PA15/PB3/PB4 复位后用于 JTAG，需要配置 SWJ 才能作为普通 GPIO，当前不改；PA13/PA14 保留 SWD。PB2 涉及 BOOT1，当前载板 J6.15 为 PB10 按键，并未引出 PB2。PC13/PC14/PC15 涉及核心板 LED / 低速晶振的可能连接，须核对实物；PD0/PD1 留给外部高速晶振，不因固件使用 HSI 就视作可用排针。
+其他引脚有附带条件：PA15/PB3/PB4 复位后用于 JTAG，需要配置 SWJ 才能作为普通 GPIO，当前不改；PA13/PA14 保留 SWD。PB2 涉及 BOOT1，当前载板 J6.15 为 PB10 按键，并未引出 PB2。PC13 现已用作状态灯（见下）；PC14/PC15 涉及核心板低速晶振的可能连接，须核对实物；PD0/PD1 留给外部高速晶振，不因固件使用 HSI 就视作可用排针。
+
+**PC13 状态灯（2026-11-11）：** 上电/复位后先熄灭，等 MPU6050 初始化（含若干 ms 通信重试与最多 5 窗静止校准，名义 0.76～1.4 s）结束；**初始化成功则常亮**，失败保持熄灭。它只报告上电时的初始化结果，**不随运行中降级到编码器航向而变化**，也不表示后续每帧数据有效（后者看 `imu_ready`）。实现见 `include/status_led.h`、`src/status_led.c`，引脚与极性在 `include/board_config.h` 的 `STATUS_LED_PORT/STATUS_LED_PIN/STATUS_LED_ACTIVE_LOW`。默认按核心板常见接法（LED 经限流电阻接 3.3 V，低电平点亮，`STATUS_LED_ACTIVE_LOW=1`）；若实物是高电平点亮，把该宏设为 0 后重新 `pio run`。PC13 驱动能力约 3 mA、GPIO 速度上限 2 MHz，仅可直驱指示灯，不得接负载。`MPU6050_ENABLED=0` 时不做陀螺仪初始化，灯保持熄灭。注意：若主板 PA13/PA14 之外的 SWD 或 JTAG 引脚复用与 PC13 无冲突，本功能不影响烧录；PC13 与 RTC 低速晶振无关，PC14/PC15 才涉及。
 
 选择 PA8/PA9 和 PB6/PB7 是因为两组均对应同一定时器的 CH1/CH2 默认映射，开关为 1 时分别用于正交编码器计数，无需修改现有 TIM3 PWM 或关闭 JTAG/SWD。[ST 数据手册表 5](https://www.st.com/resource/en/datasheet/stm32f103c8.pdf)列出这些引脚及其 FT 属性；TIM1 的互补输出也与 PB13/PB14 等复用，当前编码器初始化不配置这些电机方向引脚或互补输出。
 
@@ -306,6 +316,8 @@ right_pwm = base_pwm - correction_pwm
 | 3 | 图一去环岛 | 25 | 2550 cm | 方案1去掉进出环岛6步，x=375 一路北上220 cm 直过 y=120、y=50 两口至右上角，不再覆盖元件13/14；其余同方案1（含虚线段） |
 
 `junction_count` 按段内经过的真实路口（含元件支路节点）累计，`segment_length_cm` 为图纸直线段长度，中间节点不重建里程；短段（<=100 cm）按60 cm/s、长段按表速与减速包络。全部为图纸推算初值，未经实车确认：虚线与元件图形可能被误判为路口，六边形入口/出口拓扑须实车核对，环岛角度与出口方向假设未验证。主机新增 `test/test_route_schemes.c` 校验四表（末项STOP、计数>0、turn_speed<=表速、长度>0、总长一致），已纳入 `sh test/run_host_tests.sh`。未烧录、未实车。
+
+**起跑位姿锚点（2026-11-11）**：路线表通过 `route_scenario_start_pose()` 选择位姿原点。生产方案 0–7 仍锚在 `P(0,110)` 朝北；**方案 8（环岛单独测试）锚在 `(345,110)` 朝南**——环岛几何固定为右顶点 `(345,165)`/中心 `(310,165)`，若沿用 P 点，车与右顶点相距约 380 cm，入环直行 35 cm 上限内必然 `ENTRY_SPEED`，表现就是“不进入环岛”。烧录方案 8 后须把车放在环岛北侧 x=345、y≈110 并朝南再 START。`route_update_pose()` 的探头位置与线段期望航向已改为按 `start_heading_rad` 换算（P 朝北时与原值等价）。回归 `test/run_ring_test_start_pose_tests.sh` 已入主机入口；未烧录、未实车复测。
 
 HEXAGON 是显式六边形环岛动作，完整调用及字段对照见 [HEXAGON 文档](docs/hexagon.md#路径调用)，现有实际路径表未替换。`angle_deg` 右正左负，绝对值60～720°，从目标路口速度门禁通过、真正进入动作时累计净航向（包括入环引导）；`corner_arc_enabled` 必须为 false。正常沿环用灰度位置 PID 与双轮速度闭环；到角后先有稳定中心窄线，再凭新出现的绕行反侧分支及连续居中出口线100 ms/0.5 cm确认出环。单纯到角或持续单线不完成，环内分支不追加路径计数，出环后仍走公共离口去重。入口及动作速度不超过 `min(turn_speed,HEXAGON_SPEED_CM_S,JUNCTION_SETTLE_SPEED_CM_S)`，当前16 cm/s；普通动作的完成条件保持。入口3000 ms/30 cm、入口未捕线1200 ms/12 cm、总动作30000 ms/400 cm、出口3000 ms/30 cm均为有界初值；已捕线后仍有400 ms/8 cm及单次图形恢复保护。出口假设为切线直行延续加绕行反侧分支；图中右侧接线只有满足此相对拓扑才适用，尚未实测。
 
@@ -485,7 +497,7 @@ flowchart LR
     HEX --> HEXGUARD[入口及总动作时距 / 出口证据 / 失线 / 错向过转保护]
     HEXGUARD -->|导航错误| NAVRETREAT[导航错误中止动作 / 16低速回线保留PID历史 / 保留计数及总进度]
     HEXGUARD -->|持续失线或硬故障| STOP
-    GRAY --> BARHOLD[首个滤波全排横线锁航向与里程 / 跨候选和非目标过口直走 / 走满前冻结灰度PID]
+    GRAY --> BARHOLD[全排横线或门禁前至少四路分支锁航向里程 / 跨非目标过口保持 / 走满前冻结灰度PID]
     TABLE --> BARHOLD
     SELECT --> BARHOLD
     BARHOLD --> MIX
@@ -501,7 +513,7 @@ flowchart LR
     TURN --> EXITSEARCH[位姿普通枢轴满角且旧近角点出口未命中 / EXECUTING内低速出口航向找线 / 双轮限16]
     SELECT --> EXITSEARCH
     GRAY --> EXITSEARCH
-    EXITSEARCH -->|三帧窄出口 普通居中或短连接偏侧且航向合格| CLEAR
+    EXITSEARCH -->|窄出口三帧 / 短连接远侧边另需同侧50ms和0.5cm及航向合格| CLEAR
     EXITSEARCH -->|1200ms或12cm到限或短连接空间不足| STOP
     EXITSEARCH --> MIX
     TURN --> CLEAR[原位姿或灰度出口条件 / 公共离口]
@@ -510,7 +522,7 @@ flowchart LR
     COUNT --> PASS[非目标图形无可靠中心出口限16 / 保持入口航向 / 三帧合格出口后PID及原规划]
     GRAY --> PASS
     PASS --> MIX
-    PASS -->|连续窄线出口加50ms与2cm / 位姿不能提前解锁| COUNT
+    PASS -->|位姿过口2cm后保留真实中心走廊 / 当前分支正常确认 / 灰度模式50ms和2cm| COUNT
     PASS --> PASSLOSS[普通直行无出口 / 阶段1500ms或20cm限界]
     PASSLOSS --> NAVRETREAT
     POS --> CLEAR
@@ -545,6 +557,10 @@ flowchart LR
 ```mermaid
 stateDiagram-v2
     [*] --> IMU_INIT
+    note right of IMU_INIT
+        PC13 蓝灯：初始化前熄灭
+        成功常亮 / 失败保持熄灭
+    end note
     IMU_INIT --> IDLE: 成功用 IMU / 失败用编码器
     IDLE --> FOLLOW: 人工 START 且连续有效线
     FOLLOW --> CANDIDATE: 中心历史加分型分支 / 至多3路同侧平滑分支不计数
@@ -574,7 +590,7 @@ stateDiagram-v2
     HEXAGON_EXECUTING --> RECOVERING: 导航阶段超时或错向过转
     HEXAGON_EXECUTING --> STOPPED: 持续失线或硬故障
     FOLLOW --> FOLLOW: 短段转弯启用提前减速则全段限16 / 长段可靠中心线按包络 / 到距等节点
-    FOLLOW --> FOLLOW: 横线保持未走满则冻结灰度PID / 过口返回也不追斜笔画 / 到距不补授权
+    FOLLOW --> FOLLOW: 横线或门禁前四路分支保持 / 走满前冻结灰度PID / 过口返回不追斜笔画
     CANDIDATE --> CANDIDATE: 首横线锁航向里程 / 取消候选只解绑不取消直走
     CLEARING --> CLEARING: 非目标横线保持独立于2cm去重 / 短暂居中不结束保持
     EXECUTING --> EXECUTING: 已授权原横线按首帧航向及里程直走 / 含确认及BRAKING行程 / 后续横线不重算
@@ -589,18 +605,18 @@ stateDiagram-v2
     COMPONENT_HOLD --> CLEARING: 普通离口图形保持耗尽 / 回原控制及原阶段期限
     COMPONENT_HOLD --> RECOVERING: 原动作时限
     EXECUTING --> EXECUTING: 普通动作捕线后失线继续角度控制 / 不以失线成功退出
-    EXECUTING --> EXIT_SEARCH: 位姿普通枢轴满角且旧近角点出口未命中
+    EXECUTING --> EXIT_SEARCH: 普通枢轴满角无出口 / 显式短连接位姿完成但无真实出口
     note right of EXIT_SEARCH
         RouteState仍为EXECUTING且索引不变
         固定出口航向与16轮速上限
         冻结灰度PID并保留短连接投影
     end note
-    EXIT_SEARCH --> CLEARING: 三帧单区至多三路 / 普通位置±2 / 短连接位置±3且航向及几何合格后直接交接
+    EXIT_SEARCH --> CLEARING: 三帧窄出口 / 短连接±3快确认或同侧边50ms和0.5cm / 航向几何合格才交接
     EXIT_SEARCH --> STOPPED: 1200ms或12cm到限 / 短连接空间不足 / 转角或硬故障
     EXECUTING --> CLEARING: 三帧居中窄出口 / STRAIGHT也确认出口 / 自定义角到角后才可完成
     CLEARING --> GAP_HOLD: 普通离口失线朝已确认出口回正 / 原阶段时距界限接管
-    CLEARING --> FOLLOW: 合格出口50 ms与2 cm仅解锁计数 / 保留动作完成后行程及预看包络
-    CLEARING --> CANDIDATE: 已确认转弯出口 / 短中心走廊与新分支联合证据 / 下一项真实候选
+    CLEARING --> FOLLOW: 位姿2cm去重 / 过口保留真实中心历史及当前帧 / 灰度模式50ms和2cm
+    CLEARING --> CANDIDATE: 转弯出口交接 / 或位姿过口2cm及真实中心走廊 / 新分支正常确认
     FOLLOW --> GAP_HOLD: 无线或歧义
     FOLLOW --> REVERSE_PENDING: 轻微反向 / 双轮待机但路径不重置
     REVERSE_PENDING --> FOLLOW: 阈值内恢复 / 未进入STOPPED

@@ -12,12 +12,15 @@ import tempfile
 
 project = Path(sys.argv[1]).resolve().parent.parent
 args = sys.argv[2:]
-if args not in ([], ['--before']):
-    raise SystemExit('usage: sh test/run_transverse_bar_hold_tests.sh [--before]')
-before = bool(args)
+if args not in ([], ['--before'], ['--before-side']):
+    raise SystemExit('usage: sh test/run_transverse_bar_hold_tests.sh [--before|--before-side]')
+before = args == ['--before']
+side_before = args == ['--before-side']
 evidence = project / 'docs/evidence/2026-11-10-transistor-bar-hold'
 route = evidence / 'route-before.c' if before else project / 'src/route.c'
 controller = evidence / 'line-follow-before.c' if before else project / 'src/line_follow.c'
+if side_before:
+    route = project / 'docs/evidence/2026-11-11-two-left-turns/route-before.c'
 for source in (route, controller):
     if not source.is_file():
         raise SystemExit('missing source: ' + str(source))
@@ -29,7 +32,10 @@ cases = ('first_sample', 'early_pass', 'corner_bar_target', 'mid_row_bar_passing
          'heading', 'bound_target', 'fresh_target',
          'repeated_bar', 'cancelled_candidate', 'side_change', 'deadline', 'loss_guard',
          'exclusions', 'restart', 'recovery', 'index_change',
-         'late_bar', 'deadline_completion', 'completed_wait')
+         'late_bar', 'deadline_completion', 'completed_wait',
+         'side_pass', 'side_heading_and_loss', 'field_corner_bar')
+if side_before:
+    cases = ('side_pass', 'side_heading_and_loss', 'field_corner_bar')
 failed = []
 passed = []
 with tempfile.TemporaryDirectory(prefix='car_transverse_bar_hold_') as temp:
