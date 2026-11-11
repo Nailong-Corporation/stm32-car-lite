@@ -27,6 +27,10 @@ sh "$project_dir/test/run_bottom_right_turn_tests.sh"
 sh "$project_dir/test/run_transverse_bar_hold_tests.sh"
 # A passed resistor cannot erase the center history of an adjacent corner.
 sh "$project_dir/test/run_passing_corner_handoff_tests.sh"
+# R17 紧接 (275,0) 的 95 cm 行：枢轴放到几何角点，元件不授权（用户授权特例）。
+sh "$project_dir/test/run_close_resistor_corner_tests.sh"
+# 普通（非短连接）出口搜索的同侧偏边确认。
+sh "$project_dir/test/run_ordinary_exit_edge_tests.sh"
 # Explicit links require a real preceding exit, including bounded same-side edges.
 sh "$project_dir/test/run_two_turn_short_link_tests.sh"
 sh "$project_dir/test/run_short_link_edge_tests.sh"

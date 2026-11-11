@@ -41,19 +41,6 @@ static const RouteStartPose route_scenario_pose={ROUTE_START_X_CM,ROUTE_START_Y_
 #endif
 const RouteStartPose *route_scenario_start_pose(void) { return &route_scenario_pose; }
 
-/* R17 后紧接 (275,0) 左转：只为这条95cm行缩短过口去重。
- * 仍要求真实中心走廊和新的确认分支，不绕过正段距门禁；表值不变。 */
-bool route_scenario_close_corner(const RouteStep *step)
-{
-#if ROUTE_SCHEME_SELECT == 4
-    return step==&route[13];
-#elif ROUTE_SCHEME_SELECT == 1
-    return step==&route[14];
-#else
-    (void)step;return false;
-#endif
-}
-
 const RouteStep route[] = {
 #if (ROUTE_SCHEME_SELECT == 0)
     //{ 1, 50.0f, CUSTOM_TURN,  50,   -90.0f,false ,  100.0f, 0.0f}, /* 调试 0；几何 60 - 5 = 55 cm */
@@ -287,3 +274,24 @@ const RouteStep route[] = {
 };
 
 const size_t route_count = sizeof(route) / sizeof(route[0]);
+
+/* 电阻 R17 紧接 (275,0) 角点的 95 cm 行（用户明确允许的特例）。
+ * 按表内容定位：段长 95、-90°、普通直角直走距离，且前一行是 x=375/350 北上
+ * 的长直段（215/220 cm）。不绑定行号，用户手工改表或增删行也不会失效；
+ * 方案 2/6 里 95 cm 的左转行前面是 185 cm 横段，不会被误判。 */
+bool route_scenario_close_corner(const RouteStep *step)
+{
+#if (ROUTE_SCHEME_SELECT == 1 || ROUTE_SCHEME_SELECT == 4 || \
+     ROUTE_SCHEME_SELECT == 5 || ROUTE_SCHEME_SELECT == 8)
+    for(size_t i=1;i<route_count;++i) {
+        const RouteStep *r=&route[i];
+        float prev=route[i-1].segment_length_cm;
+        if(r->action==CUSTOM_TURN && r->short_link_cm==0.0f &&
+           r->segment_length_cm==95.0f && r->angle_deg==-90.0f &&
+           (prev==215.0f || prev==220.0f) &&
+           fabsf(r->turn_approach_cm-TURN_RIGHT_ANGLE_STRAIGHT_CM)<0.002f)
+            return step==r;
+    }
+#endif
+    (void)step;return false;
+}

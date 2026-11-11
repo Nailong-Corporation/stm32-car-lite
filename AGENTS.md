@@ -1,6 +1,17 @@
 # 项目协作约定
 
-## 2026-11-11 30 cm短连接偶发左转 / 电阻后漏角点 / 索引3三极管保持（最新）
+## 2026-11-11 右上三极管后电阻紧接转角：枢轴改到几何角点（用户授权特例，最新）
+
+- 用户报 `{2,28.0f,CUSTOM_TURN,80,-90.0f,false,95.0f,0.0f,TURN_RIGHT_ANGLE_STRAIGHT_CM}` “在下一个路口才转（过了）”。只读 DAP（受管 openocd→gdb halt→读→resume→detach→关闭，500 kHz）现场：索引 14、`ROUTE_FAILED/EXIT_RECAPTURE`、`clear_progress≈82.8 cm`、搜索已走满 12 cm。未比较 Flash、未复位/烧录/写变量/START，按读取时布局解释。证据 `docs/evidence/2026-11-11-upper-right-transistor/`。
+
+- 根因：电阻端壁与角点的 8 路读数（24 cm 前伸 + 3.85 cm 半跨）在 `turn_approach_cm=9` 下被当成同一个路口，枢轴落在几何角点前 15~28 cm；出弯线与 x=275 平行错开、探头看不到线，只能在下一个路口才转。
+- 修复（仅该行）：新增 `route_scenario_close_corner()`（`include/route.h` 声明，`src/route.c` 弱默认 false，`src/route_table.c` 强定义）。按表内容识别（段长 95、−90°、第 9 列等于普通直角直走距离、前一行 215/220 cm 北上长段），不绑定行号；方案 2/6 同为 95 cm 但前一行是 185 cm，不会误判。授权后继续按入口航向直走「角点里程 − 授权里程」（`begin_action` 里改写 `turn_approach_origin_cm/turn_approach_cm`），段距门禁/计数/转角/速度/第 9 列数值都不改；枢轴落到角点时 24 cm 前伸杆正好压住新线段。生成器 `test/sync_new_track_routes.py` 同步该强定义，`--check` 通过。
+- 同一轮又收到“普通出口偏边搜不到”现场（索引 12，`0x60/+4` 持续 165 ms / 2.59 cm 后仍 `EXIT_RECAPTURE`）：仅普通（非短连接）搜索把原 `250 ms/6 cm` 偏边门限调为 `100 ms/0.5 cm`（`JUNCTION_EXIT_SEARCH_EDGE_STABLE_*`），仍要求单区≤3 路、同侧连续≥3 帧、逐帧与出口轴航向差 ≤`JUNCTION_EXIT_SEARCH_EDGE_HEADING_RAD=0.30`；短连接的 ±3 三帧与 50 ms/0.5 cm 规则不动。真实 128 帧回放从 45293 ms 停车变为 45228 ms 捕获（剩 0.996 cm 预算），后续衬行仍为合成。
+- 验证：`run_close_resistor_corner_tests.sh` 真实表+滤波+控制器，方案 1/4×两极性 ASan/UBSan **64/64 PASS**；`--before`（仅替换本轮归档 `route.c`）**36 PASS/28 FAIL**（角点未授权、仍 9 cm 起转）。`run_ordinary_exit_edge_tests.sh` **46/46 PASS**（真实回放逐帧一致 128 帧）。同轮回归：`transverse_bar_hold` 44、`passing_corner_handoff` 40、`two_turn_short_link` 10、`short_link_edge` 14、`pose_turn_distance`、`pose_node_authorization`、`bottom_right_turn`、`straight_gray_steer`、`pose_exit_search`、`short_link_exit_capture`、`route_capacity` 全 PASS。新脚本已入 `run_host_tests.sh`。
+- `pio run` SUCCESS Flash 55588 B / RAM 11180 B；`git diff --check` 通过。完整主机入口仍停既有 `run_pose_clear_anchor_tests.sh` 的 `controller_row6` 两极性断言（改前源码同失败），不能宣称全绿；未跑到更后面的 HEXAGON 夹具。
+- 边界：**未烧录、未实车复测**。95 cm 行的完整轨迹无法从本次 DAP 重放（它已跑到索引 14），验证为合成输入 + 真实表/滤波/控制器；不能据实车现场判定该行已修好。用户要求“可以当特殊情况处理”，故该特例按表内容匹配，但若以后手工改段长/角度/第 9 列，特例会静默失效（不再生效，回到普通 9 cm 逻辑），需重新核对。外部仿真器本轮未同步。
+
+## 2026-11-11 30 cm短连接偶发左转 / 电阻后漏角点 / 索引3三极管保持
 
 - 用户本轮要求读取DAP且不检查固件完整性；随后连续补充索引3侧面经过三极管偏航、目标三极管右转未执行、短连接再次失败。自定义脚本受管OpenOCD→GDB halt→读RAM及解释表行→resume→detach→关闭；1MHz响应不匹配后500kHz成功。未比较/转储Flash镜像、未复位/烧录/写控制变量/START/操作电机。归档读取时ELF及三个现场，证据 `docs/evidence/2026-11-11-two-left-turns/`。按读取时布局解释自洽，不代表板上二进制一致。
 - 现场1：索引3/FOLLOW/count1，节点进度7.469、mask0x1f→0x0f；进度40.534时LINE_STOP_LOST。新增门禁前至少4路有效分支的SIDE航向保持，按本行turn_approach_cm（19cm）有界冻结灰度PID，跨过口也不追窄斜臂。SIDE不能提前授权；仅同一未中断候选随后见FF可独立锁存FF基准，取消/已通过转PASS，旧图形不借给新目标。正常贴边窄线、原丢线/反馈保护保留。
