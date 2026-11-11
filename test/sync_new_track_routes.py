@@ -61,6 +61,18 @@ static const RouteStartPose route_scenario_pose={ROUTE_START_X_CM,ROUTE_START_Y_
 #endif
 const RouteStartPose *route_scenario_start_pose(void) { return &route_scenario_pose; }
 
+/* R17 后紧接 (275,0) 左转：只缩短该95cm行的过口去重，门禁仍由距离与真实新节点决定。 */
+bool route_scenario_close_corner(const RouteStep *step)
+{
+#if ROUTE_SCHEME_SELECT == 4
+    return step==&route[13];
+#elif ROUTE_SCHEME_SELECT == 1
+    return step==&route[14];
+#else
+    (void)step;return false;
+#endif
+}
+
 const RouteStep route[] = {
 '''
 

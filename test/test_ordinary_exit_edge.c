@@ -342,18 +342,21 @@ static void synthetic_continuation(float capture_d)
     }
     CHECK(car.route.state==ROUTE_EXECUTING && car.route.turn_approaching);
     CHECK(route_current_action(&car.route)==LEFT && car.route.index==13);
-    NEAR(car.route.turn_approach_origin_cm,corner_first,.004f);
-    NEAR(car.route.turn_approach_cm,9,.0001f);
-    while(car.odometry.distance_cm-corner_first<8.8f) {
-        synthetic_tick(0x07);CHECK(car.route.turn_approaching && !car.pid.primed);
+    /* 2026-11-11 special case (user-authorized): this resistor-then-corner row
+     * places the pivot on the geometric corner instead of 9 cm after the
+     * confirmation, so the exit line is not missed. */
+    float corner_cm=car.route.origin_cm+route[13].segment_length_cm+ROUTE_WAYPOINT_MARGIN_CM;
+    NEAR(car.route.turn_approach_origin_cm,car.route.entry_cm,.004f);
+    NEAR(car.route.turn_approach_cm,corner_cm-car.route.entry_cm,.02f);
+    while(car.route.turn_approaching) {
+        synthetic_tick(0x07);CHECK(!car.pid.primed);
     }
-    for(n=0;car.route.turn_approaching && n<10;++n) synthetic_tick(0x07);
-    CHECK(n<10 && !car.route.turn_approaching);
-    float traveled=car.odometry.distance_cm-corner_first;
-    CHECK(traveled>=9 && traveled<9.1f);
+    float traveled=car.odometry.distance_cm-car.route.turn_approach_origin_cm;
+    CHECK(traveled>=car.route.turn_approach_cm-.05f && traveled<car.route.turn_approach_cm+.3f);
+    CHECK(car.odometry.distance_cm-corner_cm>-0.3f && car.odometry.distance_cm-corner_cm<0.3f);
     CHECK(car.left_target_cm_s>=0 && car.left_target_cm_s<car.right_target_cm_s);
-    printf("synthetic row13: early Q16 count1 + symbol count2 passed; fresh corner progress=%.5f "
-        "approach=%.5f left targets=%.3f/%.3f\n",(double)(corner_first-capture_d),
+    printf("synthetic row13: early Q16 + symbol passed; pivot at corner=%.5f "
+        "approach=%.5f left targets=%.3f/%.3f\n",(double)(corner_cm-capture_d),
         (double)traveled,(double)car.left_target_cm_s,(double)car.right_target_cm_s);
 }
 static void synthetic(void)

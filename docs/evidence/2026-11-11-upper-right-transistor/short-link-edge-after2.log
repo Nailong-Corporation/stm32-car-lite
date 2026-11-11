@@ -1,0 +1,24 @@
+short_link_edge route=/Users/zhendong/Documents/PlatformIO/Projects/car_stm32/src/route.c
+All other sources/headers/table=working-tree. No flash comparison.
+BEFORE also predates the no-grey enter_clear guard; all edge cases start in already-authorized search, so that independent difference is bypassed.
+field capture=32938 mask=0xe0 position=5.0 d=1097.59937 remaining=2.44730 heading_error=0.01294
+field 128 frames + synthetic approach=2.46033 targets=0.000/21.700
+synthetic second left exit heading=-3.16773 index=10 TRACKING
+PASS short_link_edge field polarity=0 checks=1517
+PASS short_link_edge mirrors polarity=0 checks=533
+PASS short_link_edge fast polarity=0 checks=65
+PASS short_link_edge interruptions polarity=0 checks=1695
+PASS short_link_edge priority polarity=0 checks=169
+PASS short_link_edge scope polarity=0 checks=202
+PASS short_link_edge minimum polarity=0 checks=201
+field capture=32938 mask=0xe0 position=5.0 d=1097.59937 remaining=2.44730 heading_error=0.01294
+field 128 frames + synthetic approach=2.46033 targets=0.000/21.700
+synthetic second left exit heading=-3.16773 index=10 TRACKING
+PASS short_link_edge field polarity=1 checks=1517
+PASS short_link_edge mirrors polarity=1 checks=533
+PASS short_link_edge fast polarity=1 checks=65
+PASS short_link_edge interruptions polarity=1 checks=1695
+PASS short_link_edge priority polarity=1 checks=169
+PASS short_link_edge scope polarity=1 checks=202
+PASS short_link_edge minimum polarity=1 checks=201
+RESULT PASS=14 FAIL=0

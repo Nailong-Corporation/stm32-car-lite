@@ -374,6 +374,25 @@ static float row_pivot_approach_cm(const RoutePlanner *p)
     float approach=p->steps[p->index].turn_approach_cm;
     return approach>0.0f?approach:TURN_PIVOT_APPROACH_CM;
 }
+/* 特例（用户明确允许）：95 cm 顶边西行、电阻 R17 紧贴 (275,0) 角点。
+ * 现场索引 14：R17 在段距门禁后自己授权，枢轴在角点前约 28 cm 开始（
+ * 19 cm 直走），出弯线与 x=275 平行错开 15~28 cm，8 路杆看不到 → 12 cm
+ * 搜索后 EXIT_RECAPTURE，或等到下一个路口才转（用户描述“过了”）。
+ * 因此本行不再用表内 9 cm：以“几何角点”为目标点，枢轴前的直走距离
+ * = 角点里程 − 授权时的车轴里程，枢轴就停在角点上（出弯后 24 cm 前伸
+ * 杆正好压住新线段）。表值/段距门禁/计数/转角/速度都不改，也不绑定行号。 */
+static bool close_corner_row(const RouteStep *s)
+{
+    return route_scenario_close_corner(s);
+}
+/* 本行从确认点继续直走、把枢轴放到几何角点上。 */
+static float close_corner_approach_cm(const RoutePlanner *p,float d)
+{
+    const RouteStep *s=&p->steps[p->index];
+    if(s->segment_length_cm<=0.0f) return 0.0f;
+    float corner=p->origin_cm+s->segment_length_cm+ROUTE_WAYPOINT_MARGIN_CM;
+    return fmaxf(0.0f,corner-d);
+}
 static void begin_action(RoutePlanner *p,float d,float h,uint32_t now)
 {
     bool configured=p->steps[p->index].turn_approach_cm>0.0f;
@@ -390,6 +409,10 @@ static void begin_action(RoutePlanner *p,float d,float h,uint32_t now)
     p->turn_approach_origin_cm=approach_origin;
     p->turn_approach_cm=fmaxf(0.0f,
         row_pivot_approach_cm(p)-(!configured && p->pose_mode?p->pose_trigger_late_cm:0.0f));
+    if(configured && !p->short_link_active && close_corner_row(&p->steps[p->index])) {
+        p->turn_approach_origin_cm=approach_origin=d;
+        p->turn_approach_cm=close_corner_approach_cm(p,d);
+    }
     /* Explicit distances also apply to non-90 degree custom turns. The
      * approach controller holds the confirmed entry heading across symbols. */
     p->turn_approaching=!p->passing_junction && !route_uses_corner_arc(p) &&
@@ -1145,6 +1168,9 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
         if(p->candidate_count<samples || d-p->entry_cm<distance) return;
         p->last_confirmed_kind=p->candidate_kind;
         if(p->junctions_seen<UINT16_MAX) ++p->junctions_seen; /* Saturate; lock until clearance. */
+        /* 特例（用户明确允许）：本行的枢轴距离已在 begin_action 改为“到几何角点”，
+         * 所以电阻节点授权也无妨——它不会再让枢轴提前停在电阻上。这里保持原判据，
+         * 不额外抑制节点，避免把真实角点也当成通过型丢掉。 */
         p->passing_junction=!route_target_ready(p,d,false) && !bar_marks_corner(p);
         if(p->passing_junction) unbind_bar_hold(p);
         else if(p->bar_hold_state==ROUTE_BAR_HOLD_PENDING && p->bar_hold_index==p->index)
@@ -1391,13 +1417,14 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
             p->bar_hold_origin_cm=d;p->bar_hold_heading_rad=h;p->bar_hold_ms=now;
             p->bar_hold_clear_count=0;p->bar_hold_complete=false;
         }
-        /* The marked R17 -> corner row has a short real center corridor but
-         * the new branch can finish inside the usual 2 cm shield. Only that
-         * table row may unlock on the already-proven corridor itself. */
-        bool close_corner=route_scenario_close_corner(&p->steps[p->index]);
-        float clear_distance=close_corner?JUNCTION_ADJACENT_EXIT_CM:ROUTE_CLEAR_POSE_CM;
-        if(d-p->clear_cm<clear_distance || (branch && !history) ||
-           (close_corner && !history)) return;
+        /* 特例（用户明确允许）：R17 紧接 (275,0) 的 95 cm 行。电阻的 2 cm 离口屏蔽
+         * 正好盖住紧随的真实角点横杠：等屏蔽结束时角点笔画已经消失，只能记到
+         * 下一个路口才转（现场索引 14 的“过了”）。该行在已证实的中心走廊之后
+         * 只要求 0.3 cm 就交回正常候选流程；角点仍须自己完成连续帧/位移确认，
+         * 段距门禁、计数和解口去重其它行均不变。 */
+        bool close_row=close_corner_row(&p->steps[p->index]);
+        float clear_distance=close_row?JUNCTION_ADJACENT_EXIT_CM:ROUTE_CLEAR_POSE_CM;
+        if(d-p->clear_cm<clear_distance || (branch && !history)) return;
         uint32_t center_ms=p->approach_center_ms;float center_cm=p->approach_center_cm;
         if(history && p->bar_hold_state==ROUTE_BAR_HOLD_PASS &&
            (branch || route_target_ready(p,d,false))) p->bar_hold_state=ROUTE_BAR_HOLD_NONE;
