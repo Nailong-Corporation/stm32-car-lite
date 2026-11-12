@@ -70,9 +70,13 @@ const RouteStep route[] = {
 # R17 电阻与 (275,0) 角点间距小于 8 路杆前伸量，旧规则会把两者合成一个路口。
 # 按段长/角度/前一长段定位，不绑定行号或直走距离的具体数值。
 CLOSE_CORNER_FOOTER = '''
-/* 几何枢轴特例：R17 后的 95 cm、紧接的 Q18 45 cm，以及方案 4/8/9 的 Q22 245 cm。
+/* 几何枢轴特例：R17 后的 95 cm、紧接的 Q18 45 cm、随后的 Q16 45 cm 与 Q22 245 cm。
  * 按相邻段内容识别，不绑定索引或正直走距离的具体值。保留前一弯的出口轴位移，
- * 段距门禁与角点前半轮距的枢轴使用同一原点，避免目标图形在门禁前被当作过口。 */
+ * 段距门禁与角点前半轮距的枢轴使用同一原点，避免目标图形在门禁前被当作过口。
+ * 三极管 L 形角点（Q16/Q22 所在顶边）只在车轴快到角点时才能给出中心+分支证据，
+ * 若按“确认点 + 配置直走距离（14 cm）”起转，枢轴中心就落过角点，出弯与目标线
+ * 平行偏开，探头再也压不到线。因此同一链上的角点必须共用“角点前半个轮距”的
+ * 几何规则，与确认时刻无关。方案 1/4/5/8/9 的这四行内容相同，规则一并生效。 */
 bool route_scenario_close_corner(const RouteStep *step)
 {
 #if (ROUTE_SCHEME_SELECT == 1 || ROUTE_SCHEME_SELECT == 4 || \\
@@ -93,7 +97,6 @@ bool route_scenario_close_corner(const RouteStep *step)
                prior->turn_approach_cm>0.0f &&
                (long_leg==215.0f || long_leg==220.0f)) return true;
         }
-#if (ROUTE_SCHEME_SELECT == 4 || ROUTE_SCHEME_SELECT == 8 || ROUTE_SCHEME_SELECT == 9)
         if(i>=2 && r->segment_length_cm==245.0f && prev==45.0f) {
             const RouteStep *prior=&route[i-1];
             if(prior->action==CUSTOM_TURN && prior->angle_deg==-90.0f &&
@@ -101,7 +104,11 @@ bool route_scenario_close_corner(const RouteStep *step)
                prior->turn_approach_cm>0.0f && route[i-2].segment_length_cm==65.0f)
                 return true;
         }
-#endif
+        /* Q16：紧接 Q18(45) 与 65 cm 横段的 45 cm 三极管角点。它若在自己的角点上
+         * 起转，出口就晚半个轮距，245 cm 段的原点整体后移，Q22 枢轴便落到自己
+         * 的角点上而不是角点前半个轮距。 */
+        if(i>=2 && r->segment_length_cm==45.0f && prev==65.0f &&
+           route[i-2].segment_length_cm==45.0f) return true;
     }
 #endif
     (void)step;return false;

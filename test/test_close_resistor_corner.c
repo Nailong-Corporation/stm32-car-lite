@@ -123,18 +123,12 @@ static void table_scope(void)
     table_contract();unsigned marked=0;
     for(size_t i=0;i<route_count;++i) {
         bool yes=route_scenario_close_corner(&route[i]);
-        bool expected=i==ROW || i==ROW+1;
-#if ROUTE_SCHEME_SELECT == 4 || ROUTE_SCHEME_SELECT == 9
-        expected=expected || i==ROW+4; /* Q22: actual 17 in scheme 4, 5 in 9. */
-#endif
+        bool expected=i==ROW || i==ROW+1; /* R17, Q18 */
+        expected=expected || i==ROW+3 || i==ROW+4; /* Q16 (actual 16/4/17), Q22 (17/5/18). */
         CHECK(yes==expected);if(yes) ++marked;
         RouteStep copy=route[i];CHECK(!route_scenario_close_corner(&copy));
     }
-#if ROUTE_SCHEME_SELECT == 1
-    CHECK(marked==2);
-#else
-    CHECK(marked==3);
-#endif
+    CHECK(marked==4);
     CHECK(!route_scenario_close_corner(NULL));
 }
 static void ordinary_copy(void)

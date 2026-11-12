@@ -387,13 +387,29 @@ static bool close_corner_row(const RouteStep *s)
 {
     return route_scenario_close_corner(s);
 }
-/* 单轮枢轴结束时对齐几何出口；迟到授权只把剩余接近距离钳到零。 */
+/* 三极管角点（表内 45/245 cm 且第 9 列为三极管直走距离）再提前
+ * TRANSISTOR_PIVOT_LEAD_CM 起转：实车枢轴中心仍会过三极管中心几厘米。
+ * 95 cm 的 R17 行有自己的授权特例，不在这里改。 */
+static bool transistor_lead_row(const RouteStep *s)
+{
+    if(!s) return false;
+    if(s->segment_length_cm!=45.0f && s->segment_length_cm!=245.0f) return false;
+    return s->turn_approach_cm>=TRANSISTOR_PIVOT_APPROACH_MIN_CM;
+}
+/* 单轮枢轴结束时对齐几何出口；迟到授权只把剩余接近距离钳到零。
+ * 提前量只移动起转点，不改变段距门禁与角点记账（anchor 处加回）。 */
 static float close_corner_approach_cm(const RoutePlanner *p,float d)
 {
     const RouteStep *s=&p->steps[p->index];
     if(s->segment_length_cm<=0.0f) return 0.0f;
     float corner=p->origin_cm+s->segment_length_cm+ROUTE_WAYPOINT_MARGIN_CM;
     float pivot=corner-WHEEL_TRACK_CM*.5f;
+    if(transistor_lead_row(s)) {
+        /* 三极管角点：从实际确认点再走固定几何距离就起转，不受累积里程漂移影响。
+         * 角点估计更早时以角点为准（迟到授权在上面已钳到 0）。 */
+        float node_pivot=d+TRANSISTOR_NODE_APPROACH_MAX_CM-TRANSISTOR_PIVOT_LEAD_CM;
+        if(node_pivot<pivot) pivot=node_pivot;
+    }
     return fmaxf(0.0f,pivot-d);
 }
 static void begin_action(RoutePlanner *p,float d,float h,uint32_t now)
@@ -462,12 +478,17 @@ static void accept_target(RoutePlanner *p,float d,float h,uint32_t now)
 static void anchor_next_segment(RoutePlanner *p,float d,uint32_t now)
 {
     p->next_segment_origin_cm=d;p->next_segment_ms=now;
-    /* Marked rows describe corner-to-corner travel, not travel from a later
-     * exit capture. Retain only measured outgoing-axis progress; the preceding
-     * turn's incoming approach and full arc length are not distance credit. */
+    /* Marked rows描述角点到角点的段距，不从离口确认点量起。只保留实测
+     * 出口轴位移；本行的接近段与整段弧长都不算距离。普通行的原点保持
+     * “离口确认点”语义（用户表按此标定；2026-11-12 改成角点后 R19 这类
+     * 行内装饰件落进门禁窗口，出现提前左转，故回退）。 */
     if(p->close_corner_tracking && p->index+1<p->count &&
        close_corner_row(&p->steps[p->index+1])) {
         p->next_segment_origin_cm-=p->short_link_forward_cm;
+        /* 本行用了三极管提前量就把它加回原点：提前量只移动起转点，
+         * 不改变“角点到角点”的段距记账，否则后续每行都会累计前移。 */
+        if(transistor_lead_row(&p->steps[p->index]))
+            p->next_segment_origin_cm+=TRANSISTOR_PIVOT_LEAD_CM;
         p->close_corner_tracking=false;
     }
     p->next_segment_origin_valid=true;p->search_pending=false;

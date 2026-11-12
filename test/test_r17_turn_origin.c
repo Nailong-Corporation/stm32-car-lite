@@ -153,6 +153,7 @@ static void target(float search,float corner,uint8_t mask,float radius)
     CHECK(f.p.state==ROUTE_CLEARING && f.p.line_exit_confirmed && !f.p.turn_exit_search);
     CHECK(f.p.index==ROW && exit_mask(&f)!=0);
     CHECK(fabsf(lateral)<GRAY_SENSOR_HALF_SPAN_CM);
+    /* 本行是 95 cm 的 R17 特例行，不加三极管提前量。 */
     NEAR(pivot,100-WHEEL_TRACK_CM*.5f,.15f);
     if(fabsf(radius-WHEEL_TRACK_CM*.5f)<.01f) NEAR(lateral,0,.15f);
     printf("PASS R17 origin and physical exit search=%.1f corner=%.1f mask=0x%02x radius=%.4f\n",

@@ -1,0 +1,11 @@
+PASS Q16 pivot centre scheme=1 polarity=0 checks=1738
+PASS Q16 pivot centre scheme=1 polarity=1 checks=1738
+PASS Q16 pivot centre scheme=4 polarity=0 checks=1738
+PASS Q16 pivot centre scheme=4 polarity=1 checks=1738
+PASS Q16 pivot centre scheme=5 polarity=0 checks=1738
+PASS Q16 pivot centre scheme=5 polarity=1 checks=1738
+PASS Q16 pivot centre scheme=8 polarity=0 checks=1738
+PASS Q16 pivot centre scheme=8 polarity=1 checks=1738
+PASS Q16 pivot centre scheme=9 polarity=0 checks=1738
+PASS Q16 pivot centre scheme=9 polarity=1 checks=1738
+RESULT Q16 pivot centre current PASS=10 FAIL=0

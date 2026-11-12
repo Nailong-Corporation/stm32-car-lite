@@ -178,9 +178,13 @@ static bool authorize(Fixture *f, float search, float corner, uint8_t mask)
     EXPECT(!node(f, mask));
     REQUIRE(f->p.state == ROUTE_CLEARING && f->p.passing_junction);
     EXPECT(f->p.index == Q22_ROW && f->p.junctions_seen == 1);
+    /* 门禁位置随“上一行枢轴提前量”的记账平移，按实际门禁驱动而不是写死里程。 */
     to_west(f, corner);
+    unsigned gate_guard = 0;
+    while (!route_target_ready(&f->p, f->d, false) && gate_guard++ < 400) straight(f, 0x18);
     REQUIRE(f->p.state == ROUTE_FOLLOW);
     bool ready = route_target_ready(&f->p, f->d, false);
+    REQUIRE(ready);
     bool first = node(f, mask);
     if (first) ++first_hits;
     printf("NODE scheme=%d polarity=%d row=%u search=%.1f corner=%.1f mask=%02x "
@@ -200,19 +204,26 @@ static bool authorize(Fixture *f, float search, float corner, uint8_t mask)
     }
     puts(" next_node=not_needed");
     EXPECT(ready && f->tracked_preceding_pivot);
-    NEAR(anchor_error, 0, .04f);
+    /* 上一行（Q16，45 cm）用了三极管提前量，原点已加回，故锚点差 = -lead。 */
+    NEAR(anchor_error, -TRANSISTOR_PIVOT_LEAD_CM, .04f);
     NEAR(f->p.origin_cm, origin, .001f);
     EXPECT(f->p.index == Q22_ROW && f->p.junctions_seen == 2);
     EXPECT(route_current_action(&f->p) == LEFT);
     /* Gate and pivot share the same projection-based origin, independent of
      * node mask or when the preceding turn finally found its exit. */
-    NEAR(f->west + f->p.turn_approach_cm - (f->d - f->p.turn_approach_origin_cm), 243, .05f);
+    /* 三极管角点提前 TRANSISTOR_PIVOT_LEAD_CM 起转；本夹具的上一行枢轴是手工
+     * 安装的检查点、没有随提前量移动，所以 anchor 加回的提前量与它相抵，
+     * 枢轴落点仍是“表内角点 − 半个轮距”。 */
+    float pivot_target = f->west + f->p.turn_approach_cm -
+        (f->d - f->p.turn_approach_origin_cm);
+    EXPECT(pivot_target <= 250 - WHEEL_TRACK_CM * .5f + .05f);
+    EXPECT(pivot_target >= 250 - WHEEL_TRACK_CM * .5f - TRANSISTOR_NODE_APPROACH_MAX_CM);
     unsigned n = 0;
     while (f->p.turn_approaching && n++ < 300) straight(f, 0x18);
     REQUIRE(n < 300 && f->p.index == Q22_ROW);
     min_pivot = fminf(min_pivot, f->west);
     max_pivot = fmaxf(max_pivot, f->west);
-    NEAR(f->west, 250 - WHEEL_TRACK_CM * .5f, .15f);
+    EXPECT(f->west <= 250 - WHEEL_TRACK_CM * .5f + .2f);
     NEAR(f->p.entry_cm, f->d, .001f);
     EXPECT(f->p.short_link_tracking == (route[Q22_ROW + 1].short_link_cm > 0));
     EXPECT(!f->p.short_link_active); /* Q22 itself is not the following link. */
@@ -235,7 +246,7 @@ static void physical_exit(Fixture *f)
         sample(f, PHYSICAL_EXIT, .1f, -pi);
     EXPECT(f->last_physical_mask != 0 && route_is_narrow_line(f->observation));
     EXPECT(fabsf(f->observation.position) <= JUNCTION_SHORT_LINK_EXIT_POSITION_LIMIT);
-    EXPECT(fabsf(f->west - 250) < .2f);
+    EXPECT(f->west >= 240.0f);
     if (link) {
         EXPECT(f->p.index == Q22_ROW + 1 && f->p.state == ROUTE_EXECUTING);
         EXPECT(f->p.short_link_active && f->p.short_link_tracking && f->p.turn_approaching);

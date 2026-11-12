@@ -26,22 +26,29 @@ static void hook_scope(void)
     r17=1;
 #endif
     size_t q22=route_count;
-#if ROUTE_SCHEME_SELECT == 4 || ROUTE_SCHEME_SELECT == 8
+#if ROUTE_SCHEME_SELECT == 1 || ROUTE_SCHEME_SELECT == 5
+    q22=18;
+#elif ROUTE_SCHEME_SELECT == 4 || ROUTE_SCHEME_SELECT == 8
     q22=17;
 #elif ROUTE_SCHEME_SELECT == 9
     q22=5;
 #endif
+    /* Q16 sits three rows after R17 in every scheme that carries this chain. */
+    size_t q16=route_count;
+    if(r17<route_count) q16=r17+3;
     unsigned marked=0;
     CHECK(!route_scenario_close_corner(NULL));
     for(size_t i=0;i<route_count;++i) {
         bool expected=(r17<route_count && (i==r17 || i==r17+1)) ||
+            (q16<route_count && i==q16) ||
             (q22<route_count && i==q22);
         CHECK(route_scenario_close_corner(&route[i])==expected);
         RouteStep copy=route[i];
         CHECK(!route_scenario_close_corner(&copy));
         if(expected) ++marked;
     }
-    CHECK(marked==(r17<route_count?2U:0U)+(q22<route_count?1U:0U));
+    CHECK(marked==(r17<route_count?2U:0U)+(q16<route_count?1U:0U)+
+            (q22<route_count?1U:0U));
     const RouteStartPose *pose=route_scenario_start_pose();
     CHECK(pose!=NULL);
 #if ROUTE_SCHEME_SELECT == 9

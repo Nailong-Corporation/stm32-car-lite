@@ -373,6 +373,28 @@
  * 停在出弯线外侧 6.5 cm，24 cm 前伸的探头看不到线 → 盲行、与线平行、丢线停车。
  * 另：旧记录“用户要求检测到路口再走 10 cm”已被用户明确否认，不要再采用 10 cm。 */
 #define TURN_PIVOT_APPROACH_CM         GRAY_FORWARD_OFFSET_CM
+/* 2026-11-12 用户实车要求：三极管角点再提前几厘米起转，让枢轴中心落在角点
+ * （三极管中心），而不是“晚一口”在角点之后。几何枢轴行本来已按“角点前半
+ * 个轮距”起转；本常量把它们再沿入口方向前移这么多，直接抵消实车残余的
+ * 提前/滞后。三极管 V 形斜臂沿导线提前约 3.5~4.9 cm，故取 4 cm 为初值。
+ * 只作用于三极管角点行（表内第 9 列 = TURN_TRANSISTOR_STRAIGHT_CM），
+ * 普通直角行与 R17 95 cm 行不变。0 关闭。 */
+/* 三极管角点的枢轴按“确认点”定位，而不是只靠累积里程的角点估计：
+ * 探头在车轴前 24 cm，8 路杆半跨 3.85 cm，三极管 V 形斜臂沿导线提前约 4 cm，
+ * 因此从确认到起转应为 24 + 3.85 − 7(半个轮距) − 4 ≈ 16.85 cm。累积里程
+ * 每行会有几厘米误差，用固定提前量补偿会“修好这行、弄坏上一行”
+ * （2026-11-12 实车：+6 cm 提前量把 Q18 变成提前转）。 */
+#ifndef TRANSISTOR_NODE_APPROACH_MAX_CM
+#define TRANSISTOR_NODE_APPROACH_MAX_CM 16.85f
+#endif
+/* 保留的微调量：在按确认点定位的基础上再提前/延后（0 = 按上面的几何值）。 */
+#ifndef TRANSISTOR_PIVOT_LEAD_CM
+#define TRANSISTOR_PIVOT_LEAD_CM       0.0f
+#endif
+/* 表内第 9 列达到该值即视为三极管角点（三极管行 = 14 或 19，普通直角 = 9）。 */
+#ifndef TRANSISTOR_PIVOT_APPROACH_MIN_CM
+#define TRANSISTOR_PIVOT_APPROACH_MIN_CM 12.0f
+#endif
 /* 滚动转弯（2026-11-08 原型）：90° 普通转角改为一条与两段相切的圆弧，
  * 内轮不再刹到 0：外轮 v*(1+track/2R)、内轮 v*(1-track/2R)。
  * 出弯切点 X = 角点 + R*出弯方向，出弯控制在到达切点前

@@ -291,7 +291,7 @@ const RouteStep route[] = {
     { 2, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   75.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 9: y80 东至 (245,80)，过 R24 */
     { 1, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 10: x245 北上至 (245,40) */
     { 4, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,  145.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 11: y40 西至 (95,40) */
-    { 1, 28.0f, CUSTOM_TURN,  80,    90.0f,false,   95.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 12: x95 南下至 Q4(95,140) */
+    { 1, 28.0f, CUSTOM_TURN,  80,    90.0f,false,   95.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM + 5.0f}, /* 12: x95 南下至 Q4(95,140) */
     { 1, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 13: y140 西至 (55,140)，左转进入虚线 */
     { 2, 28.0f, CUSTOM_TURN,  80,    90.0f,false,   75.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 14: x55 虚线南下至 (55,220)，过 R26 */
     { 1, 28.0f, CUSTOM_TURN,  80,    90.0f,false,   50.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 15: 底边西至 (0,220) */
@@ -301,9 +301,15 @@ const RouteStep route[] = {
 
 const size_t route_count = sizeof(route) / sizeof(route[0]);
 
-/* 几何枢轴特例：R17 后的 95 cm、紧接的 Q18 45 cm，以及方案 4/8/9 的 Q22 245 cm。
+/* 几何枢轴特例：R17 后的 95 cm、紧接的 Q18 45 cm、随后的 Q16 45 cm 与 Q22 245 cm。
  * 按相邻段内容识别，不绑定索引或正直走距离的具体值。保留前一弯的出口轴位移，
- * 段距门禁与角点前半轮距的枢轴使用同一原点，避免目标图形在门禁前被当作过口。 */
+ * 段距门禁与角点前半轮距的枢轴使用同一原点，避免目标图形在门禁前被当作过口。
+ * 三极管 L 形角点（Q16/Q22 所在顶边）只在车轴快到角点时才能给出中心+分支证据，
+ * 若按“确认点 + 配置直走距离（14 cm）”起转，枢轴中心就落过角点，出弯与目标线
+ * 平行偏开，探头再也压不到线（2026-11-12 实车：Q16 未标记 → Q22 段原点整体后移，
+ * 出弯与 x=95 平行偏开，12 cm 出口搜索耗尽后 EXIT_RECAPTURE）。因此同一链上的
+ * 角点必须共用“角点前半个轮距”的几何规则，与确认时刻无关。
+ * 方案 1/4/5/8/9 的这四行内容相同，规则一并生效。 */
 bool route_scenario_close_corner(const RouteStep *step)
 {
 #if (ROUTE_SCHEME_SELECT == 1 || ROUTE_SCHEME_SELECT == 4 || \
@@ -324,7 +330,6 @@ bool route_scenario_close_corner(const RouteStep *step)
                prior->turn_approach_cm>0.0f &&
                (long_leg==215.0f || long_leg==220.0f)) return true;
         }
-#if (ROUTE_SCHEME_SELECT == 4 || ROUTE_SCHEME_SELECT == 8 || ROUTE_SCHEME_SELECT == 9)
         if(i>=2 && r->segment_length_cm==245.0f && prev==45.0f) {
             const RouteStep *prior=&route[i-1];
             if(prior->action==CUSTOM_TURN && prior->angle_deg==-90.0f &&
@@ -332,8 +337,14 @@ bool route_scenario_close_corner(const RouteStep *step)
                prior->turn_approach_cm>0.0f && route[i-2].segment_length_cm==65.0f)
                 return true;
         }
-#endif
+        /* Q16：紧接 Q18(45) 与 65 cm 横段的 45 cm 三极管角点。它若在自己的角点上
+         * 起转，出口就晚半个轮距，245 cm 段的原点整体后移，Q22 枢轴便落到自己
+         * 的角点上而不是角点前半个轮距，出弯与 x=95 平行偏半个轮距。 */
+        if(i>=2 && r->segment_length_cm==45.0f && prev==65.0f &&
+           route[i-2].segment_length_cm==45.0f) return true;
     }
 #endif
     (void)step;return false;
 }
+
+
