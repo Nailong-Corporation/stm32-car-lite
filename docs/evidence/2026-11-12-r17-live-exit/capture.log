@@ -1,0 +1,27 @@
+main () at src/main.c:214
+214	    for (;;) {
+=== STBY ODR before read ===
+0x40010c0c:	0x00000713
+$1 = LINE_STOPPED
+$2 = LINE_STOP_ROUTE
+$3 = 91312
+[stm32f1x.cpu] halted due to debug-request, current mode: Thread 
+xPSR: 0x91000000 pc: 0x0800d11a msp: 0x20004ed0
+[stm32f1x.cpu] halted due to debug-request, current mode: Thread 
+xPSR: 0x81000000 pc: 0x08005f9e msp: 0x20004f48
+[stm32f1x.cpu] halted due to debug-request, current mode: Thread 
+xPSR: 0x01000000 pc: 0x08001398 msp: 0x20004e80
+[stm32f1x.cpu] halted due to debug-request, current mode: Thread 
+xPSR: 0x81000000 pc: 0x08005f9e msp: 0x20004f48
+[stm32f1x.cpu] halted due to debug-request, current mode: Thread 
+xPSR: 0x81000000 pc: 0x08005f9e msp: 0x20004f48
+[stm32f1x.cpu] halted due to debug-request, current mode: Thread 
+xPSR: 0x21000000 pc: 0x0800d11a msp: 0x20004ea8
+$4 = LINE_IDLE
+$5 = LINE_STOP_ROUTE
+$6 = 0
+0x40010c0c:	0x00000000
+[stm32f1x.cpu] target not halted
+/Users/zhendong/Documents/PlatformIO/Projects/car_stm32/docs/evidence/2026-11-12-r17-live-exit/read.gdb:45: Error in sourced command file:
+Protocol error with Rcmd: D0.
+[Inferior 1 (Remote target) detached]

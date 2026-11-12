@@ -1,0 +1,17 @@
+FAIL target:151: f.p.state==ROUTE_CLEARING && f.p.line_exit_confirmed && !f.p.turn_exit_search
+scheme=1 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=100.0991 lateral=7.0990 mask=0x00 state=2 search=1
+FAIL target:151: f.p.state==ROUTE_CLEARING && f.p.line_exit_confirmed && !f.p.turn_exit_search
+scheme=1 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=100.0991 lateral=7.0990 mask=0x00 state=2 search=1
+FAIL target:151: f.p.state==ROUTE_CLEARING && f.p.line_exit_confirmed && !f.p.turn_exit_search
+scheme=4 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=100.0991 lateral=7.0990 mask=0x00 state=2 search=1
+FAIL target:151: f.p.state==ROUTE_CLEARING && f.p.line_exit_confirmed && !f.p.turn_exit_search
+scheme=4 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=100.0991 lateral=7.0990 mask=0x00 state=2 search=1
+RESULT R17 origin PASS=0 FAIL=4

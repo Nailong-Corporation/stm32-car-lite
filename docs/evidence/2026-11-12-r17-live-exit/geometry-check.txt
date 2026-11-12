@@ -1,0 +1,194 @@
+warning: Couldn't find general-purpose registers in core file.
+warning: Couldn't find general-purpose registers in core file.
+#0  <unavailable> in ?? ()
+$1 = (LineStopSnapshot *) 0x200006b8 <follow+1416>
+$2 = (LineStopSnapshot *) 0x2000297c <g_diagnostics+148>
+$3 = 148
+$4 = 100
+All functions matching regular expression "begin_action":
+
+File src/route.c:
+399:	static void begin_action(RoutePlanner *, float, float, uint32_t);
+Dump of assembler code for function begin_action:
+   0x08008204 <+0>:	stmdb	sp!, {r3, r4, r5, r6, r7, r8, r9, r10, r11, lr}
+   0x08008208 <+4>:	movs	r5, #36	@ 0x24
+   0x0800820a <+6>:	ldr.w	r11, [r0, #144]	@ 0x90
+   0x0800820e <+10>:	mov	r7, r3
+   0x08008210 <+12>:	ldr.w	r3, [r0, #136]	@ 0x88
+   0x08008214 <+16>:	mov	r4, r0
+   0x08008216 <+18>:	mla	r5, r5, r11, r3
+   0x0800821a <+22>:	ldr.w	r8, [r5, #32]
+   0x0800821e <+26>:	mov	r6, r1
+   0x08008220 <+28>:	mov	r0, r8
+   0x08008222 <+30>:	movs	r1, #0
+   0x08008224 <+32>:	mov	r9, r2
+   0x08008226 <+34>:	bl	0x80006e0 <__aeabi_fcmpgt>
+   0x0800822a <+38>:	ldrb.w	r10, [r4, #209]	@ 0xd1
+   0x0800822e <+42>:	cmp	r0, #0
+   0x08008230 <+44>:	beq.w	0x80083ca <begin_action+454>
+   0x08008234 <+48>:	ldrb.w	r3, [r4, #148]	@ 0x94
+   0x08008238 <+52>:	cmp	r3, #7
+   0x0800823a <+54>:	bne.w	0x80083e6 <begin_action+482>
+   0x0800823e <+58>:	ldr.w	r3, [r4, #156]	@ 0x9c
+   0x08008242 <+62>:	ldr.w	r1, [r4, #160]	@ 0xa0
+   0x08008246 <+66>:	ldrb.w	r2, [r4, #196]	@ 0xc4
+   0x0800824a <+70>:	cmp	r2, #3
+   0x0800824c <+72>:	bne.n	0x8008264 <begin_action+96>
+   0x0800824e <+74>:	ldr.w	r2, [r4, #180]	@ 0xb4
+   0x08008252 <+78>:	cmp	r11, r2
+   0x08008254 <+80>:	bne.n	0x8008264 <begin_action+96>
+   0x08008256 <+82>:	cmp.w	r10, #0
+   0x0800825a <+86>:	bne.n	0x8008264 <begin_action+96>
+   0x0800825c <+88>:	ldr.w	r3, [r4, #184]	@ 0xb8
+   0x08008260 <+92>:	ldr.w	r1, [r4, #188]	@ 0xbc
+   0x08008264 <+96>:	movs	r2, #2
+   0x08008266 <+98>:	str.w	r7, [r4, #244]	@ 0xf4
+   0x0800826a <+102>:	strb.w	r2, [r4, #148]	@ 0x94
+   0x0800826e <+106>:	str.w	r6, [r4, #156]	@ 0x9c
+   0x08008272 <+110>:	cmp.w	r10, #0
+   0x08008276 <+114>:	bne.n	0x800827c <begin_action+120>
+   0x08008278 <+116>:	str.w	r1, [r4, #160]	@ 0xa0
+   0x0800827c <+120>:	ldr.w	r2, [r4, #160]	@ 0xa0
+   0x08008280 <+124>:	str.w	r3, [r4, #176]	@ 0xb0
+   0x08008284 <+128>:	str.w	r2, [r4, #172]	@ 0xac
+   0x08008288 <+132>:	movs	r1, #0
+   0x0800828a <+134>:	mov	r0, r8
+   0x0800828c <+136>:	bl	0x80006e0 <__aeabi_fcmpgt>
+   0x08008290 <+140>:	cmp	r0, #0
+   0x08008292 <+142>:	bne.w	0x80083d0 <begin_action+460>
+   0x08008296 <+146>:	ldrb.w	r3, [r4, #436]	@ 0x1b4
+   0x0800829a <+150>:	cmp	r3, #0
+   0x0800829c <+152>:	beq.w	0x80083d6 <begin_action+466>
+   0x080082a0 <+156>:	ldr.w	r1, [r4, #468]	@ 0x1d4
+   0x080082a4 <+160>:	ldr	r0, [pc, #324]	@ (0x80083ec <begin_action+488>)
+   0x080082a6 <+162>:	bl	0x8000154 <__subsf3>
+   0x080082aa <+166>:	mov	r1, r0
+   0x080082ac <+168>:	movs	r0, #0
+   0x080082ae <+170>:	bl	0x800bb1c <fmaxf>
+   0x080082b2 <+174>:	movs	r1, #0
+   0x080082b4 <+176>:	str.w	r0, [r4, #472]	@ 0x1d8
+   0x080082b8 <+180>:	mov	r0, r8
+   0x080082ba <+182>:	bl	0x80006e0 <__aeabi_fcmpgt>
+   0x080082be <+186>:	cbz	r0, 0x8008316 <begin_action+274>
+   0x080082c0 <+188>:	cmp.w	r10, #0
+   0x080082c4 <+192>:	bne.n	0x8008316 <begin_action+274>
+   0x080082c6 <+194>:	mov	r0, r5
+   0x080082c8 <+196>:	bl	0x800b0f0 <route_scenario_close_corner>
+   0x080082cc <+200>:	cbz	r0, 0x8008316 <begin_action+274>
+   0x080082ce <+202>:	movs	r1, #36	@ 0x24
+   0x080082d0 <+204>:	ldr.w	r3, [r4, #144]	@ 0x90
+   0x080082d4 <+208>:	ldr.w	r2, [r4, #136]	@ 0x88
+   0x080082d8 <+212>:	str.w	r6, [r4, #176]	@ 0xb0
+   0x080082dc <+216>:	mla	r3, r1, r3, r2
+   0x080082e0 <+220>:	ldr	r5, [r3, #24]
+   0x080082e2 <+222>:	movs	r1, #0
+   0x080082e4 <+224>:	mov	r0, r5
+   0x080082e6 <+226>:	bl	0x80006b8 <__aeabi_fcmple>
+   0x080082ea <+230>:	cmp	r0, #0
+   0x080082ec <+232>:	bne.n	0x80083da <begin_action+470>
+   0x080082ee <+234>:	ldr.w	r1, [r4, #152]	@ 0x98
+   0x080082f2 <+238>:	mov	r0, r5
+   0x080082f4 <+240>:	bl	0x8000158 <__aeabi_fadd>
+   0x080082f8 <+244>:	ldr	r1, [pc, #244]	@ (0x80083f0 <begin_action+492>)
+   0x080082fa <+246>:	bl	0x8000158 <__aeabi_fadd>
+   0x080082fe <+250>:	ldr	r1, [pc, #244]	@ (0x80083f4 <begin_action+496>)
+   0x08008300 <+252>:	bl	0x8000154 <__subsf3>
+   0x08008304 <+256>:	mov	r1, r6
+   0x08008306 <+258>:	bl	0x8000154 <__subsf3>
+   0x0800830a <+262>:	mov	r1, r0
+   0x0800830c <+264>:	movs	r0, #0
+   0x0800830e <+266>:	bl	0x800bb1c <fmaxf>
+   0x08008312 <+270>:	str.w	r0, [r4, #472]	@ 0x1d8
+   0x08008316 <+274>:	ldrb.w	r10, [r4, #108]	@ 0x6c
+   0x0800831a <+278>:	cmp.w	r10, #0
+   0x0800831e <+282>:	bne.n	0x80083de <begin_action+474>
+   0x08008320 <+284>:	mov	r0, r4
+   0x08008322 <+286>:	bl	0x80081a4 <route_uses_corner_arc>
+   0x08008326 <+290>:	mov	r5, r0
+   0x08008328 <+292>:	cmp	r0, #0
+   0x0800832a <+294>:	bne.n	0x80083de <begin_action+474>
+   0x0800832c <+296>:	movs	r1, #36	@ 0x24
+   0x0800832e <+298>:	ldr.w	r3, [r4, #144]	@ 0x90
+   0x08008332 <+302>:	ldr.w	r2, [r4, #136]	@ 0x88
+   0x08008336 <+306>:	mla	r3, r1, r3, r2
+   0x0800833a <+310>:	ldrb	r3, [r3, #8]
+   0x0800833c <+312>:	cmp	r3, #5
+   0x0800833e <+314>:	beq.n	0x800837a <begin_action+374>
+   0x08008340 <+316>:	mov	r0, r4
+   0x08008342 <+318>:	bl	0x8007f56 <route_current_action>
+   0x08008346 <+322>:	subs	r0, #2
+   0x08008348 <+324>:	uxtb	r0, r0
+   0x0800834a <+326>:	cmp	r0, #1
+   0x0800834c <+328>:	bls.n	0x800837a <begin_action+374>
+   0x0800834e <+330>:	movs	r1, #0
+   0x08008350 <+332>:	mov	r0, r8
+   0x08008352 <+334>:	bl	0x80006e0 <__aeabi_fcmpgt>
+   0x08008356 <+338>:	cmp	r0, #0
+   0x08008358 <+340>:	bne.n	0x80083e2 <begin_action+478>
+   0x0800835a <+342>:	mov	r0, r4
+   0x0800835c <+344>:	bl	0x8008160 <route_turn_target_rad>
+   0x08008360 <+348>:	ldr	r1, [pc, #148]	@ (0x80083f8 <begin_action+500>)
+   0x08008362 <+350>:	bic.w	r0, r0, #2147483648	@ 0x80000000
+   0x08008366 <+354>:	bl	0x8000154 <__subsf3>
+   0x0800836a <+358>:	ldr	r1, [pc, #144]	@ (0x80083fc <begin_action+504>)
+   0x0800836c <+360>:	bic.w	r0, r0, #2147483648	@ 0x80000000
+   0x08008370 <+364>:	bl	0x80006a4 <__aeabi_fcmplt>
+   0x08008374 <+368>:	adds	r5, r0, #0
+   0x08008376 <+370>:	it	ne
+   0x08008378 <+372>:	movne	r5, #1
+   0x0800837a <+374>:	mov	r1, r7
+   0x0800837c <+376>:	strb.w	r5, [r4, #199]	@ 0xc7
+   0x08008380 <+380>:	mov	r0, r4
+   0x08008382 <+382>:	bl	0x8007598 <reset_evidence>
+   0x08008386 <+386>:	movs	r3, #0
+   0x08008388 <+388>:	movs	r1, #36	@ 0x24
+   0x0800838a <+390>:	strb.w	r3, [r4, #281]	@ 0x119
+   0x0800838e <+394>:	ldr.w	r2, [r4, #136]	@ 0x88
+   0x08008392 <+398>:	ldr.w	r3, [r4, #144]	@ 0x90
+   0x08008396 <+402>:	str.w	r7, [r4, #340]	@ 0x154
+   0x0800839a <+406>:	mla	r3, r1, r3, r2
+   0x0800839e <+410>:	ldrb	r3, [r3, #8]
+   0x080083a0 <+412>:	cmp	r3, #5
+   0x080083a2 <+414>:	bne.n	0x80083c6 <begin_action+450>
+   0x080083a4 <+416>:	ldrb.w	r1, [r4, #108]	@ 0x6c
+   0x080083a8 <+420>:	cbnz	r1, 0x80083c6 <begin_action+450>
+   0x080083aa <+422>:	movs	r2, #88	@ 0x58
+   0x080083ac <+424>:	mov	r0, r4
+   0x080083ae <+426>:	bl	0x800ba0a <memset>
+   0x080083b2 <+430>:	movs	r3, #1
+   0x080083b4 <+432>:	strd	r7, r7, [r4, #4]
+   0x080083b8 <+436>:	strb	r3, [r4, #0]
+   0x080083ba <+438>:	str	r7, [r4, #12]
+   0x080083bc <+440>:	str	r6, [r4, #24]
+   0x080083be <+442>:	str	r6, [r4, #28]
+   0x080083c0 <+444>:	str	r6, [r4, #32]
+   0x080083c2 <+446>:	str.w	r9, [r4, #40]	@ 0x28
+   0x080083c6 <+450>:	ldmia.w	sp!, {r3, r4, r5, r6, r7, r8, r9, r10, r11, pc}
+   0x080083ca <+454>:	mov	r1, r9
+   0x080083cc <+456>:	mov	r3, r6
+   0x080083ce <+458>:	b.n	0x8008264 <begin_action+96>
+   0x080083d0 <+460>:	mov	r0, r8
+   0x080083d2 <+462>:	movs	r1, #0
+   0x080083d4 <+464>:	b.n	0x80082a6 <begin_action+162>
+   0x080083d6 <+466>:	ldr	r0, [pc, #20]	@ (0x80083ec <begin_action+488>)
+   0x080083d8 <+468>:	b.n	0x80083d2 <begin_action+462>
+   0x080083da <+470>:	movs	r0, #0
+   0x080083dc <+472>:	b.n	0x8008312 <begin_action+270>
+   0x080083de <+474>:	movs	r5, #0
+   0x080083e0 <+476>:	b.n	0x800837a <begin_action+374>
+   0x080083e2 <+478>:	movs	r5, #1
+   0x080083e4 <+480>:	b.n	0x800837a <begin_action+374>
+   0x080083e6 <+482>:	mov	r3, r6
+   0x080083e8 <+484>:	mov	r1, r9
+   0x080083ea <+486>:	b.n	0x8008246 <begin_action+66>
+   0x080083ec <+488>:	movs	r0, r0
+   0x080083ee <+490>:	rors	r0, r0
+   0x080083f0 <+492>:	movs	r0, r0
+   0x080083f2 <+494>:	lsls	r0, r4
+   0x080083f4 <+496>:	movs	r0, r0
+   0x080083f6 <+498>:	lsrs	r0, r4
+   0x080083f8 <+500>:	lsrs	r3, r3, #31
+   0x080083fa <+502>:	subs	r7, #201	@ 0xc9
+   0x080083fc <+504>:			@ <UNDEFINED> instruction: 0xb717
+   0x080083fe <+506>:	subs	r0, #209	@ 0xd1
+End of assembler dump.

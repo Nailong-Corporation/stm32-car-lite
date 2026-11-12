@@ -1,5 +1,46 @@
 # 项目协作约定
 
+## 2026-11-12 PC13 蓝灯：运行期每秒复查陀螺仪，异常闪烁（最新）
+
+- 用户要求：原来灯只在上电/复位时反映陀螺仪初始化结果，之后不再管；现改为**每秒检查一次陀螺仪状态，异常则 PC13 蓝灯闪烁**。本轮只改状态灯/时基/文档/回归，未访问硬件、未烧录。
+- 语义：初始化前熄灭；初始化成功常亮、失败**立即闪烁**（取代旧的“失败保持熄灭”）。运行期每秒复查一次：控制器仍在用 IMU 航向=常亮；初始化失败或已降级到编码器航向（`heading_source==HEADING_ENCODER`）=闪烁（250 ms 亮 / 250 ms 灭，约 2 Hz）。
+- 判据不用逐帧 `imu_valid`/`imu_sample_state`：1 kHz 采样 vs 200 Hz 控制的正常 `STALE` 相位竞争会让灯持续乱闪；也不新增阈值，直接复用控制器既有降级结果，`gyro_ok = imu.ready && heading_source==HEADING_IMU`。
+- 中断使用：`src/stm32f1xx_it.c` 的 `SysTick_Handler()` 增加 `status_led_tick()`，1 ms 计数、每 1000 ms 置一次复查标志；**中断里不读 I2C、不驱动 GPIO**（ISR 里做阻塞 I2C 会吃掉 5 ms 控制预算，也会与主循环事务互撞）。判定与闪烁相位在控制循环末尾 `status_led_update(now_ms, gyro_ok)` 非阻塞执行。
+- 参数：`include/board_config.h` 新增 `STATUS_LED_BLINK_HALF_PERIOD_MS=250`、`STATUS_LED_HEALTH_PERIOD_MS=1000`（可 `-D` 覆盖，含 >=1 编译期检查）；`MPU6050_ENABLED=0` 时不调用更新、灯保持熄灭。控制律/阈值/路径表/IMU 降级规则/`ControlDiagnostics` 布局均未改（`main.c` 只加一处调用）。
+- 回归：重写 `test/test_status_led.c`（两极性 × ASan/UBSan）：复位态不亮、输出模式前已预置灭灯电平且速度为 LOW、初始化期间熄灭、成功常亮、**999 tick 内的坏帧不闪**（每秒才锁存）、第 1000 tick 后按 250 ms 相位确认真闪烁、恢复健康回常亮、初始化失败即闪烁而非长灭。`sh test/run_status_led_tests.sh` PASS；`pio run` SUCCESS Flash **56284 B** / RAM **11260 B**（+184 B / +36 B）；`git diff --check` 通过。完整 `run_host_tests.sh` 仍停在**既有** `run_pose_clear_anchor_tests.sh` 的 `controller_row6:403`（两极性），不能宣称全绿。
+- 边界：未烧录、未实车确认核心板 PC13 极性/闪烁观感；“异常”只覆盖初始化失败与航向已降级，不报告单帧 I2C 抖动、`STALE` 或俯仰锁存；闪烁相位按 `HAL_GetTick()` 取、控制循环每 5 ms 执行一次，边沿误差 ≤5 ms。若现场需要“降级前预警”（连续 I2C 失败帧数），另立判据，不要在中断里加 I2C。证据 `docs/evidence/2026-11-12-status-led-runtime/`。
+
+## 2026-11-12 R17 后 95 cm 行晚一口：保留前一弯的出口方向位移（最新）
+
+- 用户明确本次是**95 cm 行**（第一次 R17 后在 (275,0) 左转），保留中间四步绕行。上一轮仅使 `route_scenario_close_corner()` 不依赖 9 cm 后用户反馈无效；不能继续把该匹配修复当成实车已解决。
+- 新回归补齐此前遗漏的前一弯：95 cm 表来自两个角点间 100−5，但旧 `anchor_next_segment` 在前一弯出口确认后才起算，丢掉枢轴/搜索已向西走的位移。合成 7 cm 半径枢轴 + 6 cm 搜索，出口累计向西13.4 cm；旧代码目标角点 `gate_ready=0/CLEARING/passing/count2`，下一个节点才 `EXECUTING/count3`。这是软件可复现缺口，未取得本次实车快照，不能认定现场唯一根因。
+- 修复仅该特例：`start_pivot_tracking()` 在前一弯接近段结束时启用 `close_corner_tracking`，复用 short-link 投影字段累计真实出口轴位移，出口确认用 `d-forward` 建立下一段原点，门禁和 `origin+95+5` 枢轴同基准。没有把前一弯接近段/整个弧长作为位移补偿；普通其它行仍用完成点原点，显式短连接保留独立标记/保护。START、软恢复清 tracking。新 bool 利用 padding，pio RAM11224B未增；历史诊断仍用读取时ELF。
+- 保留本轮早先修复：特例匹配取消“第九列必须9cm”，改为正值、非arc，其余95/−90/前一段215或220条件保留；该行 `bar_marks_corner()` 不走全排提前授权，R17距离未达标仍通过。方案4用户14/19cm、其余手工表值/四步绕行/速度/全局前瞻/控制律未改。生成器只改函数模板，未运行生成，不改外部仿真器。
+- `run_r17_turn_origin_tests.sh` 新增并入host：真实方案1/4×极性，0/6/10cm搜索×部分/全排×边/中心共48条合成轨迹PASS（4构建），另验证tracking活动时START/实际动作超时后的恢复/近waypoint提前交棒；`--before` 使用本次原点修正前归档 `route-before-origin.c` 4构建均复现漏首口、下口授权。`run_close_resistor_corner_tests.sh` 扩为当前表+9/14/19cm参数矩阵256/256PASS；`--before-match` 两文件原样还原，106PASS/150FAIL。`test_ordinary_exit_edge.c` 同步去掉过期9cm硬编码，保留原始现场回放数据，合成保持距离按当前配置验证。
+- 最终8组关联脚本（passing_corner_handoff、transverse_bar_hold、pose_node_authorization、pose_turn_distance、straight_gray_steer、short_link_exit_capture、two_turn_short_link、pose_exit_search）PASS。完整host本轮535行含PASS后停**既有**`pose_clear_anchor/controller_row6:403`两极性失败，不宣称全绿。`pio run`SUCCESS Flash56100B/RAM11224B，diff检查通过。证据 `docs/evidence/2026-11-12-r17-corner-match/`。
+- **未读取硬件、未烧录、未实车复测**。新测试从前一弯已授权接近检查点开始，不是整圈/本次现场重放；修正假设前一枢轴横向锚定正确，不能解决打滑、尺度错误或上游真实偏移。真实95行若仍漏转，需下一次现场区分本行FOLLOW/候选与已EXECUTING接近，不能继续凭“晚一口”扩大全局门禁或改成计数优先。
+
+## 2026-11-12 issue #10：MPU6050 运行期采样改成一次 15 字节连读（dev 分支）
+
+- 用户要求在 dev 修复 GitHub issue #10。仅改固件驱动与主机回归，未访问硬件、未烧录、未操作电机。
+- 根因：`src/mpu6050.c` 在**同一个 5 ms 控制周期**里做两次阻塞 I²C 事务（`INT_STATUS` 1 字节 + `ACCEL_XOUT_H` 14 字节；俯仰关闭时是 `INT_STATUS` + `GYRO_ZOUT` 2 字节）。运行期超时 `MPU6050_I2C_TIMEOUT_MS=2`，最坏 2×2=4 ms 已逼近 `CONTROL_PERIOD_MS=5`，`timing_guard` 连续 2 周期超预算/单次 10 ms 即锁存 `LINE_STOP_FAULT`（START 之后只能复位）。
+- 修改：`INT_STATUS(0x3A)` 与 `ACCEL_XOUT_H(0x3B)` 相邻且地址自动递增，改为每周期**一次** `runtime_read(INT_STATUS, burst, 15)`：`burst[0]&0x01` 判 `DATA_RDY`，`burst[1..14]` 为载荷；俯仰开/关两个分支都从这次连读取陀螺 Z（`MPU_BURST_GYRO_Z_OFFSET=13`），不再单独读 `0x47`。新增 `MPU_BURST_ACCEL_OFFSET/MPU_BURST_GYRO_Z_OFFSET/MPU_RUNTIME_BURST_LEN=15` 与编译期布局断言（`signed_word()` 越界编译器不报）。`signed_word()` 从 `#if MPU6050_PITCH_STOP_ENABLED` 提出共用。**保留** 2 ms 超时、`MPU6050_RUNTIME_READ_RETRIES` 首帧重试、`INT16_MIN/MAX`、角速度上限、`isfinite`、俯仰保护、STALE 停摆升级全部语义。初始化路径（0x3A 状态、0x47 两字节、0x3B 重力基线）未改，那是待机下 25 ms 事务。
+- 回归：`test/test_mpu6050.c` 的 fake I²C 在 `runtime_phase` 下断死 `reg==0x3AU && count==15U`（拆回多次读直接失败），新增 `update_one_burst()` 断言每次 `mpu6050_update()` 恰好 1 次读事务，末尾断言事务数==周期数且 `update_retry_count==0`。`test/test_imu_sample_stability.c` 同步新事务模型（失败+同周期重试由 3 次改为 2 次事务）。
+- 验证：`test_mpu6050.c` 俯仰 1/0 两构建 ASan/UBSan PASS（含每周期 1 次事务断言）；`run_imu_sample_stability_tests.sh` 两构建各 4 组 PASS；`test_imu_heading.c` PASS；`sh test/run_host_tests.sh` 286 行 PASS 后仍停**既有**红测 `run_pose_clear_anchor_tests.sh` 的 `controller_row6:403`（该夹具不链接 `mpu6050.c`，改不到），不能宣称完整主机全绿。`pio run` SUCCESS Flash **55936 B**（issue #9 后为 55988 B，−52 B）/ RAM **11224 B**（不变）；`git diff --check` 通过。证据 `docs/evidence/2026-11-12-imu-single-burst/`（含主机、定向、pio 日志）。
+- README 顺带更正一处过期描述：`## IMU、异常处理与调度` 里“运行缺 DATA_RDY…拒绝样本并锁定降级编码器”已被 issue #9 取代，现按“无新样本=STALE、连续 100 ms 才升级；I²C 连续 3 帧才降级”表述，并补上“每周期一次 15 字节连读”。
+- 边界：**未在真实硬件上测量事务耗时分布、未烧录、未实车复测**。最坏阻塞 4 ms→2 ms 只覆盖单次事务超时；若 `task_duration_us` 仍超预算，按 `imu_retry_count/imu_fault_count` 判断是重试还是别的阻塞源，**不要放宽 `timing_guard`**。`STALE` 帧现在也会多读 14 字节（400 kHz 约 0.3 ms），换的是“每周期只有一次可能超时的事务”。未改 `Mpu6050` 布局；外部仿真器不含 MPU 驱动，未同步。
+
+## 2026-11-12 issue #9：IMU 无新样本不再永久降级编码器（dev 分支）
+
+- 用户要求在 dev 修复 GitHub issue #9。已在 `dev`（与 `main` 同基点 2e751de）实施，仅改固件与主机回归，未访问硬件、未烧录、未操作电机。
+- 根因：`src/mpu6050.c` 旧实现把“本轮 DATA_RDY 未置位（1 kHz 采样 vs 200 Hz 控制的正常相位竞争）”和“I²C/数据失效”都返回 `false`；`src/main.c` 原样作为 `imu_valid`；`src/line_follow.c` 对第一帧 false 就永久锁定 `HEADING_ENCODER`。永久锁定是用户 2026-10-30 明示授权，缺陷只在“把无更新误判成无效”。
+- 修改：驱动新增 `Mpu6050Sample {OK,STALE,FAULT_I2C,FAULT_DATA}` 与 `mpu6050_update_sample()`（`mpu6050_update()` 保留为仅 OK=true 的兼容包装）。`STALE` 输出上一帧航向、不降级；连续 100 ms 无新样本升级为数据失效（停摆）。运行期 I²C 读取有界重试 1 次，**只在故障链第一帧**重试（持续超时退化为每周期一次 2 ms，不叠加阻塞 5 ms 周期）。控制器新增 `HeadingSample` 与 `line_follow_update_heading_sample()`；旧 bool 接口保留并等价于 `FAULT_DATA`（既有 105 处夹具的“首个无效航向立即降级”不变）。I²C 失败须连续 `MPU6050_HEADING_FAULT_FRAMES=3` 帧才降级（新 `HEADING_FALLBACK_I2C`）；数据非法（NaN/越界角速度/俯仰保护）仍立即降级；`STALE` 不计失败也不清零失败链；无上一帧可用航向时立即降级；降级后不自动恢复。`main.c` 改用采样接口并发布 `imu_sample_state/imu_fault_streak/imu_ok_count/imu_stale_count/imu_fault_count/imu_retry_count`；`imu_ready` 仍表示“本帧拿到新样本”。
+- 新阈值在 `include/motion_config.h`：`MPU6050_RUNTIME_READ_RETRIES=1`、`MPU6050_HEADING_FAULT_FRAMES=3`、`MPU6050_STALE_TIMEOUT_MS=100`，均为未实车标定初值。
+- 回归：新增 `test/test_imu_sample_stability.c` + `run_imu_sample_stability_tests.sh`，已入 `run_host_tests.sh`（放在既有红测之前），ASan/UBSan、俯仰开关 1/0 两构建各 4 组全 PASS；覆盖单帧无 DRDY、单次 I2C 失败重试恢复、持续失败首帧 2 次/后续 1 次、连续 3 帧降级、失败与 STALE 交替仍降级、数据非法立即降级、100 ms 停摆升级、降级后不恢复、无历史航向立即降级。证据 `docs/evidence/2026-11-12-imu-sample-stability/`（含回归日志）。
+- 回归：`test_mpu6050.c`、`test_imu_heading.c`、`run_straight_gray_steer_tests.sh`(11486)、`run_encoder_heading_scale_tests.sh`(18103)、`run_pose_turn_distance_tests.sh`(4×3794) 全 PASS。`sh test/run_host_tests.sh` 到新套件为 PASS 后仍停既有 `run_pose_clear_anchor_tests.sh` 的 `controller_row6:403`（两极性，改前同样失败），不能宣称完整主机全绿。
+- `pio run`（clean 后重编）SUCCESS，Flash 55988 B / RAM 11224 B（+44 B），仅有 Cube HAL 既有 unused-parameter 警告；`git diff --check` 通过。README 的 IMU 降级/诊断小节已同步 tri-state 语义与新的 reason=3。
+- 边界：**未烧录、未实车复测**。若现场仍出现 `HEADING_FALLBACK_I2C`，先读 `imu_fault_count/imu_retry_count/task_duration_us` 再决定调整 1 次/3 帧/100 ms，不要回退成“无新样本即降级”。`Mpu6050`/`LineFollow`/`ControlDiagnostics` 新增字段，旧 DAP 现场必须用读取时 ELF。外部仿真器没有 MPU 驱动，本轮未同步。
+
 ## 2026-11-11 右上三极管后电阻紧接转角：枢轴改到几何角点（用户授权特例，最新）
 
 - 用户报 `{2,28.0f,CUSTOM_TURN,80,-90.0f,false,95.0f,0.0f,TURN_RIGHT_ANGLE_STRAIGHT_CM}` “在下一个路口才转（过了）”。只读 DAP（受管 openocd→gdb halt→读→resume→detach→关闭，500 kHz）现场：索引 14、`ROUTE_FAILED/EXIT_RECAPTURE`、`clear_progress≈82.8 cm`、搜索已走满 12 cm。未比较 Flash、未复位/烧录/写变量/START，按读取时布局解释。证据 `docs/evidence/2026-11-11-upper-right-transistor/`。

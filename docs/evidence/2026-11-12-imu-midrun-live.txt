@@ -1,0 +1,85 @@
+main () at src/main.c:213
+213	    for (;;) {
+=== run state ===
+$1 = 34407
+$2 = 173419
+$3 = LINE_STOPPED
+$4 = LINE_STOP_ROUTE
+$5 = LINE_START_ACCEPTED
+$6 = 1
+$7 = ROUTE_FAILED
+$8 = ROUTE_FAILURE_EXIT_RECAPTURE
+$9 = 13
+$10 = 2
+$11 = 127.197144
+$12 = 1551.07983
+=== heading sources ===
+$13 = -11.2640972
+$14 = HEADING_IMU
+$15 = HEADING_FALLBACK_NONE
+$16 = 0
+$17 = HEADING_IMU
+$18 = HEADING_FALLBACK_NONE
+$19 = 0
+$20 = 0.00355451298
+$21 = -11.2605429
+$22 = true
+$23 = 0 '\000'
+$24 = 0 '\000'
+$25 = -11.2640972
+$26 = true
+=== imu driver state ===
+$27 = true
+$28 = 0 '\000'
+$29 = 104 'h'
+$30 = -11.2605429
+$31 = 2
+$32 = 1
+$33 = 17
+$34 = 14
+$35 = 0 '\000'
+$36 = 0 '\000'
+$37 = 34407
+$38 = 0
+$39 = 0
+$40 = 0
+$41 = 0
+$42 = 0
+$43 = 0
+$44 = 104 'h'
+$45 = 1
+$46 = 3 '\003'
+=== published diagnostics ===
+$47 = true
+$48 = true
+$49 = 0 '\000'
+$50 = 0 '\000'
+$51 = 34407
+$52 = 0
+$53 = 0
+$54 = 0
+$55 = 2
+$56 = 0
+$57 = 0
+=== safety / timing ===
+$58 = 0.117696285
+$59 = 0
+$60 = false
+$61 = true
+$62 = 0.117696285
+$63 = false
+$64 = 0
+$65 = true
+$66 = 1025
+$67 = 5413
+$68 = 0
+=== line follow / lane ===
+$69 = LINE_STOPPED
+$70 = 0
+$71 = 255 '\377'
+$72 = 0 '\000'
+$73 = 0
+$74 = {left = 0, right = 0, enabled = false}
+=== compact imu struct (raw bytes) ===
+$75 = {i2c = {Instance = 0x40005400, Init = {ClockSpeed = 400000, DutyCycle = 0, OwnAddress1 = 0, AddressingMode = 16384, DualAddressMode = 0, OwnAddress2 = 0, GeneralCallMode = 0, NoStretchMode = 0}, pBuffPtr = 0x20004f1f " \001", XferSize = 0, XferCount = 0, XferOptions = 4294901760, PreviousState = 0, hdmatx = 0x0, hdmarx = 0x0, Lock = HAL_UNLOCKED, State = HAL_I2C_STATE_READY, Mode = HAL_I2C_MODE_NONE, ErrorCode = 0, Devaddress = 0, Memaddress = 0, MemaddSize = 0, EventCount = 0}, gyro_z_bias_lsb = 1, gyro_z_calibration_span_lsb = 17, heading_rad = -11.2605429, accel_x_baseline_g = 0.0102539062, accel_x_cm_s2 = -13.4121094, accel_baseline_valid = true, accel_valid = true, gyro_z_raw = 2, address_7bit = 104 'h', init_failure_stage = 0 '\000', pitch_guard = {primed = true, tripped = false, can_restart = true, x_g = -0.00235722377, y_g = 0.0795985833, z_g = -1.14475548, pitch_deg = 0.117696285, above_threshold_s = 0}, ready = true, gyro_z_calibration_central_span_lsb = 14, calibration_attempts = 4, init_attempts = 1, bus_recovery_count = 1, last_i2c_status = 0, last_i2c_error = 0, last_who_am_i = 104 'h', bus_line_mask = 3 '\003', update_result = 0 '\000', update_fail_streak = 0 '\000', update_ok_count = 34407, update_stale_count = 0, update_fault_count = 0, update_retry_count = 0, update_stale_s = 0}
+[Inferior 1 (Remote target) detached]

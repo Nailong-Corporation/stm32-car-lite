@@ -1,0 +1,95 @@
+transverse_bar_hold mode=working-tree
+/Users/zhendong/Documents/PlatformIO/Projects/car_stm32/src/route.c sha256=74fed6b22bee3f48986d85bcf632f01315d5e343036d5ba9743f13a21e052fbd
+/Users/zhendong/Documents/PlatformIO/Projects/car_stm32/src/line_follow.c sha256=79b0b4acdf9624518e36ec84e23cc25e87e2ed91a97f74de1aaddc7351b0c313
+Headers and remaining dependencies are from the working tree.
+BUILD polarity=0
+RUN polarity=0 case=first_sample
+PASS transverse_bar_hold: first_sample polarity=0 checks=19920
+RUN polarity=0 case=early_pass
+PASS transverse_bar_hold: early_pass polarity=0 checks=28008
+RUN polarity=0 case=corner_bar_target
+PASS transverse_bar_hold: corner_bar_target polarity=0 checks=12663
+RUN polarity=0 case=mid_row_bar_passing
+PASS transverse_bar_hold: mid_row_bar_passing polarity=0 checks=12097
+RUN polarity=0 case=heading
+PASS transverse_bar_hold: heading polarity=0 checks=23318
+RUN polarity=0 case=bound_target
+PASS transverse_bar_hold: bound_target polarity=0 checks=30306
+RUN polarity=0 case=fresh_target
+PASS transverse_bar_hold: fresh_target polarity=0 checks=15758
+RUN polarity=0 case=repeated_bar
+PASS transverse_bar_hold: repeated_bar polarity=0 checks=13506
+RUN polarity=0 case=cancelled_candidate
+PASS transverse_bar_hold: cancelled_candidate polarity=0 checks=10231
+RUN polarity=0 case=side_change
+PASS transverse_bar_hold: side_change polarity=0 checks=11948
+RUN polarity=0 case=deadline
+PASS transverse_bar_hold: deadline polarity=0 checks=12344
+RUN polarity=0 case=loss_guard
+PASS transverse_bar_hold: loss_guard polarity=0 checks=12739
+RUN polarity=0 case=exclusions
+PASS transverse_bar_hold: exclusions polarity=0 checks=31218
+RUN polarity=0 case=restart
+PASS transverse_bar_hold: restart polarity=0 checks=8783
+RUN polarity=0 case=recovery
+PASS transverse_bar_hold: recovery polarity=0 checks=8785
+RUN polarity=0 case=index_change
+PASS transverse_bar_hold: index_change polarity=0 checks=8976
+RUN polarity=0 case=late_bar
+PASS transverse_bar_hold: late_bar polarity=0 checks=26818
+RUN polarity=0 case=deadline_completion
+PASS transverse_bar_hold: deadline_completion polarity=0 checks=445
+RUN polarity=0 case=completed_wait
+PASS transverse_bar_hold: completed_wait polarity=0 checks=1054
+RUN polarity=0 case=side_pass
+PASS transverse_bar_hold: side_pass polarity=0 checks=12698
+RUN polarity=0 case=side_heading_and_loss
+PASS transverse_bar_hold: side_heading_and_loss polarity=0 checks=1082
+RUN polarity=0 case=field_corner_bar
+PASS transverse_bar_hold: field_corner_bar polarity=0 checks=390
+BUILD polarity=1
+RUN polarity=1 case=first_sample
+PASS transverse_bar_hold: first_sample polarity=1 checks=19920
+RUN polarity=1 case=early_pass
+PASS transverse_bar_hold: early_pass polarity=1 checks=28008
+RUN polarity=1 case=corner_bar_target
+PASS transverse_bar_hold: corner_bar_target polarity=1 checks=12663
+RUN polarity=1 case=mid_row_bar_passing
+PASS transverse_bar_hold: mid_row_bar_passing polarity=1 checks=12097
+RUN polarity=1 case=heading
+PASS transverse_bar_hold: heading polarity=1 checks=23318
+RUN polarity=1 case=bound_target
+PASS transverse_bar_hold: bound_target polarity=1 checks=30306
+RUN polarity=1 case=fresh_target
+PASS transverse_bar_hold: fresh_target polarity=1 checks=15758
+RUN polarity=1 case=repeated_bar
+PASS transverse_bar_hold: repeated_bar polarity=1 checks=13506
+RUN polarity=1 case=cancelled_candidate
+PASS transverse_bar_hold: cancelled_candidate polarity=1 checks=10231
+RUN polarity=1 case=side_change
+PASS transverse_bar_hold: side_change polarity=1 checks=11948
+RUN polarity=1 case=deadline
+PASS transverse_bar_hold: deadline polarity=1 checks=12344
+RUN polarity=1 case=loss_guard
+PASS transverse_bar_hold: loss_guard polarity=1 checks=12739
+RUN polarity=1 case=exclusions
+PASS transverse_bar_hold: exclusions polarity=1 checks=31218
+RUN polarity=1 case=restart
+PASS transverse_bar_hold: restart polarity=1 checks=8783
+RUN polarity=1 case=recovery
+PASS transverse_bar_hold: recovery polarity=1 checks=8785
+RUN polarity=1 case=index_change
+PASS transverse_bar_hold: index_change polarity=1 checks=8976
+RUN polarity=1 case=late_bar
+PASS transverse_bar_hold: late_bar polarity=1 checks=26818
+RUN polarity=1 case=deadline_completion
+PASS transverse_bar_hold: deadline_completion polarity=1 checks=445
+RUN polarity=1 case=completed_wait
+PASS transverse_bar_hold: completed_wait polarity=1 checks=1054
+RUN polarity=1 case=side_pass
+PASS transverse_bar_hold: side_pass polarity=1 checks=12698
+RUN polarity=1 case=side_heading_and_loss
+PASS transverse_bar_hold: side_heading_and_loss polarity=1 checks=1082
+RUN polarity=1 case=field_corner_bar
+PASS transverse_bar_hold: field_corner_bar polarity=1 checks=390
+RESULT: PASS=44 FAIL=0

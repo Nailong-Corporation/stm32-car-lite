@@ -13,6 +13,8 @@ static unsigned samples, scenario;
 static unsigned probe_reads, delayed_ms;
 static unsigned deinit_count, write_failures;
 static bool runtime_phase;
+/* issue #10：运行期每个控制周期只允许一次 I2C 读事务（15 字节连读）。 */
+static unsigned runtime_read_transactions;
 static bool bus_unlocked;
 static unsigned bus_sequence, recovery_clocks;
 static int16_t stationary_raw = -5;
@@ -57,6 +59,17 @@ HAL_StatusTypeDef HAL_I2C_Mem_Read(I2C_HandleTypeDef *i2c, uint16_t address, uin
     (void)i2c; (void)address; (void)size;
     assert(timeout == (runtime_phase ? MPU6050_I2C_TIMEOUT_MS : MPU6050_INIT_I2C_TIMEOUT_MS));
     memset(data, 0, count);
+    if (runtime_phase) {
+        /* issue #10：一个控制周期只允许一次读事务，且必须是
+         * INT_STATUS(0x3A) 起的 15 字节连读，不能拆回多次读。 */
+        assert(reg == 0x3AU && count == 15U);
+        ++runtime_read_transactions;
+        data[0] = scenario == 3 ? 0U : 1U;
+        data[5] = 0x40U; /* ACCEL_ZOUT_H：1 g，供俯仰/纵向加速度使用。 */
+        data[13] = (uint8_t)((uint16_t)stationary_raw >> 8);
+        data[14] = (uint8_t)stationary_raw;
+        return HAL_OK;
+    }
     if (reg == 0x75U) {
         assert(delayed_ms >= MPU6050_POWER_SETTLE_MS);
         ++probe_reads;
@@ -90,6 +103,18 @@ HAL_StatusTypeDef HAL_I2C_Mem_Read(I2C_HandleTypeDef *i2c, uint16_t address, uin
     return HAL_OK;
 }
 
+/* issue #10：每个控制周期只允许一次 I2C 读事务（15 字节连读）。
+ * 这里同时统计调用次数，末尾断言“事务数 == 周期数”，防止又拆回多次读。 */
+static unsigned update_calls;
+static bool update_one_burst(Mpu6050 *imu, float *heading)
+{
+    const unsigned before = runtime_read_transactions;
+    const bool ok = mpu6050_update(imu, .005f, heading);
+    ++update_calls;
+    assert(runtime_read_transactions - before == 1U);
+    return ok;
+}
+
 int main(void)
 {
     Mpu6050 imu;
@@ -101,7 +126,7 @@ int main(void)
     assert(imu.accel_baseline_valid && fabsf(imu.accel_x_baseline_g)<.001f);
     runtime_phase=true;
     float accel_heading=0;
-    assert(mpu6050_update(&imu,.005f,&accel_heading));
+    assert(update_one_burst(&imu,&accel_heading));
     assert(imu.accel_valid && fabsf(imu.accel_x_cm_s2)<.01f);
     runtime_phase=false;
 #endif
@@ -204,7 +229,7 @@ int main(void)
     OdometryCalibration geometry = {LEFT_WHEEL_DIAMETER_CM,RIGHT_WHEEL_DIAMETER_CM,1560,1560,WHEEL_TRACK_CM,-1,1,true};
     line_follow_init(&follow,geometry,steps,1,NULL,NULL);
     for (unsigned i = 0; i < LINE_CONFIRM_SAMPLES; ++i) {
-        assert(mpu6050_update(&imu,.005f,&heading));
+        assert(update_one_burst(&imu,&heading));
         line_follow_update_heading(&follow,gray_classify(0x18,true,0),
             (EncoderCounts){30000,30000},(i+1U)*5U,.005f,
             i == LINE_CONFIRM_SAMPLES-1U,true,heading);
@@ -212,24 +237,27 @@ int main(void)
     assert(follow.state == LINE_TRACKING && follow.start_result == LINE_START_ACCEPTED);
     assert(follow.command.enabled);
     for (unsigned i = 0; i < 2000; ++i)
-        assert(mpu6050_update(&imu, .005f, &heading));
+        assert(update_one_burst(&imu, &heading));
     assert(fabsf(heading) < .00001f); /* No phantom 59.5 deg/s while stationary. */
     stationary_raw = 1635; /* Bias -5 + 100 deg/s for 0.9 seconds. */
     for (unsigned i = 0; i < 180; ++i)
-        assert(mpu6050_update(&imu, .005f, &heading));
+        assert(update_one_burst(&imu, &heading));
     assert(fabsf(heading - MPU6050_YAW_SIGN * 1.5707963f) < .0001f);
     float saved_heading=heading;
     stationary_raw=INT16_MAX;
-    assert(!mpu6050_update(&imu,.005f,&heading) && heading==saved_heading);
+    assert(!update_one_burst(&imu,&heading) && heading==saved_heading);
     stationary_raw=20000;
-    assert(!mpu6050_update(&imu,.005f,&heading) && heading==saved_heading);
+    assert(!update_one_burst(&imu,&heading) && heading==saved_heading);
     scenario = 3;
-    assert(!mpu6050_update(&imu, .005f, &heading));
+    assert(!update_one_burst(&imu, &heading));
     line_follow_update_heading(&follow,gray_classify(0x18,true,0),
         (EncoderCounts){30000,30000},20,.005f,false,false,heading);
     assert(follow.command.enabled && follow.heading_source==HEADING_ENCODER &&
            follow.heading_fallback_reason==HEADING_FALLBACK_DATA);
     assert(fabsf(follow.odometry.heading_rad)<.00001f);
-    puts("PASS: MPU stationary median calibration and movement rejection; centered-line button START accepted; spike rejection; probe/bus faults; stationary/90deg integration");
+    /* 每个运行期周期恰好一次读事务；本夹具没有 I2C 失败，因此不应有重试。 */
+    assert(runtime_read_transactions == update_calls);
+    assert(imu.update_retry_count == 0U);
+    puts("PASS: MPU stationary median calibration and movement rejection; centered-line button START accepted; spike rejection; probe/bus faults; stationary/90deg integration; one I2C burst per control cycle");
     return 0;
 }

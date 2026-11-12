@@ -151,11 +151,13 @@ const RouteStep route[] = {
     { 2, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   90, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM + 5.0f}, /* 11: x345 南下至 (345,220)；几何 55 - 5 = 50 cm */
     { 1, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   25.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 12: 底边东至 (375,220)，左转北上；几何 30 - 5 = 25 cm */
     { 5, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,  215.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 13: x375 北上至 (375,0)，过 R12/R15/y110/y50；几何 220 - 5 = 215 cm */
-    { 2, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   95.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 14: 顶边西至 (275,0)，过 Q16/R17；几何 100 - 5 = 95 cm */
-    { 1, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   45.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM + 5.0f}, /* 15: x275 南下至 Q18(275,50)；几何 50 - 5 = 45 cm */
+
+    { 2, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   95.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 14: 顶边西至 (275,0)，过 Q16/R17；几何 100 - 5 = 95 cm */
+    { 1, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   45.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 15: x275 南下至 Q18(275,50)；几何 50 - 5 = 45 cm */
     { 2, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   65.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 16: y50 东至 (345,50)，过 R19；几何 70 - 5 = 65 cm */
     { 1, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   45.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 17: x345 北上至 Q16(345,0)；几何 50 - 5 = 45 cm */
     { 7, 28.0f, CUSTOM_TURN,  160,   -90.0f,false,  245.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 18: 顶边西至 Q22(95,0)，过 R17/x275/x245/R20/R21；几何 250 - 5 = 245 cm */
+
     { 1, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 19: x95 南下至 (95,40)；几何 40 - 5 = 35 cm */
     { 2, 28.0f, CUSTOM_TURN,  80,    90.0f,false,   65.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 20: y40 东至 (165,40)，过 R23；几何 70 - 5 = 65 cm */
     { 1, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 21: x165 南下至 (165,80)；几何 40 - 5 = 35 cm */
@@ -276,8 +278,8 @@ const RouteStep route[] = {
 const size_t route_count = sizeof(route) / sizeof(route[0]);
 
 /* 电阻 R17 紧接 (275,0) 角点的 95 cm 行（用户明确允许的特例）。
- * 按表内容定位：段长 95、-90°、普通直角直走距离，且前一行是 x=375/350 北上
- * 的长直段（215/220 cm）。不绑定行号，用户手工改表或增删行也不会失效；
+ * 按表内容定位：段长 95、-90°、非圆弧且配置正直走距离，前一行是 x=375/350
+ * 北上的长直段（215/220 cm）。不绑定行号，也不依赖直走距离恰好是 9 cm；
  * 方案 2/6 里 95 cm 的左转行前面是 185 cm 横段，不会被误判。 */
 bool route_scenario_close_corner(const RouteStep *step)
 {
@@ -286,10 +288,10 @@ bool route_scenario_close_corner(const RouteStep *step)
     for(size_t i=1;i<route_count;++i) {
         const RouteStep *r=&route[i];
         float prev=route[i-1].segment_length_cm;
-        if(r->action==CUSTOM_TURN && r->short_link_cm==0.0f &&
+        if(r->action==CUSTOM_TURN && !r->corner_arc_enabled && r->short_link_cm==0.0f &&
            r->segment_length_cm==95.0f && r->angle_deg==-90.0f &&
            (prev==215.0f || prev==220.0f) &&
-           fabsf(r->turn_approach_cm-TURN_RIGHT_ANGLE_STRAIGHT_CM)<0.002f)
+           r->turn_approach_cm>0.0f)
             return step==r;
     }
 #endif

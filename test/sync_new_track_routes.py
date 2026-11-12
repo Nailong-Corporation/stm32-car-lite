@@ -66,11 +66,11 @@ const RouteStep route[] = {
 
 # Printed-元件紧接转角特例（用户 2026-11-11 明确授权）：顶边西行 95 cm 行，
 # R17 电阻与 (275,0) 角点间距小于 8 路杆前伸量，旧规则会把两者合成一个路口。
-# 定位完全按表内容（段长/角度/普通直走距离），不绑定行号。
+# 按段长/角度/前一长段定位，不绑定行号或直走距离的具体数值。
 CLOSE_CORNER_FOOTER = '''
 /* 电阻 R17 紧接 (275,0) 角点的 95 cm 行（用户明确允许的特例）。
- * 按表内容定位：段长 95、-90°、普通直角直走距离，且前一行是 x=375/350 北上
- * 的长直段（215/220 cm）。不绑定行号，用户手工改表或增删行也不会失效；
+ * 按表内容定位：段长 95、-90°、非圆弧且配置正直走距离，前一行是 x=375/350
+ * 北上的长直段（215/220 cm）。不绑定行号，也不依赖直走距离恰好是 9 cm；
  * 方案 2/6 里 95 cm 的左转行前面是 185 cm 横段，不会被误判。 */
 bool route_scenario_close_corner(const RouteStep *step)
 {
@@ -79,10 +79,10 @@ bool route_scenario_close_corner(const RouteStep *step)
     for(size_t i=1;i<route_count;++i) {
         const RouteStep *r=&route[i];
         float prev=route[i-1].segment_length_cm;
-        if(r->action==CUSTOM_TURN && r->short_link_cm==0.0f &&
+        if(r->action==CUSTOM_TURN && !r->corner_arc_enabled && r->short_link_cm==0.0f &&
            r->segment_length_cm==95.0f && r->angle_deg==-90.0f &&
            (prev==215.0f || prev==220.0f) &&
-           fabsf(r->turn_approach_cm-TURN_RIGHT_ANGLE_STRAIGHT_CM)<0.002f)
+           r->turn_approach_cm>0.0f)
             return step==r;
     }
 #endif

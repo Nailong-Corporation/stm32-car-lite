@@ -391,10 +391,10 @@ static LINE_FOLLOW_MAYBE_UNUSED inline bool gray_plausible(LineFollow *f,GrayObs
 
 static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, EncoderCounts counts,
                         uint32_t now_ms, float dt, bool start_request,
-                        bool imu_valid, float imu_heading_rad)
+                        HeadingSample imu_sample, float imu_heading_rad)
 {
 #if !MPU6050_ENABLED
-    (void)imu_valid;
+    (void)imu_sample;
     (void)imu_heading_rad;
 #endif
     f->sample_ms = now_ms;
@@ -422,10 +422,37 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         return;
     }
 #if MPU6050_ENABLED
-    if (f->heading_source == HEADING_IMU && (!imu_valid || !isfinite(imu_heading_rad))) {
-        f->heading_source = HEADING_ENCODER;
-        f->heading_fallback_reason = f->odometry.primed ? HEADING_FALLBACK_DATA : HEADING_FALLBACK_STARTUP;
-        f->heading_fallback_ms = now_ms;
+    /* issue #9：区分“本轮没有新样本”和“数据不可信”。
+     * - STALE：1 kHz 传感器 / 200 Hz 控制下的正常相位竞争，保持上一帧航向；
+     * - I2C 故障：先保持上一帧航向，连续 MPU6050_HEADING_FAULT_FRAMES 帧才降级；
+     * - 数据非法（NaN/越界角速度/俯仰保护）：立即降级，与既有授权规则一致。 */
+    HeadingSample sample = imu_sample;
+    if (sample == HEADING_SAMPLE_OK && !isfinite(imu_heading_rad))
+        sample = HEADING_SAMPLE_FAULT_DATA;
+    float imu_heading_used = imu_heading_rad;
+    if (f->heading_source == HEADING_IMU) {
+        f->imu_sample_state = (uint8_t)sample;
+        if (sample == HEADING_SAMPLE_OK) {
+            f->imu_heading_last_rad = imu_heading_rad;
+            f->imu_heading_last_valid = true;
+            f->imu_fault_streak = 0;
+        } else if (sample == HEADING_SAMPLE_STALE) {
+            /* 无新样本不是失效，但也不是“IMU 已恢复”的证据：不清零失败链，
+             * 避免故障与无新样本交替时永远达不到连续确认帧数。 */
+            if (f->imu_heading_last_valid) imu_heading_used = f->imu_heading_last_rad;
+        } else {
+            if (f->imu_fault_streak < UINT8_MAX) ++f->imu_fault_streak;
+            if (f->imu_heading_last_valid) imu_heading_used = f->imu_heading_last_rad;
+            /* 没有可保持的上一帧航向时无法继续用 IMU，立即降级。 */
+            uint8_t needed = (sample == HEADING_SAMPLE_FAULT_I2C && f->imu_heading_last_valid) ?
+                             (uint8_t)MPU6050_HEADING_FAULT_FRAMES : 1U;
+            if (f->imu_fault_streak >= needed) {
+                f->heading_source = HEADING_ENCODER;
+                f->heading_fallback_reason = !f->odometry.primed ? HEADING_FALLBACK_STARTUP :
+                    (sample == HEADING_SAMPLE_FAULT_I2C ? HEADING_FALLBACK_I2C : HEADING_FALLBACK_DATA);
+                f->heading_fallback_ms = now_ms;
+            }
+        }
     }
 #endif
     float previous_heading=f->odometry.heading_rad;
@@ -433,7 +460,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
     if (!odometry_update_with_heading(&f->odometry, counts, dt,
 #if MPU6050_ENABLED
                                       f->heading_source == HEADING_IMU,
-                                      imu_heading_rad - f->imu_heading_offset_rad
+                                      imu_heading_used - f->imu_heading_offset_rad
 #else
                                       false, 0.0f
 #endif
@@ -470,8 +497,9 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
          * 位姿触发在 d≈0 立刻接受动作 —— 现场表现就是一按 START 就左转、不先直行。
          * 这里在每次 START 重新对齐：航向零点取当前 IMU 读数，里程位姿清零。 */
 #if MPU6050_ENABLED
-        f->imu_heading_offset_rad = (f->heading_source == HEADING_IMU && imu_valid &&
-                                     isfinite(imu_heading_rad)) ? imu_heading_rad : 0.0f;
+        f->imu_heading_offset_rad = (f->heading_source == HEADING_IMU &&
+                                     (sample == HEADING_SAMPLE_OK || sample == HEADING_SAMPLE_STALE) &&
+                                     isfinite(imu_heading_used)) ? imu_heading_used : 0.0f;
 #else
         f->imu_heading_offset_rad = 0.0f;
 #endif
@@ -1236,11 +1264,20 @@ void line_follow_update_heading(LineFollow *f, GrayObservation obs, EncoderCount
                         uint32_t now_ms, float dt, bool start_request,
                         bool imu_valid, float imu_heading_rad)
 {
+    /* 兼容旧夹具：false 表示“数据不可信”，沿用既有立即降级语义。 */
+    line_follow_update_heading_sample(f,obs,counts,now_ms,dt,start_request,
+        imu_valid ? HEADING_SAMPLE_OK : HEADING_SAMPLE_FAULT_DATA,imu_heading_rad);
+}
+
+void line_follow_update_heading_sample(LineFollow *f, GrayObservation obs, EncoderCounts counts,
+                        uint32_t now_ms, float dt, bool start_request,
+                        HeadingSample imu_sample, float imu_heading_rad)
+{
 #if PRESET_ROUTE_ENABLED
     LineState previous=f->state;
     RouteState before=f->route.state;
 #endif
-    line_follow_update_heading_impl(f,obs,counts,now_ms,dt,start_request,imu_valid,imu_heading_rad);
+    line_follow_update_heading_impl(f,obs,counts,now_ms,dt,start_request,imu_sample,imu_heading_rad);
 #if PRESET_ROUTE_ENABLED
     /* Include the stopping frame, then preserve evidence while stopped/idle.
      * START clears the ring only after the normal acceptance gates succeed. */

@@ -13,7 +13,9 @@ typedef struct {
     int cruise_speed;        /* cm/s, not PWM. */
     float angle_deg;         /* CUSTOM_TURN / HEXAGON: clockwise positive, unwrapped. */
     bool corner_arc_enabled;
-    float segment_length_cm; /* START / previous action completion -> target; 0 means unknown. */
+    /* START / previous completion -> target; R17 scenario retains preceding
+     * pivot's outgoing projection in the origin. 0 means unknown. */
+    float segment_length_cm;
     float short_link_cm;     /* Explicit full corner-to-corner geometry, 0 disables; 20..40 cm. */
     /* 转弯前保持入口航向的直走总距离（cm），含候选确认和入口减速行程。
      * 配置正值的普通行遇全排横线，从首个滤波横线帧起锁航向；无横线则从路口确认起算。
@@ -115,6 +117,9 @@ typedef struct {
     uint32_t turn_rewind_ms; /* Continuous near-target loss before one bounded rewind. */
     /* Position relative to the preceding pivot, integrated in its outgoing axis. */
     bool short_link_tracking, short_link_active;
+    /* R17's 95 cm row reuses the pivot projection below to retain outgoing
+     * travel before exit capture. Mutually exclusive with short-link tracking. */
+    bool close_corner_tracking;
     float short_link_heading, short_link_forward_cm, short_link_lateral_cm;
     float short_link_pivot_lead_cm; /* Prior pivot's measured lateral footprint, at least half-track. */
     float short_link_last_cm, short_link_last_heading;

@@ -269,7 +269,9 @@ static void controller_init(void)
     CHECK(car.start_result==LINE_START_ACCEPTED);
     CHECK(route_count==29 && route[12].segment_length_cm==215);
     CHECK(route[13].junction_count==2 && route[13].segment_length_cm==95);
-    CHECK(route[13].angle_deg==-90 && route[13].turn_approach_cm==9);
+    /* Search is restored from a recorded checkpoint below; its preceding
+     * approach distance may be tuned in the live table. */
+    CHECK(route[13].angle_deg==-90 && route[13].turn_approach_cm>0);
     CHECK(route[13].short_link_cm==0 && !route[13].corner_arc_enabled);
 }
 static void synthetic_tick(uint8_t mask)
@@ -318,7 +320,7 @@ static void synthetic_continuation(float capture_d)
     }
     CHECK(first>0 && car.route.junctions_seen==1);
     CHECK(route_bar_hold_active(&car.route,car.odometry.distance_cm));
-    while(car.odometry.distance_cm-first<8.8f) {
+    while(car.odometry.distance_cm-first<route[13].turn_approach_cm-.2f) {
         synthetic_tick(0x07);
         CHECK(car.route.index==13 && !car.route.turn_approaching);
         CHECK(route_bar_hold_active(&car.route,car.odometry.distance_cm) && !car.pid.primed);

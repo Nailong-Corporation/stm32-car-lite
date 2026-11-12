@@ -36,10 +36,22 @@
 #define ENCODER_RIGHT_PORT GPIOB
 #define ENCODER_RIGHT_A_PIN GPIO_PIN_6
 #define ENCODER_RIGHT_B_PIN GPIO_PIN_7
-/* PC13 状态灯（核心板蓝灯）：上电/复位后等待 MPU6050 初始化，成功常亮、
- * 失败保持熄灭，不参与控制，也不随运行期 IMU 降级变化。 */
+/* PC13 状态灯（核心板蓝灯）：只报告 MPU6050 健康状态，不参与控制。
+ * 上电/复位后先熄灭，初始化成功常亮、失败开始闪烁；运行期每秒复查一次，
+ * 陀螺仪异常（初始化失败或已降级到编码器航向）时闪烁。 */
 #define STATUS_LED_PORT GPIOC
 #define STATUS_LED_PIN GPIO_PIN_13
+/* 闪烁节奏：半周期 250 ms（约 2 Hz）；运行期健康复查周期 1000 ms。
+ * 两者都只是指示灯参数，不进入任何控制律，可用 -D 覆盖。 */
+#ifndef STATUS_LED_BLINK_HALF_PERIOD_MS
+#define STATUS_LED_BLINK_HALF_PERIOD_MS 250U
+#endif
+#ifndef STATUS_LED_HEALTH_PERIOD_MS
+#define STATUS_LED_HEALTH_PERIOD_MS 1000U
+#endif
+#if STATUS_LED_BLINK_HALF_PERIOD_MS < 1 || STATUS_LED_HEALTH_PERIOD_MS < 1
+#error "STATUS_LED_BLINK_HALF_PERIOD_MS and STATUS_LED_HEALTH_PERIOD_MS must be >= 1"
+#endif
 /* 核心板 PC13 LED 一般经限流电阻接 3.3 V、低电平点亮，故默认低有效；
  * 若实物为高电平点亮，设为 0（也可用 -D STATUS_LED_ACTIVE_LOW=0 覆盖）。
  * PC13 驱动能力约 3 mA 且 GPIO 速度上限 2 MHz，仅可直驱指示灯。 */

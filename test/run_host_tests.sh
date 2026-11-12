@@ -18,6 +18,9 @@ run_optional() {
 sh "$project_dir/test/run_timing_guard_tests.sh"
 # 2026-11-11: PC13 blue LED reports the power-on gyro init result (steady on on success).
 sh "$project_dir/test/run_status_led_tests.sh"
+# issue #9: “无新样本”不是 IMU 失效。DATA_RDY 单帧缺失/单次 I2C 失败保持 IMU；
+# 连续 N 帧 I2C 失败才降级，数据非法仍立即降级且不自动恢复。
+sh "$project_dir/test/run_imu_sample_stability_tests.sh"
 # 2026-11-08 field fix: on pose-mode straights the grey position PID owns the
 # steering (the gyro/pose only damps yaw and holds through grey loss).
 sh "$project_dir/test/run_straight_gray_steer_tests.sh"
@@ -29,6 +32,8 @@ sh "$project_dir/test/run_transverse_bar_hold_tests.sh"
 sh "$project_dir/test/run_passing_corner_handoff_tests.sh"
 # R17 紧接 (275,0) 的 95 cm 行：枢轴放到几何角点，元件不授权（用户授权特例）。
 sh "$project_dir/test/run_close_resistor_corner_tests.sh"
+# R17 的 95 cm 行须保留前一弯枢轴/搜索的出口方向位移。
+sh "$project_dir/test/run_r17_turn_origin_tests.sh"
 # 普通（非短连接）出口搜索的同侧偏边确认。
 sh "$project_dir/test/run_ordinary_exit_edge_tests.sh"
 # Explicit links require a real preceding exit, including bounded same-side edges.

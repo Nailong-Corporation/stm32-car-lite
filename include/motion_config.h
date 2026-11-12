@@ -62,6 +62,29 @@
 #define MPU6050_CALIBRATION_ATTEMPTS   5U /* 质量不合格时重采独立窗口，持续异常仍拒绝。 */
 #define MPU6050_I2C_TIMEOUT_MS         2U
 #define MPU6050_INIT_I2C_TIMEOUT_MS   25U /* 电机待机时允许更长初始化事务，运行期仍 2 ms。 */
+/* 运行期采样稳定性（issue #9）：1 kHz 陀螺输出 vs 200 Hz 控制周期，DATA_RDY
+ * 偶尔尚未置位属于正常采样相位竞争，不是 IMU 失效——保持上一帧航向、不降级。
+ * I2C 单次失败先在本周期重试；仍失败时须连续 MPU6050_HEADING_FAULT_FRAMES
+ * 帧才锁定编码器（数据非法/越界仍立即降级）。连续无新样本超过
+ * MPU6050_STALE_TIMEOUT_MS 视为传感器停摆，按数据失效处理。
+ * 重试只在故障链第一帧执行，持续硬件超时不会每周期叠加 2 ms 阻塞。 */
+#define MPU6050_RUNTIME_READ_RETRIES     1U
+#define MPU6050_HEADING_FAULT_FRAMES     3U
+#define MPU6050_STALE_TIMEOUT_MS       100U
+/* 2026-11-12 运行期 IMU 自恢复：降级只应是“短暂不可用”，不能整轮失聪。
+ * 降级后每 MPU6050_RECOVERY_PROBE_INTERVAL_FRAMES 个控制周期探测一次
+ * （1 次事务，不在每周期叠加 2 ms 阻塞）；连续 MPU6050_RECOVERY_CONFIRM_PROBES
+ * 次拿到新样本才切回 IMU，并把航向零点重锚到当前里程航向，角度不跳变。 */
+#define MPU6050_RECOVERY_PROBE_INTERVAL_FRAMES 4U
+#define MPU6050_RECOVERY_CONFIRM_PROBES        3U
+/* 连续 25 ms（200 Hz × 5 帧）没有任何可用新样本、但 I2C 事务本身成功时，
+ * 传感器可能掉电/复位后进入 sleep 或量程配置丢失。每次控制周期只写一个寄存器，
+ * 有界重配（唤醒 + DLPF + 采样率 + 量程），不会在单周期叠加多个 2 ms 超时。 */
+#define MPU6050_STALL_RECONFIG_FRAMES          5U
+#define MPU6050_RECONFIG_COOLDOWN_FRAMES      20U
+/* HAL 超时后 I2C 外设可能停在 BUSY/异常状态：故障链第一帧做一次无延时
+ * DeInit/Init（不碰 GPIO、不做 9 clock 总线恢复，那需要 HAL_Delay）。 */
+#define MPU6050_RUNTIME_BUS_RESET_ENABLED      1U
 
 /* MPU6050 俯仰防拿起保护：默认开启，只有 MPU6050_ENABLED=1 时生效。
  * 通过加速度计重力方向计算车体前后俯仰角的绝对值，超过 40° 连续
