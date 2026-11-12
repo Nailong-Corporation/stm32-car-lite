@@ -1,5 +1,15 @@
 # 项目协作约定
 
+## 2026-11-12 虚线整行固定航向 + Q4 参数共用（最新）
+
+- 用户要求虚线段从转弯后一直保持位姿直行到末端路口；95 cm/+90° Q4 行原 `TURN_TRANSISTOR_STRAIGHT_CM+3` 要提前2cm，修改参数无变化。
+- 虚线根因：旧 `!dashed_hold` 仅覆盖 FOLLOW 位姿分支，入口 CLEARING 等仍能走灰度PID；FOLLOW 内又通过 pose_cross 改目标方向。`src/line_follow.c` 新增统一分支：入口转弯确认出口后的CLEARING、虚线行FOLLOW/CANDIDATE/非目标CLEARING均固定出口轴/本行线段轴，冻结PID，不追短划/横偏，仅航向反馈及角速度阻尼。保留真实转弯/BRAKING/整行时距保护。
+- `route.c` 仅虚线行至少6路横杠不要求近期窄线历史（长空白后不可能有），仍须连续采样/位移/距离门禁；孤立不计数、早节点只通过。仅撤去任一修复的临时负对照均断言失败。
+- 参数调查：95/+90行未命中几何特例，原算法17/15cm对照已证明起转差约2cm；不能说发现了算法覆盖缺陷。工作期间当前默认已由9变4（助手未改选择），+3原只在9而4对应行用14，编辑未编入表可导致无变化，但未读板不能确定实车版本。方案4/9 Q4现共用顶部 `TURN_Q4_STRAIGHT_CM=(TURN_TRANSISTOR_STRAIGHT_CM+1)`=15cm，较用户17cm提前2cm。保留当前默认4；后续调共享宏。其它几何特例不改。
+- 新回归 `run_scheme9_q4_approach_tests.sh` 两极性各13142检查，控制器起转普通节点86.396→84.397cm，全排首帧86.197→84.199cm；含入口减速和后续短连接交接。虚线脚本扩为方案1/4/5/8/9×两极性，各5932检查PASS；两套放入host旧失败之前。scheme9_start显式选择每张表，不再要求默认9，最终20/20PASS；short_link_exit_capture12、two_turn_short_link10、short_link_edge14、pose_exit_search16等PASS。
+- 完整host跑到既有Q22 origin 4/6（方案8两极性合成出口位置断言），不能宣称全绿。pio SUCCESS Flash57616/RAM11260，diff检查PASS。README文字与两幅Mermaid同步未渲染；生成器只改宏/方案4引用模板、AST语法通过，未运行生成、未写外部仿真。
+- 未读取硬件、未烧录、未操作电机。固定方向不主动消除入虚线前横向残差；实车是否通过仍待复测。证据 `docs/evidence/2026-11-12-dashed-axis-q4-approach/`。
+
 ## 2026-11-12 R25 空心电阻压在出口杆下：宽线不算歧义，修复“一看到电阻就停车”（最新）
 
 - 用户实车：左转进入 y40 行后立即停车；只读 DAP `EXIT_RECAPTURE`、`route_index=10`（下一行 145 cm 过 R25）、`kind=GRAY_AMBIGUOUS`、`line_mask=0x7F`（7 路宽线、`region_count=1`、`selected_mask=0`）、`reliable_age=3075 ms`。
