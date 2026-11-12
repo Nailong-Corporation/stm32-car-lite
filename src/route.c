@@ -74,6 +74,9 @@ static bool bar_marks_corner(const RoutePlanner *p)
     if(p->bar_hold_state!=ROUTE_BAR_HOLD_PENDING || p->bar_hold_index!=p->index) return false;
     const RouteStep *s=&p->steps[p->index];
     if(s->segment_length_cm<=0.0f || s->turn_approach_cm<=0.0f) return false;
+    /* R17 and its adjacent corner need separate node evidence. Changing the
+     * hold distance must not promote the resistor before the distance gate. */
+    if(route_scenario_close_corner(s)) return false;
     float pivot=p->bar_hold_origin_cm+s->turn_approach_cm;
     if(pivot+GRAY_FORWARD_OFFSET_CM<
        p->origin_cm+s->segment_length_cm+ROUTE_WAYPOINT_MARGIN_CM) return false;
@@ -278,6 +281,7 @@ void route_init(RoutePlanner *p, const RouteStep *steps, size_t count,
 }
 void route_start(RoutePlanner *p,float d,uint32_t now)
 {
+    p->close_corner_tracking=false;
     p->short_link_tracking=p->short_link_active=p->turn_approaching=false;
     p->bar_hold_state=ROUTE_BAR_HOLD_NONE;p->bar_hold_clear_count=0;
     p->post_turn_slow=false;p->post_turn_samples=0;
@@ -374,24 +378,23 @@ static float row_pivot_approach_cm(const RoutePlanner *p)
     float approach=p->steps[p->index].turn_approach_cm;
     return approach>0.0f?approach:TURN_PIVOT_APPROACH_CM;
 }
-/* 特例（用户明确允许）：95 cm 顶边西行、电阻 R17 紧贴 (275,0) 角点。
- * 现场索引 14：R17 在段距门禁后自己授权，枢轴在角点前约 28 cm 开始（
- * 19 cm 直走），出弯线与 x=275 平行错开 15~28 cm，8 路杆看不到 → 12 cm
- * 搜索后 EXIT_RECAPTURE，或等到下一个路口才转（用户描述“过了”）。
- * 因此本行不再用表内 9 cm：以“几何角点”为目标点，枢轴前的直走距离
- * = 角点里程 − 授权时的车轴里程，枢轴就停在角点上（出弯后 24 cm 前伸
- * 杆正好压住新线段）。表值/段距门禁/计数/转角/速度都不改，也不绑定行号。 */
+/* 表内标记的 R17/Q18/Q22 特例：用本段原点定位转角，不依赖元件横线
+ * 的出现位置。本段原点已保留前一弯的出口方向位移；本次转弯还须单独
+ * 预留单轮枢轴的前移量。内轮停、外轮前进时，轮轴中心的理想半径为 track/2，
+ * 90° 会沿入口方向再移动 track/2；若到角点才起转，出口就平行错开约 7 cm。
+ * 因此起转目标在角点前半轮距。只改本行接近段，不改变距离门禁和表值。 */
 static bool close_corner_row(const RouteStep *s)
 {
     return route_scenario_close_corner(s);
 }
-/* 本行从确认点继续直走、把枢轴放到几何角点上。 */
+/* 单轮枢轴结束时对齐几何出口；迟到授权只把剩余接近距离钳到零。 */
 static float close_corner_approach_cm(const RoutePlanner *p,float d)
 {
     const RouteStep *s=&p->steps[p->index];
     if(s->segment_length_cm<=0.0f) return 0.0f;
     float corner=p->origin_cm+s->segment_length_cm+ROUTE_WAYPOINT_MARGIN_CM;
-    return fmaxf(0.0f,corner-d);
+    float pivot=corner-WHEEL_TRACK_CM*.5f;
+    return fmaxf(0.0f,pivot-d);
 }
 static void begin_action(RoutePlanner *p,float d,float h,uint32_t now)
 {
@@ -459,14 +462,25 @@ static void accept_target(RoutePlanner *p,float d,float h,uint32_t now)
 static void anchor_next_segment(RoutePlanner *p,float d,uint32_t now)
 {
     p->next_segment_origin_cm=d;p->next_segment_ms=now;
+    /* Marked rows describe corner-to-corner travel, not travel from a later
+     * exit capture. Retain only measured outgoing-axis progress; the preceding
+     * turn's incoming approach and full arc length are not distance credit. */
+    if(p->close_corner_tracking && p->index+1<p->count &&
+       close_corner_row(&p->steps[p->index+1])) {
+        p->next_segment_origin_cm-=p->short_link_forward_cm;
+        p->close_corner_tracking=false;
+    }
     p->next_segment_origin_valid=true;p->search_pending=false;
 }
-static void start_short_link_tracking(RoutePlanner *p,float d,float h,uint32_t now)
+static void start_pivot_tracking(RoutePlanner *p,float d,float h,uint32_t now)
 {
     p->short_link_active=false;
     p->short_link_tracking=!p->passing_junction && p->index+1<p->count &&
         p->steps[p->index+1].short_link_cm>0 && ordinary_right_angle(p->steps[p->index]);
-    if(!p->short_link_tracking) return;
+    p->close_corner_tracking=p->pose_mode && !p->passing_junction &&
+        p->index+1<p->count && close_corner_row(&p->steps[p->index+1]) &&
+        ordinary_right_angle(p->steps[p->index]);
+    if(!p->short_link_tracking && !p->close_corner_tracking) return;
     p->short_link_heading=p->entry_heading+route_turn_target_rad(p);
     p->short_link_forward_cm=p->short_link_lateral_cm=0;
     p->short_link_last_cm=d;p->short_link_last_heading=h;p->short_link_ms=now;
@@ -894,6 +908,7 @@ bool route_recover_navigation(RoutePlanner *p,float d,float h,uint32_t now)
         break;
     default: return false; /* Invalid feedback/config and sustained loss remain stops. */
     }
+    p->close_corner_tracking=false;
     p->short_link_tracking=p->short_link_active=p->turn_approaching=false;
     p->bar_hold_state=ROUTE_BAR_HOLD_NONE;p->bar_hold_clear_count=0;
     p->navigation_warning=p->failure;
@@ -1022,7 +1037,7 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
     RouteStep s=p->steps[p->index];
     update_bar_hold(p,o,d,h,now);
     if(p->state==ROUTE_FAILED) return;
-    if(p->short_link_tracking) {
+    if(p->short_link_tracking || p->close_corner_tracking) {
         float ds=d-p->short_link_last_cm,dh=h-p->short_link_last_heading;
         float half=.5f*dh;
         float chord=fabsf(half)<.0001f?1.0f:sinf(half)/half;
@@ -1168,9 +1183,8 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
         if(p->candidate_count<samples || d-p->entry_cm<distance) return;
         p->last_confirmed_kind=p->candidate_kind;
         if(p->junctions_seen<UINT16_MAX) ++p->junctions_seen; /* Saturate; lock until clearance. */
-        /* 特例（用户明确允许）：本行的枢轴距离已在 begin_action 改为“到几何角点”，
-         * 所以电阻节点授权也无妨——它不会再让枢轴提前停在电阻上。这里保持原判据，
-         * 不额外抑制节点，避免把真实角点也当成通过型丢掉。 */
+        /* 几何枢轴行仍使用同一个实际段距门禁。授权后由 begin_action 定位到
+         * 角点前半轮距，不从当前图形重新走完整接近距离；计数不能提前放行。 */
         p->passing_junction=!route_target_ready(p,d,false) && !bar_marks_corner(p);
         if(p->passing_junction) unbind_bar_hold(p);
         else if(p->bar_hold_state==ROUTE_BAR_HOLD_PENDING && p->bar_hold_index==p->index)
@@ -1205,7 +1219,7 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
             if(p->short_link_active) {
                 p->state=ROUTE_EXECUTING;p->phase_ms=now;p->entry_cm=d;
                 p->turn_approaching=false;reset_evidence(p,now);
-                start_short_link_tracking(p,d,h,now);return;
+                start_pivot_tracking(p,d,h,now);return;
             }
             /* Printed component symbols hide the wire for a few cm around a
              * node, so a zero mask here is not proof the node is gone. The
@@ -1230,7 +1244,7 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
         /* Approach wheel inertia may already yaw the chassis; retain the
          * action's heading reference, including for explicit short links. */
         p->phase_ms=now;p->entry_cm=d;reset_evidence(p,now);
-        start_short_link_tracking(p,d,h,now);
+        start_pivot_tracking(p,d,h,now);
     }
     Action action=route_current_action(p);
     /* 角度右正左负：CUSTOM_TURN 的转向符号必须取自配置角，

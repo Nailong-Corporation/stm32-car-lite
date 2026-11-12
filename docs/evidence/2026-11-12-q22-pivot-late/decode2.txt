@@ -1,0 +1,19 @@
+#0  <unavailable> in ?? ()
+$1 = {junction_count = 6, turn_speed = 28, action = CUSTOM_TURN, cruise_speed = 160, angle_deg = -90, corner_arc_enabled = false, segment_length_cm = 245, short_link_cm = 0, turn_approach_cm = 14}
+$2 = {valid = true, handed_off = true, capture_seen = true, line_confirmed_exit = false, capture_ms = 19902, capture_turn_rad = 1.47622871, capture_left_target_cm_s = 0, capture_right_target_cm_s = 28, capture_mask = 1 '\001', clearing_ms = 20667, handoff_ms = 20807, clearing_turn_rad = 1.55746937, minimum_turn_rad = 1.48139811, handoff_turn_rad = 1.48139811, clearing_mask = 96 '`', handoff_mask = 24 '\030'}
+$3 = {valid = true, handed_off = true, capture_seen = true, line_confirmed_exit = false, capture_ms = 24027, capture_turn_rad = 1.4347887, capture_left_target_cm_s = 0, capture_right_target_cm_s = 28, capture_mask = 1 '\001', clearing_ms = 24037, handoff_ms = 24177, clearing_turn_rad = 1.45344973, minimum_turn_rad = 1.45344973, handoff_turn_rad = 1.58005476, clearing_mask = 1 '\001', handoff_mask = 6 '\006'}
+$4 = true
+$5 = 736.109619
+$6 = -9.37657166
+$7 = 0
+$8 = 0
+$9 = 480.451599
+$10 = 36647
+$11 = 31057
+$12 = 749.565735
+$13 = -14.7524061
+$14 = -14.7524061
+
+warning: Couldn't find general-purpose registers in core file.
+
+warning: Couldn't find general-purpose registers in core file.

@@ -18,6 +18,16 @@ static GraySensor sensor;
 static LineFollow follow;
 #if MPU6050_ENABLED
 static Mpu6050 imu;
+/* 驱动采样结果 → 控制器航向采样状态（显式映射，避免两个枚举值偶然耦合）。 */
+static HeadingSample heading_sample_from_imu(Mpu6050Sample sample)
+{
+    switch (sample) {
+    case MPU6050_SAMPLE_OK: return HEADING_SAMPLE_OK;
+    case MPU6050_SAMPLE_STALE: return HEADING_SAMPLE_STALE;
+    case MPU6050_SAMPLE_FAULT_I2C: return HEADING_SAMPLE_FAULT_I2C;
+    default: return HEADING_SAMPLE_FAULT_DATA;
+    }
+}
 #endif
 
 void route_stop_callback(size_t step_index, void *context)
@@ -164,7 +174,8 @@ int main(void)
      * no longer traps START in a retry-only loop: the controller uses encoders. */
     bool imu_init_ok = mpu6050_init(&imu);
     publish_imu_init();
-    /* 只在初始化结果上点亮：成功后常亮，失败保持熄灭。 */
+    /* 初始化结果先落灯：成功常亮；失败代表陀螺仪异常，立即开始闪烁。
+     * 之后的运行期复查由控制循环里的 status_led_update() 每秒执行。 */
     status_led_set_imu_init_result(imu_init_ok && imu.ready);
 #endif
 #if ENCODER_CONTROL_ENABLED
@@ -228,9 +239,22 @@ int main(void)
                 line_follow_have_recent_position(&follow, now_ms), follow.reliable_position);
             bool imu_valid = false;
             float imu_heading_rad = 0.0f;
+            HeadingSample heading_sample = HEADING_SAMPLE_FAULT_DATA;
 #if MPU6050_ENABLED
-            if (imu.ready && follow.heading_source == HEADING_IMU)
-                imu_valid = mpu6050_update(&imu, (float)interval / 1000.0f, &imu_heading_rad);
+            /* 无新样本时驱动返回上一帧航向；提前取好，避免把 0 当作有效航向。 */
+            imu_heading_rad = imu.heading_rad;
+            if (imu.ready && follow.heading_source == HEADING_IMU) {
+                Mpu6050Sample imu_sample =
+                    mpu6050_update_sample(&imu, (float)interval / 1000.0f, &imu_heading_rad);
+                heading_sample = heading_sample_from_imu(imu_sample);
+                imu_valid = imu_sample == MPU6050_SAMPLE_OK;
+                g_diagnostics.imu_sample_state = (uint8_t)imu_sample;
+                g_diagnostics.imu_fault_streak = imu.update_fail_streak;
+                g_diagnostics.imu_ok_count = imu.update_ok_count;
+                g_diagnostics.imu_stale_count = imu.update_stale_count;
+                g_diagnostics.imu_fault_count = imu.update_fault_count;
+                g_diagnostics.imu_retry_count = imu.update_retry_count;
+            }
             g_diagnostics.imu_ready = imu_valid;
             g_diagnostics.imu_gyro_z_raw = imu.gyro_z_raw;
 #if MPU6050_PITCH_STOP_ENABLED
@@ -259,9 +283,9 @@ int main(void)
                 false,0.0f
 #endif
             );
-            line_follow_update_heading(&follow, observation, counts, now_ms,
+            line_follow_update_heading_sample(&follow, observation, counts, now_ms,
                                (float)interval / 1000.0f, start_pending,
-                               imu_valid, imu_heading_rad);
+                               heading_sample, imu_heading_rad);
             /* 接受 START 的这一轮会做一次路线/位姿初始化，耗时高于稳态；只清空
              * 耗时统计，不做“首周期豁免”，避免掩盖真正失控的周期。 */
             if (start_this_cycle && follow.state == LINE_TRACKING) timing_guard_reset(&timing_guard);
@@ -366,6 +390,13 @@ int main(void)
             g_diagnostics.route_junctions_seen = follow.route.junctions_seen;
             g_diagnostics.route_final_segment_active = follow.route.final_segment_active;
             g_diagnostics.route_final_segment_progress_cm = follow.odometry.distance_cm-follow.route.final_segment_origin_cm;
+#if MPU6050_ENABLED
+            /* PC13 状态灯：每秒复查一次陀螺仪健康（初始化成功且仍在使用 IMU
+             * 航向），异常则闪烁。健康判定用 heading_source 而不是逐帧
+             * imu_valid：1 kHz/200 Hz 的正常 STALE 相位竞争不应让灯乱闪；
+             * SysTick 中断只提供 1 s 时基，不在这里之外读 I2C。 */
+            status_led_update(now_ms, imu.ready && follow.heading_source == HEADING_IMU);
+#endif
             if (HAL_IWDG_Refresh(&watchdog) != HAL_OK) Error_Handler();
         }
         __WFI(); /* SysTick wakes every ms; no blocking delay or serial output. */

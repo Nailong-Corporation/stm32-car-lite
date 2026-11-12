@@ -20,7 +20,23 @@
 #define MPU_GYRO_LSB_PER_DPS  16.4f
 #define MPU_ACCEL_LSB_PER_G   16384.0f
 #define DEG_TO_RAD            0.017453292519943295f
+/* issue #10：INT_STATUS(0x3A) 与 ACCEL_XOUT_H(0x3B) 在寄存器空间相邻，
+ * 地址自动递增，因此一次 15 字节连读（0x3A..0x48）即可同时取到 DATA_RDY
+ * 与加速度/温度/陀螺载荷。旧实现在同一控制周期做两次阻塞事务
+ * （1 字节状态 + 14 字节载荷），最坏 2×MPU6050_I2C_TIMEOUT_MS = 4 ms，
+ * 已逼近 CONTROL_PERIOD_MS=5 的时序预算；现在最坏只有一次超时窗口。 */
+#define MPU_BURST_ACCEL_OFFSET  (MPU_REG_ACCEL_XOUT_H - MPU_REG_INT_STATUS) /* 1 */
+#define MPU_BURST_GYRO_Z_OFFSET (MPU_REG_GYRO_ZOUT_H - MPU_REG_INT_STATUS)  /* 13 */
+#define MPU_RUNTIME_BURST_LEN   (MPU_BURST_GYRO_Z_OFFSET + 2U)              /* 15 */
+/* 编译期守住上面的固定布局：signed_word() 只有两个字节，越界不会被编译器发现。 */
+typedef char mpu_burst_layout_check[
+    (MPU_RUNTIME_BURST_LEN == 15U && MPU_BURST_ACCEL_OFFSET == 1U &&
+     MPU_BURST_GYRO_Z_OFFSET == 13U) ? 1 : -1];
 
+static int16_t signed_word(const uint8_t *bytes)
+{
+    return (int16_t)((uint16_t)((uint16_t)bytes[0] << 8U) | bytes[1]);
+}
 static bool read_reg(Mpu6050 *imu, uint8_t reg, uint8_t *data, uint16_t count)
 {
     HAL_StatusTypeDef status=HAL_I2C_Mem_Read(&imu->i2c, imu->address_7bit << 1U, reg,
@@ -95,12 +111,34 @@ static bool read_gyro_z(Mpu6050 *imu, int16_t *raw)
     *raw = (int16_t)((uint16_t)((uint16_t)bytes[0] << 8U) | bytes[1]);
     return true;
 }
-#if MPU6050_PITCH_STOP_ENABLED
-static int16_t signed_word(const uint8_t *bytes)
+/* 运行期有界重试：只在本轮之前没有失败链时多试一次，短暂 NACK 可在同一
+ * 控制周期恢复；持续超时则退化为每周期一次 2 ms 尝试，不叠加阻塞。 */
+static bool runtime_read(Mpu6050 *imu, uint8_t reg, uint8_t *data, uint16_t count)
 {
-    return (int16_t)((uint16_t)((uint16_t)bytes[0] << 8U) | bytes[1]);
+    uint32_t attempts = 1U;
+    if (imu->update_fail_streak == 0U) attempts += MPU6050_RUNTIME_READ_RETRIES;
+    for (uint32_t attempt = 0; attempt < attempts; ++attempt) {
+        if (read_reg(imu, reg, data, count)) return true;
+        if (attempt + 1U < attempts) ++imu->update_retry_count;
+    }
+    return false;
 }
-#endif
+static Mpu6050Sample record_sample(Mpu6050 *imu, Mpu6050Sample result)
+{
+    imu->update_result = (uint8_t)result;
+    if (result == MPU6050_SAMPLE_FAULT_I2C || result == MPU6050_SAMPLE_FAULT_DATA) {
+        if (imu->update_fail_streak < UINT8_MAX) ++imu->update_fail_streak;
+        ++imu->update_fault_count;
+    } else if (result == MPU6050_SAMPLE_OK) {
+        imu->update_fail_streak = 0;
+        ++imu->update_ok_count;
+    } else {
+        /* STALE 既不是故障也不是“健康证据”：不清零失败链，避免
+         * “失败/无新样本”交替时永远得不到确认；正常采样相位下一帧就是 OK。 */
+        ++imu->update_stale_count;
+    }
+    return result;
+}
 #endif
 
 static bool mpu6050_init_once(Mpu6050 *imu)
@@ -268,32 +306,48 @@ bool mpu6050_init(Mpu6050 *imu)
 #endif
 }
 
-bool mpu6050_update(Mpu6050 *imu, float dt, float *heading_rad)
+Mpu6050Sample mpu6050_update_sample(Mpu6050 *imu, float dt, float *heading_rad)
 {
 #if !MPU6050_ENABLED
     (void)imu;
     (void)dt;
     (void)heading_rad;
-    return false;
+    return MPU6050_SAMPLE_FAULT_DATA;
 #else
-    if (!imu->ready || heading_rad == NULL || !isfinite(dt) || dt <= 0.0f ||
-        dt > (float)CONTROL_MAX_INTERVAL_MS / 1000.0f) return false;
-    imu->accel_valid=false;
-    uint8_t status;
-    int16_t raw;
-    /* 1 kHz sensor samples vs 200 Hz control: missing DATA_RDY means stale yaw. */
-    if (!read_reg(imu, MPU_REG_INT_STATUS, &status, 1) || !(status & 0x01U))
-        return false;
+    if (imu == NULL || heading_rad == NULL) return MPU6050_SAMPLE_FAULT_DATA;
+    imu->accel_valid = false;
+    if (!imu->ready || !isfinite(dt) || dt <= 0.0f ||
+        dt > (float)CONTROL_MAX_INTERVAL_MS / 1000.0f)
+        return record_sample(imu, MPU6050_SAMPLE_FAULT_DATA);
+    /* 从这一行起，任何非 OK 结果都让调用者继续持有上一帧航向；OK 在末尾覆盖。 */
+    *heading_rad = imu->heading_rad;
+    /* 单次事务：INT_STATUS + 14 字节载荷（加速度/温度/陀螺），地址自动递增。
+     * 每周期最多一次阻塞读，最坏 1×MPU6050_I2C_TIMEOUT_MS。 */
+    uint8_t burst[MPU_RUNTIME_BURST_LEN];
+    if (!runtime_read(imu, MPU_REG_INT_STATUS, burst, sizeof(burst)))
+        return record_sample(imu, MPU6050_SAMPLE_FAULT_I2C);
+    /* 1 kHz sensor samples vs 200 Hz control: DATA_RDY may not be set yet.
+     * 这不是失效：保持上一帧航向，等下一个控制周期再取新样本。
+     * 无新样本时连读到的载荷直接丢弃；400 kHz 下多读 14 字节约 0.3 ms，
+     * 换来“每周期只有一次可能超时的事务”（仍远低于 5 ms 预算）。 */
+    if (!(burst[0] & 0x01U)) {
+        imu->update_stale_s += dt;
+        if (imu->update_stale_s * 1000.0f >= (float)MPU6050_STALE_TIMEOUT_MS) {
+            /* 长时间没有任何新样本说明传感器已停摆，按数据失效处理。 */
+            imu->update_stale_s = 0.0f;
+            return record_sample(imu, MPU6050_SAMPLE_FAULT_DATA);
+        }
+        return record_sample(imu, MPU6050_SAMPLE_STALE);
+    }
+    imu->update_stale_s = 0.0f;
 #if MPU6050_PITCH_STOP_ENABLED
-    /* One consistent 14-byte sensor burst (acc XYZ, temp, gyro XYZ) per cycle;
-     * avoid another I²C transaction in the 5ms control task. */
-    uint8_t sample[14];
-    if (!read_reg(imu, MPU_REG_ACCEL_XOUT_H, sample, sizeof(sample))) return false;
-    raw = signed_word(&sample[12]);
-    float ax=signed_word(&sample[0])/MPU_ACCEL_LSB_PER_G;
-    float ay=signed_word(&sample[2])/MPU_ACCEL_LSB_PER_G;
-    float az=signed_word(&sample[4])/MPU_ACCEL_LSB_PER_G;
-    if (!tilt_guard_update(&imu->pitch_guard,ax,ay,az,dt)) return false;
+    /* 同一个连读里的陀螺 Z 与加速度，供航向积分与俯仰保护共用。 */
+    int16_t raw = signed_word(&burst[MPU_BURST_GYRO_Z_OFFSET]);
+    float ax=signed_word(&burst[MPU_BURST_ACCEL_OFFSET])/MPU_ACCEL_LSB_PER_G;
+    float ay=signed_word(&burst[MPU_BURST_ACCEL_OFFSET+2U])/MPU_ACCEL_LSB_PER_G;
+    float az=signed_word(&burst[MPU_BURST_ACCEL_OFFSET+4U])/MPU_ACCEL_LSB_PER_G;
+    if (!tilt_guard_update(&imu->pitch_guard,ax,ay,az,dt))
+        return record_sample(imu, MPU6050_SAMPLE_FAULT_DATA);
     float norm=sqrtf(ax*ax+ay*ay+az*az);
     float pitch_shift=atan2f(ax,hypotf(ay,az))-
                       atan2f(imu->accel_x_baseline_g,hypotf(ay,az));
@@ -303,17 +357,23 @@ bool mpu6050_update(Mpu6050 *imu, float dt, float *heading_rad)
         imu->accel_valid=true;
     }
 #else
-    if (!read_gyro_z(imu, &raw)) return false;
+    int16_t raw = signed_word(&burst[MPU_BURST_GYRO_Z_OFFSET]);
 #endif
     float rate = (float)MPU6050_YAW_SIGN *
                  ((float)raw - imu->gyro_z_bias_lsb) /
                  MPU_GYRO_LSB_PER_DPS * DEG_TO_RAD;
-    if(!isfinite(rate) || fabsf(rate)>MPU6050_MAX_YAW_RATE_RAD_S || raw==INT16_MIN || raw==INT16_MAX) return false;
+    if(!isfinite(rate) || fabsf(rate)>MPU6050_MAX_YAW_RATE_RAD_S || raw==INT16_MIN || raw==INT16_MAX)
+        return record_sample(imu, MPU6050_SAMPLE_FAULT_DATA);
     float next = imu->heading_rad + rate * dt;
-    if (!isfinite(next)) return false;
+    if (!isfinite(next)) return record_sample(imu, MPU6050_SAMPLE_FAULT_DATA);
     imu->gyro_z_raw = raw;
     imu->heading_rad = next;
     *heading_rad = next;
-    return true;
+    return record_sample(imu, MPU6050_SAMPLE_OK);
 #endif
+}
+
+bool mpu6050_update(Mpu6050 *imu, float dt, float *heading_rad)
+{
+    return mpu6050_update_sample(imu, dt, heading_rad) == MPU6050_SAMPLE_OK;
 }

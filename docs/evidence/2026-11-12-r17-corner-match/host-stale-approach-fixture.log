@@ -1,0 +1,597 @@
+PASS: timing guard tolerates one over-budget cycle, latches sustained/2x overruns
+PASS: PC13 status LED is dark during gyro init, steady on when init succeeds, dark when it fails, and off is driven before output mode
+PASS: PC13 status LED is dark during gyro init, steady on when init succeeds, dark when it fails, and off is driven before output mode
+PASS: driver tri-state (fresh/stale/retry/bounded I2C fault/invalid data/stale timeout)
+PASS: controller stale hold, single I2C frame tolerated, N-frame fallback, sticky
+PASS: STALE does not clear the I2C failure chain
+PASS: invalid data degrades immediately; no last heading cannot hold
+PASS: IMU sample stability (issue #9)
+PASS: driver tri-state (fresh/stale/retry/bounded I2C fault/invalid data/stale timeout)
+PASS: controller stale hold, single I2C frame tolerated, N-frame fallback, sticky
+PASS: STALE does not clear the I2C failure chain
+PASS: invalid data degrades immediately; no last heading cannot hold
+PASS: IMU sample stability (issue #9)
+PASS: +/-110 degree turns hold entry heading for 14 cm across transistor strokes
+PASS: user 50 cm row stays straight beyond 80 cm until a grey junction, arc off/on
+PASS: pose=0 slow-feedback +/-1 grey jitter peak target difference 6.000 cm/s
+PASS: pose=1 slow-feedback +/-1 grey jitter peak target difference 6.000 cm/s
+PASS: blank bar arms the bounded loss window without pose help (stopped after 31.5 cm) and straight-line steering is owned by the grey position PID, pose drift cannot veto a visible line (11486 checks)
+bottom_right_turn mode=production-table
+BUILD/RUN polarity=0 ASan/UBSan
+PASS previous-node d=205.556 count=5: counted without EXECUTING
+PASS corner-authorization d=239.613 count=6: EXECUTING turn_approaching
+PASS approach: pivot begins after 9.042 cm
+PASS left-pivot-sign: targets=0.000/28.000 heading_delta=-0.0374; 2826 checks
+EXIT polarity=0: 0
+BUILD/RUN polarity=1 ASan/UBSan
+PASS previous-node d=205.556 count=5: counted without EXECUTING
+PASS corner-authorization d=239.613 count=6: EXECUTING turn_approaching
+PASS approach: pivot begins after 9.042 cm
+PASS left-pivot-sign: targets=0.000/28.000 heading_delta=-0.0374; 2826 checks
+EXIT polarity=1: 0
+RESULT: PASS=2 FAIL=0
+transverse_bar_hold mode=working-tree
+/Users/zhendong/Documents/PlatformIO/Projects/car_stm32/src/route.c sha256=2549b9b24d2234b97ef1841b8695e7f32b3b26b1ebfcc478fc84b50c4f5bc583
+/Users/zhendong/Documents/PlatformIO/Projects/car_stm32/src/line_follow.c sha256=79b0b4acdf9624518e36ec84e23cc25e87e2ed91a97f74de1aaddc7351b0c313
+Headers and remaining dependencies are from the working tree.
+BUILD polarity=0
+RUN polarity=0 case=first_sample
+PASS transverse_bar_hold: first_sample polarity=0 checks=19920
+RUN polarity=0 case=early_pass
+PASS transverse_bar_hold: early_pass polarity=0 checks=28008
+RUN polarity=0 case=corner_bar_target
+PASS transverse_bar_hold: corner_bar_target polarity=0 checks=12663
+RUN polarity=0 case=mid_row_bar_passing
+PASS transverse_bar_hold: mid_row_bar_passing polarity=0 checks=12097
+RUN polarity=0 case=heading
+PASS transverse_bar_hold: heading polarity=0 checks=23318
+RUN polarity=0 case=bound_target
+PASS transverse_bar_hold: bound_target polarity=0 checks=30306
+RUN polarity=0 case=fresh_target
+PASS transverse_bar_hold: fresh_target polarity=0 checks=15758
+RUN polarity=0 case=repeated_bar
+PASS transverse_bar_hold: repeated_bar polarity=0 checks=13506
+RUN polarity=0 case=cancelled_candidate
+PASS transverse_bar_hold: cancelled_candidate polarity=0 checks=10231
+RUN polarity=0 case=side_change
+PASS transverse_bar_hold: side_change polarity=0 checks=11948
+RUN polarity=0 case=deadline
+PASS transverse_bar_hold: deadline polarity=0 checks=12344
+RUN polarity=0 case=loss_guard
+PASS transverse_bar_hold: loss_guard polarity=0 checks=12739
+RUN polarity=0 case=exclusions
+PASS transverse_bar_hold: exclusions polarity=0 checks=31218
+RUN polarity=0 case=restart
+PASS transverse_bar_hold: restart polarity=0 checks=8783
+RUN polarity=0 case=recovery
+PASS transverse_bar_hold: recovery polarity=0 checks=8785
+RUN polarity=0 case=index_change
+PASS transverse_bar_hold: index_change polarity=0 checks=8976
+RUN polarity=0 case=late_bar
+PASS transverse_bar_hold: late_bar polarity=0 checks=26818
+RUN polarity=0 case=deadline_completion
+PASS transverse_bar_hold: deadline_completion polarity=0 checks=445
+RUN polarity=0 case=completed_wait
+PASS transverse_bar_hold: completed_wait polarity=0 checks=1054
+RUN polarity=0 case=side_pass
+PASS transverse_bar_hold: side_pass polarity=0 checks=12698
+RUN polarity=0 case=side_heading_and_loss
+PASS transverse_bar_hold: side_heading_and_loss polarity=0 checks=1082
+RUN polarity=0 case=field_corner_bar
+PASS transverse_bar_hold: field_corner_bar polarity=0 checks=390
+BUILD polarity=1
+RUN polarity=1 case=first_sample
+PASS transverse_bar_hold: first_sample polarity=1 checks=19920
+RUN polarity=1 case=early_pass
+PASS transverse_bar_hold: early_pass polarity=1 checks=28008
+RUN polarity=1 case=corner_bar_target
+PASS transverse_bar_hold: corner_bar_target polarity=1 checks=12663
+RUN polarity=1 case=mid_row_bar_passing
+PASS transverse_bar_hold: mid_row_bar_passing polarity=1 checks=12097
+RUN polarity=1 case=heading
+PASS transverse_bar_hold: heading polarity=1 checks=23318
+RUN polarity=1 case=bound_target
+PASS transverse_bar_hold: bound_target polarity=1 checks=30306
+RUN polarity=1 case=fresh_target
+PASS transverse_bar_hold: fresh_target polarity=1 checks=15758
+RUN polarity=1 case=repeated_bar
+PASS transverse_bar_hold: repeated_bar polarity=1 checks=13506
+RUN polarity=1 case=cancelled_candidate
+PASS transverse_bar_hold: cancelled_candidate polarity=1 checks=10231
+RUN polarity=1 case=side_change
+PASS transverse_bar_hold: side_change polarity=1 checks=11948
+RUN polarity=1 case=deadline
+PASS transverse_bar_hold: deadline polarity=1 checks=12344
+RUN polarity=1 case=loss_guard
+PASS transverse_bar_hold: loss_guard polarity=1 checks=12739
+RUN polarity=1 case=exclusions
+PASS transverse_bar_hold: exclusions polarity=1 checks=31218
+RUN polarity=1 case=restart
+PASS transverse_bar_hold: restart polarity=1 checks=8783
+RUN polarity=1 case=recovery
+PASS transverse_bar_hold: recovery polarity=1 checks=8785
+RUN polarity=1 case=index_change
+PASS transverse_bar_hold: index_change polarity=1 checks=8976
+RUN polarity=1 case=late_bar
+PASS transverse_bar_hold: late_bar polarity=1 checks=26818
+RUN polarity=1 case=deadline_completion
+PASS transverse_bar_hold: deadline_completion polarity=1 checks=445
+RUN polarity=1 case=completed_wait
+PASS transverse_bar_hold: completed_wait polarity=1 checks=1054
+RUN polarity=1 case=side_pass
+PASS transverse_bar_hold: side_pass polarity=1 checks=12698
+RUN polarity=1 case=side_heading_and_loss
+PASS transverse_bar_hold: side_heading_and_loss polarity=1 checks=1082
+RUN polarity=1 case=field_corner_bar
+PASS transverse_bar_hold: field_corner_bar polarity=1 checks=390
+RESULT: PASS=44 FAIL=0
+route=/Users/zhendong/Documents/PlatformIO/Projects/car_stm32/src/route.c sha256=2549b9b24d2234b97ef1841b8695e7f32b3b26b1ebfcc478fc84b50c4f5bc583
+Headers, grey filter and braking planner use the working tree.
+PASS passing_corner_handoff boundary polarity=0 imu=0 checks=18544
+PASS passing_corner_handoff bar_origin polarity=0 imu=0 checks=9116
+PASS passing_corner_handoff late_bar polarity=0 imu=0 checks=787
+PASS passing_corner_handoff no_corridor polarity=0 imu=0 checks=4608
+PASS passing_corner_handoff short_corridor polarity=0 imu=0 checks=2470
+PASS passing_corner_handoff broken_history polarity=0 imu=0 checks=512
+PASS passing_corner_handoff distance_gate polarity=0 imu=0 checks=3012
+PASS passing_corner_handoff confirmation polarity=0 imu=0 checks=475
+PASS passing_corner_handoff deadlines polarity=0 imu=0 checks=215
+PASS passing_corner_handoff target_clear polarity=0 imu=0 checks=171
+PASS passing_corner_handoff boundary polarity=0 imu=1 checks=18544
+PASS passing_corner_handoff bar_origin polarity=0 imu=1 checks=9116
+PASS passing_corner_handoff late_bar polarity=0 imu=1 checks=787
+PASS passing_corner_handoff no_corridor polarity=0 imu=1 checks=4608
+PASS passing_corner_handoff short_corridor polarity=0 imu=1 checks=2470
+PASS passing_corner_handoff broken_history polarity=0 imu=1 checks=512
+PASS passing_corner_handoff distance_gate polarity=0 imu=1 checks=3012
+PASS passing_corner_handoff confirmation polarity=0 imu=1 checks=475
+PASS passing_corner_handoff deadlines polarity=0 imu=1 checks=215
+PASS passing_corner_handoff target_clear polarity=0 imu=1 checks=171
+PASS passing_corner_handoff boundary polarity=1 imu=0 checks=18544
+PASS passing_corner_handoff bar_origin polarity=1 imu=0 checks=9116
+PASS passing_corner_handoff late_bar polarity=1 imu=0 checks=787
+PASS passing_corner_handoff no_corridor polarity=1 imu=0 checks=4608
+PASS passing_corner_handoff short_corridor polarity=1 imu=0 checks=2470
+PASS passing_corner_handoff broken_history polarity=1 imu=0 checks=512
+PASS passing_corner_handoff distance_gate polarity=1 imu=0 checks=3012
+PASS passing_corner_handoff confirmation polarity=1 imu=0 checks=475
+PASS passing_corner_handoff deadlines polarity=1 imu=0 checks=215
+PASS passing_corner_handoff target_clear polarity=1 imu=0 checks=171
+PASS passing_corner_handoff boundary polarity=1 imu=1 checks=18544
+PASS passing_corner_handoff bar_origin polarity=1 imu=1 checks=9116
+PASS passing_corner_handoff late_bar polarity=1 imu=1 checks=787
+PASS passing_corner_handoff no_corridor polarity=1 imu=1 checks=4608
+PASS passing_corner_handoff short_corridor polarity=1 imu=1 checks=2470
+PASS passing_corner_handoff broken_history polarity=1 imu=1 checks=512
+PASS passing_corner_handoff distance_gate polarity=1 imu=1 checks=3012
+PASS passing_corner_handoff confirmation polarity=1 imu=1 checks=475
+PASS passing_corner_handoff deadlines polarity=1 imu=1 checks=215
+PASS passing_corner_handoff target_clear polarity=1 imu=1 checks=171
+RESULT: PASS=40 FAIL=0
+close_resistor_corner route=/Users/zhendong/Documents/PlatformIO/Projects/car_stm32/src/route.c
+Synthetic inputs only; checkpoint skips the preceding lap. No physical R17 history is claimed.
+Real table, GraySensor and controller; --before replaces route.c; --before-match restores both archived files.
+CONFIG approach=current scheme=1 polarity=0
+synthetic controller scheme=1 mask=0x1f R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=3 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_side scheme=1 polarity=0 checks=1395
+synthetic controller scheme=1 mask=0xff R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=3 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_ff scheme=1 polarity=0 checks=1395
+synthetic route scheme=1 mask=0x1f R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=3 state=2
+PASS close_resistor_corner route_side scheme=1 polarity=0 checks=726
+synthetic route scheme=1 mask=0xff R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=3 state=2
+PASS close_resistor_corner route_ff scheme=1 polarity=0 checks=726
+PASS close_resistor_corner table_scope scheme=1 polarity=0 checks=68
+PASS close_resistor_corner ordinary_copy scheme=1 polarity=0 checks=85
+PASS close_resistor_corner no_corridor scheme=1 polarity=0 checks=114
+PASS close_resistor_corner short_time scheme=1 polarity=0 checks=82
+PASS close_resistor_corner short_distance scheme=1 polarity=0 checks=90
+PASS close_resistor_corner interrupted scheme=1 polarity=0 checks=196
+PASS close_resistor_corner wide_center scheme=1 polarity=0 checks=106
+PASS close_resistor_corner same_graphic scheme=1 polarity=0 checks=354
+PASS close_resistor_corner side_change scheme=1 polarity=0 checks=73
+PASS close_resistor_corner sample_gap scheme=1 polarity=0 checks=68
+PASS close_resistor_corner before_gate scheme=1 polarity=0 checks=254
+PASS close_resistor_corner count_first scheme=1 polarity=0 checks=254
+CONFIG approach=current scheme=1 polarity=1
+synthetic controller scheme=1 mask=0x1f R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=3 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_side scheme=1 polarity=1 checks=1395
+synthetic controller scheme=1 mask=0xff R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=3 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_ff scheme=1 polarity=1 checks=1395
+synthetic route scheme=1 mask=0x1f R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=3 state=2
+PASS close_resistor_corner route_side scheme=1 polarity=1 checks=726
+synthetic route scheme=1 mask=0xff R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=3 state=2
+PASS close_resistor_corner route_ff scheme=1 polarity=1 checks=726
+PASS close_resistor_corner table_scope scheme=1 polarity=1 checks=68
+PASS close_resistor_corner ordinary_copy scheme=1 polarity=1 checks=85
+PASS close_resistor_corner no_corridor scheme=1 polarity=1 checks=114
+PASS close_resistor_corner short_time scheme=1 polarity=1 checks=82
+PASS close_resistor_corner short_distance scheme=1 polarity=1 checks=90
+PASS close_resistor_corner interrupted scheme=1 polarity=1 checks=196
+PASS close_resistor_corner wide_center scheme=1 polarity=1 checks=106
+PASS close_resistor_corner same_graphic scheme=1 polarity=1 checks=354
+PASS close_resistor_corner side_change scheme=1 polarity=1 checks=73
+PASS close_resistor_corner sample_gap scheme=1 polarity=1 checks=68
+PASS close_resistor_corner before_gate scheme=1 polarity=1 checks=254
+PASS close_resistor_corner count_first scheme=1 polarity=1 checks=254
+CONFIG approach=current scheme=4 polarity=0
+synthetic controller scheme=4 mask=0x1f R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=2 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_side scheme=4 polarity=0 checks=1395
+synthetic controller scheme=4 mask=0xff R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=2 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_ff scheme=4 polarity=0 checks=1395
+synthetic route scheme=4 mask=0x1f R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=2 state=2
+PASS close_resistor_corner route_side scheme=4 polarity=0 checks=726
+synthetic route scheme=4 mask=0xff R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=2 state=2
+PASS close_resistor_corner route_ff scheme=4 polarity=0 checks=726
+PASS close_resistor_corner table_scope scheme=4 polarity=0 checks=66
+PASS close_resistor_corner ordinary_copy scheme=4 polarity=0 checks=85
+PASS close_resistor_corner no_corridor scheme=4 polarity=0 checks=114
+PASS close_resistor_corner short_time scheme=4 polarity=0 checks=82
+PASS close_resistor_corner short_distance scheme=4 polarity=0 checks=90
+PASS close_resistor_corner interrupted scheme=4 polarity=0 checks=196
+PASS close_resistor_corner wide_center scheme=4 polarity=0 checks=106
+PASS close_resistor_corner same_graphic scheme=4 polarity=0 checks=354
+PASS close_resistor_corner side_change scheme=4 polarity=0 checks=73
+PASS close_resistor_corner sample_gap scheme=4 polarity=0 checks=68
+PASS close_resistor_corner before_gate scheme=4 polarity=0 checks=254
+PASS close_resistor_corner count_first scheme=4 polarity=0 checks=254
+CONFIG approach=current scheme=4 polarity=1
+synthetic controller scheme=4 mask=0x1f R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=2 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_side scheme=4 polarity=1 checks=1395
+synthetic controller scheme=4 mask=0xff R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=2 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_ff scheme=4 polarity=1 checks=1395
+synthetic route scheme=4 mask=0x1f R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=2 state=2
+PASS close_resistor_corner route_side scheme=4 polarity=1 checks=726
+synthetic route scheme=4 mask=0xff R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=2 state=2
+PASS close_resistor_corner route_ff scheme=4 polarity=1 checks=726
+PASS close_resistor_corner table_scope scheme=4 polarity=1 checks=66
+PASS close_resistor_corner ordinary_copy scheme=4 polarity=1 checks=85
+PASS close_resistor_corner no_corridor scheme=4 polarity=1 checks=114
+PASS close_resistor_corner short_time scheme=4 polarity=1 checks=82
+PASS close_resistor_corner short_distance scheme=4 polarity=1 checks=90
+PASS close_resistor_corner interrupted scheme=4 polarity=1 checks=196
+PASS close_resistor_corner wide_center scheme=4 polarity=1 checks=106
+PASS close_resistor_corner same_graphic scheme=4 polarity=1 checks=354
+PASS close_resistor_corner side_change scheme=4 polarity=1 checks=73
+PASS close_resistor_corner sample_gap scheme=4 polarity=1 checks=68
+PASS close_resistor_corner before_gate scheme=4 polarity=1 checks=254
+PASS close_resistor_corner count_first scheme=4 polarity=1 checks=254
+CONFIG approach=9 scheme=1 polarity=0
+synthetic controller scheme=1 mask=0x1f R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=3 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_side scheme=1 polarity=0 checks=1396
+synthetic controller scheme=1 mask=0xff R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=3 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_ff scheme=1 polarity=0 checks=1396
+synthetic route scheme=1 mask=0x1f R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=3 state=2
+PASS close_resistor_corner route_side scheme=1 polarity=0 checks=727
+synthetic route scheme=1 mask=0xff R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=3 state=2
+PASS close_resistor_corner route_ff scheme=1 polarity=0 checks=727
+PASS close_resistor_corner table_scope scheme=1 polarity=0 checks=69
+PASS close_resistor_corner ordinary_copy scheme=1 polarity=0 checks=86
+PASS close_resistor_corner no_corridor scheme=1 polarity=0 checks=115
+PASS close_resistor_corner short_time scheme=1 polarity=0 checks=83
+PASS close_resistor_corner short_distance scheme=1 polarity=0 checks=91
+PASS close_resistor_corner interrupted scheme=1 polarity=0 checks=197
+PASS close_resistor_corner wide_center scheme=1 polarity=0 checks=107
+PASS close_resistor_corner same_graphic scheme=1 polarity=0 checks=355
+PASS close_resistor_corner side_change scheme=1 polarity=0 checks=74
+PASS close_resistor_corner sample_gap scheme=1 polarity=0 checks=69
+PASS close_resistor_corner before_gate scheme=1 polarity=0 checks=255
+PASS close_resistor_corner count_first scheme=1 polarity=0 checks=255
+CONFIG approach=9 scheme=1 polarity=1
+synthetic controller scheme=1 mask=0x1f R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=3 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_side scheme=1 polarity=1 checks=1396
+synthetic controller scheme=1 mask=0xff R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=3 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_ff scheme=1 polarity=1 checks=1396
+synthetic route scheme=1 mask=0x1f R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=3 state=2
+PASS close_resistor_corner route_side scheme=1 polarity=1 checks=727
+synthetic route scheme=1 mask=0xff R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=3 state=2
+PASS close_resistor_corner route_ff scheme=1 polarity=1 checks=727
+PASS close_resistor_corner table_scope scheme=1 polarity=1 checks=69
+PASS close_resistor_corner ordinary_copy scheme=1 polarity=1 checks=86
+PASS close_resistor_corner no_corridor scheme=1 polarity=1 checks=115
+PASS close_resistor_corner short_time scheme=1 polarity=1 checks=83
+PASS close_resistor_corner short_distance scheme=1 polarity=1 checks=91
+PASS close_resistor_corner interrupted scheme=1 polarity=1 checks=197
+PASS close_resistor_corner wide_center scheme=1 polarity=1 checks=107
+PASS close_resistor_corner same_graphic scheme=1 polarity=1 checks=355
+PASS close_resistor_corner side_change scheme=1 polarity=1 checks=74
+PASS close_resistor_corner sample_gap scheme=1 polarity=1 checks=69
+PASS close_resistor_corner before_gate scheme=1 polarity=1 checks=255
+PASS close_resistor_corner count_first scheme=1 polarity=1 checks=255
+CONFIG approach=9 scheme=4 polarity=0
+synthetic controller scheme=4 mask=0x1f R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=2 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_side scheme=4 polarity=0 checks=1396
+synthetic controller scheme=4 mask=0xff R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=2 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_ff scheme=4 polarity=0 checks=1396
+synthetic route scheme=4 mask=0x1f R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=2 state=2
+PASS close_resistor_corner route_side scheme=4 polarity=0 checks=727
+synthetic route scheme=4 mask=0xff R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=2 state=2
+PASS close_resistor_corner route_ff scheme=4 polarity=0 checks=727
+PASS close_resistor_corner table_scope scheme=4 polarity=0 checks=67
+PASS close_resistor_corner ordinary_copy scheme=4 polarity=0 checks=86
+PASS close_resistor_corner no_corridor scheme=4 polarity=0 checks=115
+PASS close_resistor_corner short_time scheme=4 polarity=0 checks=83
+PASS close_resistor_corner short_distance scheme=4 polarity=0 checks=91
+PASS close_resistor_corner interrupted scheme=4 polarity=0 checks=197
+PASS close_resistor_corner wide_center scheme=4 polarity=0 checks=107
+PASS close_resistor_corner same_graphic scheme=4 polarity=0 checks=355
+PASS close_resistor_corner side_change scheme=4 polarity=0 checks=74
+PASS close_resistor_corner sample_gap scheme=4 polarity=0 checks=69
+PASS close_resistor_corner before_gate scheme=4 polarity=0 checks=255
+PASS close_resistor_corner count_first scheme=4 polarity=0 checks=255
+CONFIG approach=9 scheme=4 polarity=1
+synthetic controller scheme=4 mask=0x1f R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=2 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_side scheme=4 polarity=1 checks=1396
+synthetic controller scheme=4 mask=0xff R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=2 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_ff scheme=4 polarity=1 checks=1396
+synthetic route scheme=4 mask=0x1f R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=2 state=2
+PASS close_resistor_corner route_side scheme=4 polarity=1 checks=727
+synthetic route scheme=4 mask=0xff R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=2 state=2
+PASS close_resistor_corner route_ff scheme=4 polarity=1 checks=727
+PASS close_resistor_corner table_scope scheme=4 polarity=1 checks=67
+PASS close_resistor_corner ordinary_copy scheme=4 polarity=1 checks=86
+PASS close_resistor_corner no_corridor scheme=4 polarity=1 checks=115
+PASS close_resistor_corner short_time scheme=4 polarity=1 checks=83
+PASS close_resistor_corner short_distance scheme=4 polarity=1 checks=91
+PASS close_resistor_corner interrupted scheme=4 polarity=1 checks=197
+PASS close_resistor_corner wide_center scheme=4 polarity=1 checks=107
+PASS close_resistor_corner same_graphic scheme=4 polarity=1 checks=355
+PASS close_resistor_corner side_change scheme=4 polarity=1 checks=74
+PASS close_resistor_corner sample_gap scheme=4 polarity=1 checks=69
+PASS close_resistor_corner before_gate scheme=4 polarity=1 checks=255
+PASS close_resistor_corner count_first scheme=4 polarity=1 checks=255
+CONFIG approach=14 scheme=1 polarity=0
+synthetic controller scheme=1 mask=0x1f R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=3 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_side scheme=1 polarity=0 checks=1396
+synthetic controller scheme=1 mask=0xff R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=3 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_ff scheme=1 polarity=0 checks=1396
+synthetic route scheme=1 mask=0x1f R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=3 state=2
+PASS close_resistor_corner route_side scheme=1 polarity=0 checks=727
+synthetic route scheme=1 mask=0xff R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=3 state=2
+PASS close_resistor_corner route_ff scheme=1 polarity=0 checks=727
+PASS close_resistor_corner table_scope scheme=1 polarity=0 checks=69
+PASS close_resistor_corner ordinary_copy scheme=1 polarity=0 checks=86
+PASS close_resistor_corner no_corridor scheme=1 polarity=0 checks=115
+PASS close_resistor_corner short_time scheme=1 polarity=0 checks=83
+PASS close_resistor_corner short_distance scheme=1 polarity=0 checks=91
+PASS close_resistor_corner interrupted scheme=1 polarity=0 checks=197
+PASS close_resistor_corner wide_center scheme=1 polarity=0 checks=107
+PASS close_resistor_corner same_graphic scheme=1 polarity=0 checks=355
+PASS close_resistor_corner side_change scheme=1 polarity=0 checks=74
+PASS close_resistor_corner sample_gap scheme=1 polarity=0 checks=69
+PASS close_resistor_corner before_gate scheme=1 polarity=0 checks=255
+PASS close_resistor_corner count_first scheme=1 polarity=0 checks=255
+CONFIG approach=14 scheme=1 polarity=1
+synthetic controller scheme=1 mask=0x1f R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=3 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_side scheme=1 polarity=1 checks=1396
+synthetic controller scheme=1 mask=0xff R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=3 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_ff scheme=1 polarity=1 checks=1396
+synthetic route scheme=1 mask=0x1f R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=3 state=2
+PASS close_resistor_corner route_side scheme=1 polarity=1 checks=727
+synthetic route scheme=1 mask=0xff R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=3 state=2
+PASS close_resistor_corner route_ff scheme=1 polarity=1 checks=727
+PASS close_resistor_corner table_scope scheme=1 polarity=1 checks=69
+PASS close_resistor_corner ordinary_copy scheme=1 polarity=1 checks=86
+PASS close_resistor_corner no_corridor scheme=1 polarity=1 checks=115
+PASS close_resistor_corner short_time scheme=1 polarity=1 checks=83
+PASS close_resistor_corner short_distance scheme=1 polarity=1 checks=91
+PASS close_resistor_corner interrupted scheme=1 polarity=1 checks=197
+PASS close_resistor_corner wide_center scheme=1 polarity=1 checks=107
+PASS close_resistor_corner same_graphic scheme=1 polarity=1 checks=355
+PASS close_resistor_corner side_change scheme=1 polarity=1 checks=74
+PASS close_resistor_corner sample_gap scheme=1 polarity=1 checks=69
+PASS close_resistor_corner before_gate scheme=1 polarity=1 checks=255
+PASS close_resistor_corner count_first scheme=1 polarity=1 checks=255
+CONFIG approach=14 scheme=4 polarity=0
+synthetic controller scheme=4 mask=0x1f R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=2 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_side scheme=4 polarity=0 checks=1396
+synthetic controller scheme=4 mask=0xff R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=2 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_ff scheme=4 polarity=0 checks=1396
+synthetic route scheme=4 mask=0x1f R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=2 state=2
+PASS close_resistor_corner route_side scheme=4 polarity=0 checks=727
+synthetic route scheme=4 mask=0xff R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=2 state=2
+PASS close_resistor_corner route_ff scheme=4 polarity=0 checks=727
+PASS close_resistor_corner table_scope scheme=4 polarity=0 checks=67
+PASS close_resistor_corner ordinary_copy scheme=4 polarity=0 checks=86
+PASS close_resistor_corner no_corridor scheme=4 polarity=0 checks=115
+PASS close_resistor_corner short_time scheme=4 polarity=0 checks=83
+PASS close_resistor_corner short_distance scheme=4 polarity=0 checks=91
+PASS close_resistor_corner interrupted scheme=4 polarity=0 checks=197
+PASS close_resistor_corner wide_center scheme=4 polarity=0 checks=107
+PASS close_resistor_corner same_graphic scheme=4 polarity=0 checks=355
+PASS close_resistor_corner side_change scheme=4 polarity=0 checks=74
+PASS close_resistor_corner sample_gap scheme=4 polarity=0 checks=69
+PASS close_resistor_corner before_gate scheme=4 polarity=0 checks=255
+PASS close_resistor_corner count_first scheme=4 polarity=0 checks=255
+CONFIG approach=14 scheme=4 polarity=1
+synthetic controller scheme=4 mask=0x1f R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=2 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_side scheme=4 polarity=1 checks=1396
+synthetic controller scheme=4 mask=0xff R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=2 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_ff scheme=4 polarity=1 checks=1396
+synthetic route scheme=4 mask=0x1f R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=2 state=2
+PASS close_resistor_corner route_side scheme=4 polarity=1 checks=727
+synthetic route scheme=4 mask=0xff R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=2 state=2
+PASS close_resistor_corner route_ff scheme=4 polarity=1 checks=727
+PASS close_resistor_corner table_scope scheme=4 polarity=1 checks=67
+PASS close_resistor_corner ordinary_copy scheme=4 polarity=1 checks=86
+PASS close_resistor_corner no_corridor scheme=4 polarity=1 checks=115
+PASS close_resistor_corner short_time scheme=4 polarity=1 checks=83
+PASS close_resistor_corner short_distance scheme=4 polarity=1 checks=91
+PASS close_resistor_corner interrupted scheme=4 polarity=1 checks=197
+PASS close_resistor_corner wide_center scheme=4 polarity=1 checks=107
+PASS close_resistor_corner same_graphic scheme=4 polarity=1 checks=355
+PASS close_resistor_corner side_change scheme=4 polarity=1 checks=74
+PASS close_resistor_corner sample_gap scheme=4 polarity=1 checks=69
+PASS close_resistor_corner before_gate scheme=4 polarity=1 checks=255
+PASS close_resistor_corner count_first scheme=4 polarity=1 checks=255
+CONFIG approach=19 scheme=1 polarity=0
+synthetic controller scheme=1 mask=0x1f R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=3 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_side scheme=1 polarity=0 checks=1396
+synthetic controller scheme=1 mask=0xff R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=3 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_ff scheme=1 polarity=0 checks=1396
+synthetic route scheme=1 mask=0x1f R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=3 state=2
+PASS close_resistor_corner route_side scheme=1 polarity=0 checks=727
+synthetic route scheme=1 mask=0xff R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=3 state=2
+PASS close_resistor_corner route_ff scheme=1 polarity=0 checks=727
+PASS close_resistor_corner table_scope scheme=1 polarity=0 checks=69
+PASS close_resistor_corner ordinary_copy scheme=1 polarity=0 checks=86
+PASS close_resistor_corner no_corridor scheme=1 polarity=0 checks=115
+PASS close_resistor_corner short_time scheme=1 polarity=0 checks=83
+PASS close_resistor_corner short_distance scheme=1 polarity=0 checks=91
+PASS close_resistor_corner interrupted scheme=1 polarity=0 checks=197
+PASS close_resistor_corner wide_center scheme=1 polarity=0 checks=107
+PASS close_resistor_corner same_graphic scheme=1 polarity=0 checks=355
+PASS close_resistor_corner side_change scheme=1 polarity=0 checks=74
+PASS close_resistor_corner sample_gap scheme=1 polarity=0 checks=69
+PASS close_resistor_corner before_gate scheme=1 polarity=0 checks=255
+PASS close_resistor_corner count_first scheme=1 polarity=0 checks=255
+CONFIG approach=19 scheme=1 polarity=1
+synthetic controller scheme=1 mask=0x1f R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=3 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_side scheme=1 polarity=1 checks=1396
+synthetic controller scheme=1 mask=0xff R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=3 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_ff scheme=1 polarity=1 checks=1396
+synthetic route scheme=1 mask=0x1f R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=3 state=2
+PASS close_resistor_corner route_side scheme=1 polarity=1 checks=727
+synthetic route scheme=1 mask=0xff R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=3 state=2
+PASS close_resistor_corner route_ff scheme=1 polarity=1 checks=727
+PASS close_resistor_corner table_scope scheme=1 polarity=1 checks=69
+PASS close_resistor_corner ordinary_copy scheme=1 polarity=1 checks=86
+PASS close_resistor_corner no_corridor scheme=1 polarity=1 checks=115
+PASS close_resistor_corner short_time scheme=1 polarity=1 checks=83
+PASS close_resistor_corner short_distance scheme=1 polarity=1 checks=91
+PASS close_resistor_corner interrupted scheme=1 polarity=1 checks=197
+PASS close_resistor_corner wide_center scheme=1 polarity=1 checks=107
+PASS close_resistor_corner same_graphic scheme=1 polarity=1 checks=355
+PASS close_resistor_corner side_change scheme=1 polarity=1 checks=74
+PASS close_resistor_corner sample_gap scheme=1 polarity=1 checks=69
+PASS close_resistor_corner before_gate scheme=1 polarity=1 checks=255
+PASS close_resistor_corner count_first scheme=1 polarity=1 checks=255
+CONFIG approach=19 scheme=4 polarity=0
+synthetic controller scheme=4 mask=0x1f R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=2 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_side scheme=4 polarity=0 checks=1396
+synthetic controller scheme=4 mask=0xff R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=2 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_ff scheme=4 polarity=0 checks=1396
+synthetic route scheme=4 mask=0x1f R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=2 state=2
+PASS close_resistor_corner route_side scheme=4 polarity=0 checks=727
+synthetic route scheme=4 mask=0xff R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=2 state=2
+PASS close_resistor_corner route_ff scheme=4 polarity=0 checks=727
+PASS close_resistor_corner table_scope scheme=4 polarity=0 checks=67
+PASS close_resistor_corner ordinary_copy scheme=4 polarity=0 checks=86
+PASS close_resistor_corner no_corridor scheme=4 polarity=0 checks=115
+PASS close_resistor_corner short_time scheme=4 polarity=0 checks=83
+PASS close_resistor_corner short_distance scheme=4 polarity=0 checks=91
+PASS close_resistor_corner interrupted scheme=4 polarity=0 checks=197
+PASS close_resistor_corner wide_center scheme=4 polarity=0 checks=107
+PASS close_resistor_corner same_graphic scheme=4 polarity=0 checks=355
+PASS close_resistor_corner side_change scheme=4 polarity=0 checks=74
+PASS close_resistor_corner sample_gap scheme=4 polarity=0 checks=69
+PASS close_resistor_corner before_gate scheme=4 polarity=0 checks=255
+PASS close_resistor_corner count_first scheme=4 polarity=0 checks=255
+CONFIG approach=19 scheme=4 polarity=1
+synthetic controller scheme=4 mask=0x1f R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=2 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_side scheme=4 polarity=1 checks=1396
+synthetic controller scheme=4 mask=0xff R17_first=65.79841 clear=65.99682 corner_first=67.08807 authorize=67.28648 count=2 state=2
+synthetic controller LEFT pivots at corner=100.00000 approach=32.73766 targets=0.000/28.000
+PASS close_resistor_corner controller_ff scheme=4 polarity=1 checks=1396
+synthetic route scheme=4 mask=0x1f R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=2 state=2
+PASS close_resistor_corner route_side scheme=4 polarity=1 checks=727
+synthetic route scheme=4 mask=0xff R17_first=65.80000 clear=65.99999 corner_first=67.09998 current=67.49997 count=2 state=2
+PASS close_resistor_corner route_ff scheme=4 polarity=1 checks=727
+PASS close_resistor_corner table_scope scheme=4 polarity=1 checks=67
+PASS close_resistor_corner ordinary_copy scheme=4 polarity=1 checks=86
+PASS close_resistor_corner no_corridor scheme=4 polarity=1 checks=115
+PASS close_resistor_corner short_time scheme=4 polarity=1 checks=83
+PASS close_resistor_corner short_distance scheme=4 polarity=1 checks=91
+PASS close_resistor_corner interrupted scheme=4 polarity=1 checks=197
+PASS close_resistor_corner wide_center scheme=4 polarity=1 checks=107
+PASS close_resistor_corner same_graphic scheme=4 polarity=1 checks=355
+PASS close_resistor_corner side_change scheme=4 polarity=1 checks=74
+PASS close_resistor_corner sample_gap scheme=4 polarity=1 checks=69
+PASS close_resistor_corner before_gate scheme=4 polarity=1 checks=255
+PASS close_resistor_corner count_first scheme=4 polarity=1 checks=255
+RESULT PASS=256 FAIL=0
+ordinary_exit_edge route=/Users/zhendong/Documents/PlatformIO/Projects/car_stm32/src/route.c
+Other sources, headers and scheme 4 table = working tree; --before changes only route.c.
+Checkpoint is an already-authorized search. No sparse turn_trace expansion; no hardware access.
+Polarity 1 preserves physical raw GPIO; polarity 0 complements GPIO to preserve the same line input.
+FAIL field controller_init:272: route[13].angle_deg==-90 && route[13].turn_approach_cm==9
+FAIL polarity=0 case=field exit=1
+FAIL synthetic controller_init:272: route[13].angle_deg==-90 && route[13].turn_approach_cm==9
+FAIL polarity=0 case=synthetic exit=1
+PASS ordinary_exit_edge mirrors polarity=0 checks=1088
+PASS ordinary_exit_edge fastcenter polarity=0 checks=162
+PASS ordinary_exit_edge same_side polarity=0 checks=272
+PASS ordinary_exit_edge minimum polarity=0 checks=210
+PASS ordinary_exit_edge heading polarity=0 checks=528
+PASS ordinary_exit_edge priority polarity=0 checks=200
+PASS ordinary_exit_edge short_unchanged polarity=0 checks=68
+PASS ordinary_exit_edge nan_heading polarity=0 checks=5
+PASS ordinary_exit_edge alternating polarity=0 checks=242
+PASS ordinary_exit_edge break0 polarity=0 checks=264
+PASS ordinary_exit_edge break1 polarity=0 checks=264
+PASS ordinary_exit_edge break2 polarity=0 checks=264
+PASS ordinary_exit_edge break3 polarity=0 checks=264
+PASS ordinary_exit_edge break4 polarity=0 checks=262
+PASS ordinary_exit_edge break5 polarity=0 checks=262
+PASS ordinary_exit_edge break6 polarity=0 checks=262
+PASS ordinary_exit_edge break7 polarity=0 checks=264
+PASS ordinary_exit_edge break8 polarity=0 checks=262
+PASS ordinary_exit_edge break9 polarity=0 checks=262
+PASS ordinary_exit_edge break10 polarity=0 checks=262
+PASS ordinary_exit_edge break11 polarity=0 checks=262
+FAIL field controller_init:272: route[13].angle_deg==-90 && route[13].turn_approach_cm==9
+FAIL polarity=1 case=field exit=1
+FAIL synthetic controller_init:272: route[13].angle_deg==-90 && route[13].turn_approach_cm==9
+FAIL polarity=1 case=synthetic exit=1
+PASS ordinary_exit_edge mirrors polarity=1 checks=1088
+PASS ordinary_exit_edge fastcenter polarity=1 checks=162
+PASS ordinary_exit_edge same_side polarity=1 checks=272
+PASS ordinary_exit_edge minimum polarity=1 checks=210
+PASS ordinary_exit_edge heading polarity=1 checks=528
+PASS ordinary_exit_edge priority polarity=1 checks=200
+PASS ordinary_exit_edge short_unchanged polarity=1 checks=68
+PASS ordinary_exit_edge nan_heading polarity=1 checks=5
+PASS ordinary_exit_edge alternating polarity=1 checks=242
+PASS ordinary_exit_edge break0 polarity=1 checks=264
+PASS ordinary_exit_edge break1 polarity=1 checks=264
+PASS ordinary_exit_edge break2 polarity=1 checks=264
+PASS ordinary_exit_edge break3 polarity=1 checks=264
+PASS ordinary_exit_edge break4 polarity=1 checks=262
+PASS ordinary_exit_edge break5 polarity=1 checks=262
+PASS ordinary_exit_edge break6 polarity=1 checks=262
+PASS ordinary_exit_edge break7 polarity=1 checks=264
+PASS ordinary_exit_edge break8 polarity=1 checks=262
+PASS ordinary_exit_edge break9 polarity=1 checks=262
+PASS ordinary_exit_edge break10 polarity=1 checks=262
+PASS ordinary_exit_edge break11 polarity=1 checks=262
+RESULT PASS=42 FAIL=4

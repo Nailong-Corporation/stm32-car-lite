@@ -74,6 +74,11 @@ typedef struct {
      * 没有这份快照就无法事后区分“超宽/两区/无线/单线但故障锁存”。 */
     GrayObservation start_observation;
     uint8_t start_valid_count;
+    /* issue #9 运行期 IMU 采样诊断：区分无新样本 / I2C 故障 / 数据非法。
+     * imu_ready 仅表示“本周期拿到并使用了新样本”；STALE 时仍保持 HEADING_IMU。 */
+    uint8_t imu_sample_state; /* Mpu6050Sample：0 OK / 1 STALE / 2 FAULT_I2C / 3 FAULT_DATA */
+    uint8_t imu_fault_streak;
+    uint32_t imu_ok_count, imu_stale_count, imu_fault_count, imu_retry_count;
 } ControlDiagnostics;
 
 /* Debugger access only. 0 = none, 1 = one-shot start, 2 = stop. No ISR writes. */

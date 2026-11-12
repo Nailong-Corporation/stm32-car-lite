@@ -1,0 +1,153 @@
+scheme=1 search=6.0 completion=1017.3958 west_advance=13.4000 anchor=1003.9962
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=6.0 corner=72.4 mask=0x1f pivot_west=100.0991
+scheme=1 search=6.0 completion=1017.3958 west_advance=13.4000 anchor=1003.9962
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=6.0 corner=72.4 mask=0xff pivot_west=100.0991
+scheme=1 search=6.0 completion=1017.3958 west_advance=13.4000 anchor=1003.9962
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=6.0 corner=76.0 mask=0x1f pivot_west=100.0991
+scheme=1 search=6.0 completion=1017.3958 west_advance=13.4000 anchor=1003.9962
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=6.0 corner=76.0 mask=0xff pivot_west=100.0991
+scheme=1 search=10.0 completion=1021.3948 west_advance=17.4000 anchor=1003.9962
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=10.0 corner=72.4 mask=0x1f pivot_west=100.0991
+scheme=1 search=10.0 completion=1021.3948 west_advance=17.4000 anchor=1003.9962
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=10.0 corner=72.4 mask=0xff pivot_west=100.0991
+scheme=1 search=10.0 completion=1021.3948 west_advance=17.4000 anchor=1003.9962
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=10.0 corner=76.0 mask=0x1f pivot_west=100.0991
+scheme=1 search=10.0 completion=1021.3948 west_advance=17.4000 anchor=1003.9962
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=10.0 corner=76.0 mask=0xff pivot_west=100.0991
+scheme=1 search=0.0 completion=1011.3972 west_advance=7.4000 anchor=1003.9962
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=0.0 corner=72.4 mask=0x1f pivot_west=100.0991
+scheme=1 search=0.0 completion=1011.3972 west_advance=7.4000 anchor=1003.9962
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=0.0 corner=72.4 mask=0xff pivot_west=100.0991
+scheme=1 search=0.0 completion=1011.3972 west_advance=7.4000 anchor=1003.9962
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=0.0 corner=76.0 mask=0x1f pivot_west=100.0991
+scheme=1 search=0.0 completion=1011.3972 west_advance=7.4000 anchor=1003.9962
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=0.0 corner=76.0 mask=0xff pivot_west=100.0991
+PASS R17 tracking cleared on active START/recovery and pose exit anchored once
+PASS R17 preceding-turn origin scheme=1 polarity=0 checks=12752
+scheme=1 search=6.0 completion=1017.3958 west_advance=13.4000 anchor=1003.9962
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=6.0 corner=72.4 mask=0x1f pivot_west=100.0991
+scheme=1 search=6.0 completion=1017.3958 west_advance=13.4000 anchor=1003.9962
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=6.0 corner=72.4 mask=0xff pivot_west=100.0991
+scheme=1 search=6.0 completion=1017.3958 west_advance=13.4000 anchor=1003.9962
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=6.0 corner=76.0 mask=0x1f pivot_west=100.0991
+scheme=1 search=6.0 completion=1017.3958 west_advance=13.4000 anchor=1003.9962
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=6.0 corner=76.0 mask=0xff pivot_west=100.0991
+scheme=1 search=10.0 completion=1021.3948 west_advance=17.4000 anchor=1003.9962
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=10.0 corner=72.4 mask=0x1f pivot_west=100.0991
+scheme=1 search=10.0 completion=1021.3948 west_advance=17.4000 anchor=1003.9962
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=10.0 corner=72.4 mask=0xff pivot_west=100.0991
+scheme=1 search=10.0 completion=1021.3948 west_advance=17.4000 anchor=1003.9962
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=10.0 corner=76.0 mask=0x1f pivot_west=100.0991
+scheme=1 search=10.0 completion=1021.3948 west_advance=17.4000 anchor=1003.9962
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=10.0 corner=76.0 mask=0xff pivot_west=100.0991
+scheme=1 search=0.0 completion=1011.3972 west_advance=7.4000 anchor=1003.9962
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=0.0 corner=72.4 mask=0x1f pivot_west=100.0991
+scheme=1 search=0.0 completion=1011.3972 west_advance=7.4000 anchor=1003.9962
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=0.0 corner=72.4 mask=0xff pivot_west=100.0991
+scheme=1 search=0.0 completion=1011.3972 west_advance=7.4000 anchor=1003.9962
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=0.0 corner=76.0 mask=0x1f pivot_west=100.0991
+scheme=1 search=0.0 completion=1011.3972 west_advance=7.4000 anchor=1003.9962
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=0.0 corner=76.0 mask=0xff pivot_west=100.0991
+PASS R17 tracking cleared on active START/recovery and pose exit anchored once
+PASS R17 preceding-turn origin scheme=1 polarity=1 checks=12752
+scheme=4 search=6.0 completion=1017.3958 west_advance=13.4000 anchor=1003.9962
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=6.0 corner=72.4 mask=0x1f pivot_west=100.0991
+scheme=4 search=6.0 completion=1017.3958 west_advance=13.4000 anchor=1003.9962
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=6.0 corner=72.4 mask=0xff pivot_west=100.0991
+scheme=4 search=6.0 completion=1017.3958 west_advance=13.4000 anchor=1003.9962
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=6.0 corner=76.0 mask=0x1f pivot_west=100.0991
+scheme=4 search=6.0 completion=1017.3958 west_advance=13.4000 anchor=1003.9962
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=6.0 corner=76.0 mask=0xff pivot_west=100.0991
+scheme=4 search=10.0 completion=1021.3948 west_advance=17.4000 anchor=1003.9962
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=10.0 corner=72.4 mask=0x1f pivot_west=100.0991
+scheme=4 search=10.0 completion=1021.3948 west_advance=17.4000 anchor=1003.9962
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=10.0 corner=72.4 mask=0xff pivot_west=100.0991
+scheme=4 search=10.0 completion=1021.3948 west_advance=17.4000 anchor=1003.9962
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=10.0 corner=76.0 mask=0x1f pivot_west=100.0991
+scheme=4 search=10.0 completion=1021.3948 west_advance=17.4000 anchor=1003.9962
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=10.0 corner=76.0 mask=0xff pivot_west=100.0991
+scheme=4 search=0.0 completion=1011.3972 west_advance=7.4000 anchor=1003.9962
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=0.0 corner=72.4 mask=0x1f pivot_west=100.0991
+scheme=4 search=0.0 completion=1011.3972 west_advance=7.4000 anchor=1003.9962
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=0.0 corner=72.4 mask=0xff pivot_west=100.0991
+scheme=4 search=0.0 completion=1011.3972 west_advance=7.4000 anchor=1003.9962
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=0.0 corner=76.0 mask=0x1f pivot_west=100.0991
+scheme=4 search=0.0 completion=1011.3972 west_advance=7.4000 anchor=1003.9962
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=0.0 corner=76.0 mask=0xff pivot_west=100.0991
+PASS R17 tracking cleared on active START/recovery and pose exit anchored once
+PASS R17 preceding-turn origin scheme=4 polarity=0 checks=12752
+scheme=4 search=6.0 completion=1017.3958 west_advance=13.4000 anchor=1003.9962
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=6.0 corner=72.4 mask=0x1f pivot_west=100.0991
+scheme=4 search=6.0 completion=1017.3958 west_advance=13.4000 anchor=1003.9962
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=6.0 corner=72.4 mask=0xff pivot_west=100.0991
+scheme=4 search=6.0 completion=1017.3958 west_advance=13.4000 anchor=1003.9962
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=6.0 corner=76.0 mask=0x1f pivot_west=100.0991
+scheme=4 search=6.0 completion=1017.3958 west_advance=13.4000 anchor=1003.9962
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=6.0 corner=76.0 mask=0xff pivot_west=100.0991
+scheme=4 search=10.0 completion=1021.3948 west_advance=17.4000 anchor=1003.9962
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=10.0 corner=72.4 mask=0x1f pivot_west=100.0991
+scheme=4 search=10.0 completion=1021.3948 west_advance=17.4000 anchor=1003.9962
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=10.0 corner=72.4 mask=0xff pivot_west=100.0991
+scheme=4 search=10.0 completion=1021.3948 west_advance=17.4000 anchor=1003.9962
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=10.0 corner=76.0 mask=0x1f pivot_west=100.0991
+scheme=4 search=10.0 completion=1021.3948 west_advance=17.4000 anchor=1003.9962
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=10.0 corner=76.0 mask=0xff pivot_west=100.0991
+scheme=4 search=0.0 completion=1011.3972 west_advance=7.4000 anchor=1003.9962
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=0.0 corner=72.4 mask=0x1f pivot_west=100.0991
+scheme=4 search=0.0 completion=1011.3972 west_advance=7.4000 anchor=1003.9962
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=0.0 corner=72.4 mask=0xff pivot_west=100.0991
+scheme=4 search=0.0 completion=1011.3972 west_advance=7.4000 anchor=1003.9962
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=0.0 corner=76.0 mask=0x1f pivot_west=100.0991
+scheme=4 search=0.0 completion=1011.3972 west_advance=7.4000 anchor=1003.9962
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+PASS R17 origin search=0.0 corner=76.0 mask=0xff pivot_west=100.0991
+PASS R17 tracking cleared on active START/recovery and pose exit anchored once
+PASS R17 preceding-turn origin scheme=4 polarity=1 checks=12752
+RESULT R17 origin PASS=4 FAIL=0

@@ -1,0 +1,2 @@
+PASS: PC13 dark during gyro init, steady on when healthy, blinks 250 ms on/off when the gyro failed or fell back to encoders, verdict re-latched once per second, and off is driven before output mode
+PASS: PC13 dark during gyro init, steady on when healthy, blinks 250 ms on/off when the gyro failed or fell back to encoders, verdict re-latched once per second, and off is driven before output mode

@@ -8,7 +8,17 @@
 typedef enum { LINE_IDLE, LINE_TRACKING, LINE_GAP_HOLD, LINE_JUNCTION, LINE_STOPPED } LineState;
 typedef enum { HEADING_ENCODER, HEADING_IMU } HeadingSource;
 typedef enum { HEADING_FALLBACK_NONE, HEADING_FALLBACK_STARTUP,
-               HEADING_FALLBACK_DATA } HeadingFallbackReason;
+               HEADING_FALLBACK_DATA, HEADING_FALLBACK_I2C } HeadingFallbackReason;
+/* IMU 采样状态（issue #9）：区分“本轮无新样本”与“数据不可信”。
+ * 旧 bool 接口把两者混成 false，使正常的 1 kHz/200 Hz 采样相位竞争也会
+ * 永久锁定编码器。STALE 保持上一帧航向；I2C 失败需连续多帧确认；
+ * 数据非法（NaN/越界角速度/俯仰保护）仍立即降级。 */
+typedef enum {
+    HEADING_SAMPLE_OK = 0,
+    HEADING_SAMPLE_STALE = 1,
+    HEADING_SAMPLE_FAULT_I2C = 2,
+    HEADING_SAMPLE_FAULT_DATA = 3
+} HeadingSample;
 typedef enum {
     LINE_STOP_NONE, LINE_STOP_REQUEST, LINE_STOP_LOST, LINE_STOP_FAULT,
     LINE_STOP_ENCODER, LINE_STOP_CALIBRATION, LINE_STOP_ROUTE, LINE_STOP_ROUTE_COMPLETE,
@@ -165,6 +175,14 @@ typedef struct {
     HeadingSource heading_source;
     HeadingFallbackReason heading_fallback_reason;
     uint32_t heading_fallback_ms; /* Sticky until line_follow_init / MCU reset. */
+    /* issue #9：IMU 采样状态与降级确认。
+     * imu_fault_streak 在 I2C 失败帧累计，只有 OK（新样本）清零；STALE
+     * 既不计失败也不清零，避免“失败/无新样本”交替时永远不降级。
+     * imu_heading_last_* 保存最近一次可用航向，短暂故障期间继续使用。 */
+    uint8_t imu_sample_state; /* 最近一次 HeadingSample（诊断）。 */
+    uint8_t imu_fault_streak; /* 连续 I2C 失败帧数。 */
+    bool imu_heading_last_valid;
+    float imu_heading_last_rad;
     /* 2026-11-08 START 时对齐 IMU 相对航向的零点：位姿导航假设「START 瞬间车头朝向
      * 赛道起点航向、里程位姿为零」。上电后被搬动/旋转过的车体会让相对航向不为 0，
      * 旧换算 world = h − π/2 会把本行 waypoint 算到车后，位姿触发在 d≈0 就接受动作
@@ -183,9 +201,15 @@ void line_follow_set_braking_accel(LineFollow *follow, bool valid, float accel_c
 void line_follow_acknowledge_tilt(LineFollow *follow);
 void line_follow_update(LineFollow *follow, GrayObservation observation, EncoderCounts counts,
                         uint32_t now_ms, float dt, bool start_request);
-/* IMU 首个无效航向锁定降级编码器，从当前航向继续积分；不自动切回 IMU。 */
+/* IMU 首个无效航向锁定降级编码器，从当前航向继续积分；不自动切回 IMU。
+ * 兼容旧夹具：imu_valid=false 等价于 HEADING_SAMPLE_FAULT_DATA（立即降级）。 */
 void line_follow_update_heading(LineFollow *follow, GrayObservation observation,
                         EncoderCounts counts, uint32_t now_ms, float dt, bool start_request,
                         bool imu_valid, float imu_heading_rad);
+/* 运行期 IMU 采样接口：STALE 保持上一帧航向，I2C 故障须连续
+ * MPU6050_HEADING_FAULT_FRAMES 帧才降级，数据非法立即降级。 */
+void line_follow_update_heading_sample(LineFollow *follow, GrayObservation observation,
+                        EncoderCounts counts, uint32_t now_ms, float dt, bool start_request,
+                        HeadingSample imu_sample, float imu_heading_rad);
 bool line_follow_have_recent_position(const LineFollow *follow, uint32_t now_ms);
 #endif

@@ -1,0 +1,3 @@
+PASS: MPU stationary median calibration and movement rejection; centered-line button START accepted; spike rejection; probe/bus faults; stationary/90deg integration; one I2C burst per control cycle
+--- pitch=0 ---
+PASS: MPU stationary median calibration and movement rejection; centered-line button START accepted; spike rejection; probe/bus faults; stationary/90deg integration; one I2C burst per control cycle

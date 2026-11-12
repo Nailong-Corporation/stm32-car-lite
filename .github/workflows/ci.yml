@@ -1,0 +1,60 @@
+name: CI
+
+# 只验证固件可交叉编译（pio run）。主机回归暂不上 CI：
+# test/run_host_tests.sh 目前会在 run_pose_clear_anchor_tests.sh
+# （controller_row6，两极性）中断，另有 run_ring_test_start_pose_tests.sh、
+# run_hexagon_entry_tests.sh 与 docs/evidence/2026-11-05-entry-loss
+# 的归档夹具为既有红测；修好后再把回归加进来。
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  firmware:
+    name: Firmware build (genericSTM32F103C8)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      # 平台、arm-none-eabi 工具链与 stm32cube 框架都在 ~/.platformio，
+      # 缓存后二次构建约 40 秒；缓存键跟随 platformio.ini。
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+          restore-keys: |
+            pio-${{ runner.os }}-
+
+      - name: Install PlatformIO Core
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --upgrade platformio
+
+      - name: Build firmware
+        run: pio run
+
+      - name: Report memory usage
+        run: pio run -t size
+
+      - name: Upload firmware artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ github.sha }}
+          path: |
+            .pio/build/genericSTM32F103C8/firmware.bin
+            .pio/build/genericSTM32F103C8/firmware.elf
+          if-no-files-found: error
+          retention-days: 14

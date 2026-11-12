@@ -1,9 +1,11 @@
 #include "main.h"
+#include "status_led.h"
 
 /**
- * @brief 处理系统滴答中断，仅递增 HAL 毫秒时基，不在中断内执行控制算法。
+ * @brief 处理系统滴答中断，递增 HAL 毫秒时基并给状态灯提供 1 s 复查时基；
+ * 不在中断内执行控制算法，也不在中断里读写 I2C。
  */
-void SysTick_Handler(void) { HAL_IncTick(); }
+void SysTick_Handler(void) { HAL_IncTick(); status_led_tick(); }
 /**
  * @brief 不可屏蔽中断入口，转入统一异常处理以请求电机停车。
  */

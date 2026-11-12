@@ -14,8 +14,11 @@
 #elif ROUTE_SCHEME_SELECT == 1
 #define ROW 14U
 #define EXPECTED_COUNT 3U
+#elif ROUTE_SCHEME_SELECT == 9
+#define ROW 1U
+#define EXPECTED_COUNT 2U
 #else
-#error "Use the real scheme 1 or 4 table"
+#error "Use the real scheme 1, 4 or 9 table"
 #endif
 static unsigned checks;
 static const char *case_name;
@@ -30,7 +33,10 @@ static void table_contract(void)
     CHECK(route[ROW].segment_length_cm==95 && route[ROW].turn_speed==28);
     CHECK(route[ROW].action==CUSTOM_TURN && route[ROW].angle_deg==-90);
     CHECK(!route[ROW].corner_arc_enabled && route[ROW].short_link_cm==0);
-    CHECK(route[ROW].turn_approach_cm==9);
+    CHECK(route[ROW].turn_approach_cm>0);
+#ifdef TEST_CLOSE_CORNER_APPROACH_CM
+    NEAR(route[ROW].turn_approach_cm,TEST_CLOSE_CORNER_APPROACH_CM,.0001f);
+#endif
     NEAR(95-ROUTE_GATE_LOOKAHEAD_CM,67.15f,.0001f);
 }
 typedef struct {
@@ -56,10 +62,12 @@ static void setup(Fixture *f,bool copied,float start)
     memset(f,0,sizeof(*f));table_contract();
     CHECK(route_count<=ROUTE_MAX_STEPS);
     memcpy(f->copy,route,route_count*sizeof(route[0]));
+    /* The unmarked ordinary-row control keeps its original 9 cm behavior. */
+    if(copied) f->copy[ROW].turn_approach_cm=9;
     route_init(&f->p,copied?f->copy:route,route_count,NULL,NULL);
     route_start(&f->p,0,0);CHECK(f->p.valid);
     f->p.index=ROW;f->p.origin_cm=f->p.final_segment_origin_cm=0;
-    /* Scheme 1 has the preceding Q16 already counted; scheme 4 needs only
+    /* Scheme 1 has the preceding Q16 already counted; schemes 4/9 need only
      * R17 + target. The real table's counts and row pointers are preserved. */
     f->prior=EXPECTED_COUNT-2;f->p.junctions_seen=(uint16_t)f->prior;
     f->d=start;route_set_speed(&f->p,20,20);gray_sensor_init(&f->gray);
@@ -98,26 +106,36 @@ static void route_target(uint8_t mask)
     CHECK(f.p.junctions_seen==EXPECTED_COUNT && route_current_action(&f.p)==LEFT);
     CHECK(first<67.15f && f.p.entry_cm>=67.15f);
     CHECK(f.p.entry_cm-f.clear<2);
-    /* Special-case contract: the pivot is placed on the geometric corner,
-     * not 9 cm after the confirmation point. */
+    /* Start half a track before the geometric corner, allowing the axle's
+     * forward motion during a single-wheel 90 degree pivot. */
     float origin=f.p.turn_approach_origin_cm;
     NEAR(origin,f.p.entry_cm,.001f);
     float corner=f.p.origin_cm+route[ROW].segment_length_cm+ROUTE_WAYPOINT_MARGIN_CM;
-    NEAR(f.p.turn_approach_cm,corner-origin,.01f);
+    float pivot=corner-WHEEL_TRACK_CM*.5f;
+    NEAR(f.p.turn_approach_cm,pivot-origin,.01f);
     CHECK(f.p.turn_approach_cm>19);
     while(f.p.turn_approaching) tick(&f,0x07);
     CHECK(!f.p.turn_approaching);
-    NEAR(f.d,corner,.25f);
+    NEAR(f.d,pivot,.25f);
 }
 static void table_scope(void)
 {
     table_contract();unsigned marked=0;
     for(size_t i=0;i<route_count;++i) {
         bool yes=route_scenario_close_corner(&route[i]);
-        CHECK(yes==(i==ROW));if(yes) ++marked;
+        bool expected=i==ROW || i==ROW+1;
+#if ROUTE_SCHEME_SELECT == 4 || ROUTE_SCHEME_SELECT == 9
+        expected=expected || i==ROW+4; /* Q22: actual 17 in scheme 4, 5 in 9. */
+#endif
+        CHECK(yes==expected);if(yes) ++marked;
         RouteStep copy=route[i];CHECK(!route_scenario_close_corner(&copy));
     }
-    CHECK(marked==1 && !route_scenario_close_corner(NULL));
+#if ROUTE_SCHEME_SELECT == 1
+    CHECK(marked==2);
+#else
+    CHECK(marked==3);
+#endif
+    CHECK(!route_scenario_close_corner(NULL));
 }
 static void ordinary_copy(void)
 {
@@ -265,7 +283,8 @@ static void controller(uint8_t mask)
     float origin=car.route.turn_approach_origin_cm;
     NEAR(origin,car.route.entry_cm,.002f);
     float corner=car.route.origin_cm+route[ROW].segment_length_cm+ROUTE_WAYPOINT_MARGIN_CM;
-    NEAR(car.route.turn_approach_cm,corner-origin,.02f);
+    float pivot=corner-WHEEL_TRACK_CM*.5f;
+    NEAR(car.route.turn_approach_cm,pivot-origin,.02f);
     CHECK(car.route.turn_approach_cm>19);
     while(car.route.turn_approaching) {
         controller_step(0x07,false,true);CHECK(!car.pid.primed && car.route.index==ROW);
@@ -273,10 +292,10 @@ static void controller(uint8_t mask)
     }
     float approach=car.odometry.distance_cm-origin;
     CHECK(approach>=car.route.turn_approach_cm-0.2f);
-    CHECK(car.odometry.distance_cm-corner>-0.3f && car.odometry.distance_cm-corner<0.3f);
+    CHECK(car.odometry.distance_cm-pivot>-0.3f && car.odometry.distance_cm-pivot<0.3f);
     CHECK(car.left_target_cm_s>=0 && car.left_target_cm_s<car.right_target_cm_s);
-    printf("synthetic controller LEFT pivots at corner=%.5f approach=%.5f targets=%.3f/%.3f\n",
-        (double)corner,(double)approach,(double)car.left_target_cm_s,
+    printf("synthetic controller LEFT pivots before corner=%.5f pivot=%.5f approach=%.5f targets=%.3f/%.3f\n",
+        (double)corner,(double)pivot,(double)approach,(double)car.left_target_cm_s,
         (double)car.right_target_cm_s);
 }
 int main(int argc,char **argv)

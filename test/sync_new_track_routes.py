@@ -47,13 +47,15 @@ header = '''#include "route.h"
  * 本文件由 test/sync_new_track_routes.py 生成。
  */
 #ifndef ROUTE_SCHEME_SELECT
-#define ROUTE_SCHEME_SELECT 0
+#define ROUTE_SCHEME_SELECT 9
 #endif
 
 /* 起跑位姿锚点：方案 8 的环岛测试必须锚在环岛北侧入口 (345,110) 朝南，
  * 否则 HEXAGON 的固定环岛中心 (310,165) 离车约 380 cm，入环阶段 35 cm 后
  * 必然 ENTRY_SPEED。其它方案仍用生产的 P(0,110) 朝北。 */
-#if (ROUTE_SCHEME_SELECT == 8)
+#if (ROUTE_SCHEME_SELECT == 9)
+static const RouteStartPose route_scenario_pose={375.0f,220.0f,-1.570796327f};
+#elif (ROUTE_SCHEME_SELECT == 8)
 static const RouteStartPose route_scenario_pose={345.0f,110.0f,1.570796327f};
 #else
 static const RouteStartPose route_scenario_pose={ROUTE_START_X_CM,ROUTE_START_Y_CM,
@@ -66,24 +68,40 @@ const RouteStep route[] = {
 
 # Printed-元件紧接转角特例（用户 2026-11-11 明确授权）：顶边西行 95 cm 行，
 # R17 电阻与 (275,0) 角点间距小于 8 路杆前伸量，旧规则会把两者合成一个路口。
-# 定位完全按表内容（段长/角度/普通直走距离），不绑定行号。
+# 按段长/角度/前一长段定位，不绑定行号或直走距离的具体数值。
 CLOSE_CORNER_FOOTER = '''
-/* 电阻 R17 紧接 (275,0) 角点的 95 cm 行（用户明确允许的特例）。
- * 按表内容定位：段长 95、-90°、普通直角直走距离，且前一行是 x=375/350 北上
- * 的长直段（215/220 cm）。不绑定行号，用户手工改表或增删行也不会失效；
- * 方案 2/6 里 95 cm 的左转行前面是 185 cm 横段，不会被误判。 */
+/* 几何枢轴特例：R17 后的 95 cm、紧接的 Q18 45 cm，以及方案 4/8/9 的 Q22 245 cm。
+ * 按相邻段内容识别，不绑定索引或正直走距离的具体值。保留前一弯的出口轴位移，
+ * 段距门禁与角点前半轮距的枢轴使用同一原点，避免目标图形在门禁前被当作过口。 */
 bool route_scenario_close_corner(const RouteStep *step)
 {
 #if (ROUTE_SCHEME_SELECT == 1 || ROUTE_SCHEME_SELECT == 4 || \\
-     ROUTE_SCHEME_SELECT == 5 || ROUTE_SCHEME_SELECT == 8)
+     ROUTE_SCHEME_SELECT == 5 || ROUTE_SCHEME_SELECT == 8 || ROUTE_SCHEME_SELECT == 9)
     for(size_t i=1;i<route_count;++i) {
         const RouteStep *r=&route[i];
+        if(step!=r || r->action!=CUSTOM_TURN || r->corner_arc_enabled ||
+           r->short_link_cm!=0.0f || r->angle_deg!=-90.0f ||
+           !(r->turn_approach_cm>0.0f)) continue;
         float prev=route[i-1].segment_length_cm;
-        if(r->action==CUSTOM_TURN && r->short_link_cm==0.0f &&
-           r->segment_length_cm==95.0f && r->angle_deg==-90.0f &&
-           (prev==215.0f || prev==220.0f) &&
-           fabsf(r->turn_approach_cm-TURN_RIGHT_ANGLE_STRAIGHT_CM)<0.002f)
-            return step==r;
+        if(r->segment_length_cm==95.0f && (prev==215.0f || prev==220.0f))
+            return true;
+        if(i>=2 && r->segment_length_cm==45.0f && prev==95.0f) {
+            const RouteStep *prior=&route[i-1];
+            float long_leg=route[i-2].segment_length_cm;
+            if(prior->action==CUSTOM_TURN && prior->angle_deg==-90.0f &&
+               !prior->corner_arc_enabled && prior->short_link_cm==0.0f &&
+               prior->turn_approach_cm>0.0f &&
+               (long_leg==215.0f || long_leg==220.0f)) return true;
+        }
+#if (ROUTE_SCHEME_SELECT == 4 || ROUTE_SCHEME_SELECT == 8 || ROUTE_SCHEME_SELECT == 9)
+        if(i>=2 && r->segment_length_cm==245.0f && prev==45.0f) {
+            const RouteStep *prior=&route[i-1];
+            if(prior->action==CUSTOM_TURN && prior->angle_deg==-90.0f &&
+               !prior->corner_arc_enabled && prior->short_link_cm==0.0f &&
+               prior->turn_approach_cm>0.0f && route[i-2].segment_length_cm==65.0f)
+                return true;
+        }
+#endif
     }
 #endif
     (void)step;return false;
@@ -149,6 +167,8 @@ for n, (count, cruise, angle, length) in enumerate(debug_rows):
     body += row(count, angle, length, f'调试 {n}', turn=50, cruise=cruise,
                 arc=arc_flag(angle, length, nxt, 0, 0), turn_approach=corner_approach(_wx, _wy))
 for key, scheme in manifest['schemes'].items():
+    if key == '9':
+        raise SystemExit('scheme 9 is maintained in src/route_table.c; do not regenerate it from geometry')
     body += f'\n#elif (ROUTE_SCHEME_SELECT == {key})\n    /* {scheme["name"]} */\n'
     scheme_cruise = int(scheme.get('cruise_speed_cm_s', cruise_default))
     scheme_turn = float(scheme.get('turn_speed_cm_s', turn_default))
@@ -168,6 +188,14 @@ for key, scheme in manifest['schemes'].items():
         body += row(count, angle, geometric, f'{n}: {note}', turn=scheme_turn, cruise=scheme_cruise,
                     short_link=short_link, arc=arc_flag(angle, geometric-margin, nxt, short_link, next_short),
                     action=action, turn_approach=corner_approach(wx, wy))
+# Scheme 9 preserves the calibrated, handwritten suffix verbatim. This does not
+# make regeneration safe for the OTHER handwritten schemes: review those first.
+current_table = (root / 'src/route_table.c').read_text()
+scheme9 = re.search(r'^#elif \(ROUTE_SCHEME_SELECT == 9\)\n.*?(?=^#elif|^#endif)',
+                    current_table, flags=re.MULTILINE | re.DOTALL)
+if scheme9 is None:
+    raise SystemExit('missing handwritten scheme 9 in src/route_table.c')
+body += '\n' + scheme9.group(0)
 c_source = header + body + '\n#endif\n};\n\nconst size_t route_count = sizeof(route) / sizeof(route[0]);\n' + CLOSE_CORNER_FOOTER
 parser_path = simulator / 'src/sim/route_parser.ts'
 parser = parser_path.read_text()
