@@ -36,20 +36,25 @@ with tempfile.TemporaryDirectory(prefix='close_resistor_corner_') as temp:
     # Change only the ninth field on the R17 -> (275,0) rows. The production
     # table and its handwritten calibrations are never regenerated or edited.
     text = table.read_text()
+    table_schemes = set(re.findall(
+        r'^#(?:if|elif)\s*\(ROUTE_SCHEME_SELECT\s*==\s*(\d+)\)', text, re.MULTILINE))
+    schemes = (1, 4, 9) if '9' in table_schemes else (1, 4)
+    expected_rows = len(table_schemes.intersection({'1', '4', '5', '8', '9'}))
     pattern = (r'(^    \{[^\n]*,\s*95\.0f,\s*0\.0f,\s*)[^}\n]+'
-               r'(\}, /\* 14: 顶边西至 \(275,0\)[^\n]*)')
+               r'(\}, /\* \d+: 顶边西至 \(275,0\)[^\n]*)')
     for approach in (9, 14, 19):
         modified, count = re.subn(pattern, lambda m: m[1] + str(approach) + '.0f' + m[2],
                                   text, flags=re.MULTILINE)
-        if count != 4:
-            raise SystemExit('Expected four R17 corner rows, found ' + str(count))
+        if count != expected_rows:
+            raise SystemExit('Expected ' + str(expected_rows) +
+                             ' R17 corner rows for the table schemes, found ' + str(count))
         variant = temp / ('table_' + str(approach) + '.c')
         variant.write_text(modified)
         variants.append((str(approach), variant,
                          ['-DTEST_CLOSE_CORNER_APPROACH_CM=' + str(approach) + '.0f']))
     configurations = [(label, path, flags, scheme, polarity)
                       for label, path, flags in variants
-                      for scheme in (1, 4) for polarity in (0, 1)]
+                      for scheme in schemes for polarity in (0, 1)]
     for label, table_path, flags, scheme, polarity in configurations:
         print('CONFIG approach=' + label + ' scheme=' + str(scheme) +
               ' polarity=' + str(polarity), flush=True)

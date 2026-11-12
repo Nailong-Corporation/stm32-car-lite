@@ -11,8 +11,10 @@
 #define ROW 13U
 #elif ROUTE_SCHEME_SELECT == 1
 #define ROW 14U
+#elif ROUTE_SCHEME_SELECT == 9
+#define ROW 1U
 #else
-#error "Use scheme 1 or 4"
+#error "Use scheme 1, 4 or 9"
 #endif
 static const float pi=3.14159265359f;
 static unsigned checks;

@@ -14,8 +14,11 @@
 #elif ROUTE_SCHEME_SELECT == 1
 #define ROW 14U
 #define EXPECTED_COUNT 3U
+#elif ROUTE_SCHEME_SELECT == 9
+#define ROW 1U
+#define EXPECTED_COUNT 2U
 #else
-#error "Use the real scheme 1 or 4 table"
+#error "Use the real scheme 1, 4 or 9 table"
 #endif
 static unsigned checks;
 static const char *case_name;
@@ -64,7 +67,7 @@ static void setup(Fixture *f,bool copied,float start)
     route_init(&f->p,copied?f->copy:route,route_count,NULL,NULL);
     route_start(&f->p,0,0);CHECK(f->p.valid);
     f->p.index=ROW;f->p.origin_cm=f->p.final_segment_origin_cm=0;
-    /* Scheme 1 has the preceding Q16 already counted; scheme 4 needs only
+    /* Scheme 1 has the preceding Q16 already counted; schemes 4/9 need only
      * R17 + target. The real table's counts and row pointers are preserved. */
     f->prior=EXPECTED_COUNT-2;f->p.junctions_seen=(uint16_t)f->prior;
     f->d=start;route_set_speed(&f->p,20,20);gray_sensor_init(&f->gray);
@@ -120,10 +123,19 @@ static void table_scope(void)
     table_contract();unsigned marked=0;
     for(size_t i=0;i<route_count;++i) {
         bool yes=route_scenario_close_corner(&route[i]);
-        CHECK(yes==(i==ROW));if(yes) ++marked;
+        bool expected=i==ROW || i==ROW+1;
+#if ROUTE_SCHEME_SELECT == 4 || ROUTE_SCHEME_SELECT == 9
+        expected=expected || i==ROW+4; /* Q22: actual 17 in scheme 4, 5 in 9. */
+#endif
+        CHECK(yes==expected);if(yes) ++marked;
         RouteStep copy=route[i];CHECK(!route_scenario_close_corner(&copy));
     }
-    CHECK(marked==1 && !route_scenario_close_corner(NULL));
+#if ROUTE_SCHEME_SELECT == 1
+    CHECK(marked==2);
+#else
+    CHECK(marked==3);
+#endif
+    CHECK(!route_scenario_close_corner(NULL));
 }
 static void ordinary_copy(void)
 {

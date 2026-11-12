@@ -1,0 +1,25 @@
+scheme=1 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1017.3994
+corner_west=72.899 gate_ready=0 state=3 passing=1 count=2
+MISSED first corner; next-node west=106.499 state=2 approaching=1 count=3
+scheme=1 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1017.3994
+corner_west=72.899 gate_ready=0 state=3 passing=1 count=2
+MISSED first corner; next-node west=106.499 state=2 approaching=1 count=3
+scheme=4 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1017.3994
+corner_west=72.899 gate_ready=0 state=3 passing=1 count=2
+MISSED first corner; next-node west=106.499 state=2 approaching=1 count=3
+scheme=4 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1017.3994
+corner_west=72.899 gate_ready=0 state=3 passing=1 count=2
+MISSED first corner; next-node west=106.499 state=2 approaching=1 count=3
+scheme=9 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1017.3994
+corner_west=72.899 gate_ready=0 state=3 passing=1 count=2
+MISSED first corner; next-node west=106.499 state=2 approaching=1 count=3
+scheme=9 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1017.3994
+corner_west=72.899 gate_ready=0 state=3 passing=1 count=2
+MISSED first corner; next-node west=106.499 state=2 approaching=1 count=3
+RESULT R17 origin PASS=0 FAIL=6
+FAIL target:132: first_target
+FAIL target:132: first_target
+FAIL target:132: first_target
+FAIL target:132: first_target
+FAIL target:132: first_target
+FAIL target:132: first_target

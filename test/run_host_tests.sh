@@ -32,8 +32,12 @@ sh "$project_dir/test/run_transverse_bar_hold_tests.sh"
 sh "$project_dir/test/run_passing_corner_handoff_tests.sh"
 # R17 紧接 (275,0) 的 95 cm 行：枢轴放到几何角点，元件不授权（用户授权特例）。
 sh "$project_dir/test/run_close_resistor_corner_tests.sh"
-# R17 的 95 cm 行须保留前一弯枢轴/搜索的出口方向位移。
+# R17/Q18/Q22 须保留前一弯枢轴/搜索的出口方向位移。
 sh "$project_dir/test/run_r17_turn_origin_tests.sh"
+sh "$project_dir/test/run_transistor_corner_origin_tests.sh"
+sh "$project_dir/test/run_q22_turn_origin_tests.sh"
+# 方案9从右下角开始，真实表后缀、起点、节点授权与特例匹配范围。
+sh "$project_dir/test/run_scheme9_start_tests.sh"
 # 普通（非短连接）出口搜索的同侧偏边确认。
 sh "$project_dir/test/run_ordinary_exit_edge_tests.sh"
 # Explicit links require a real preceding exit, including bounded same-side edges.

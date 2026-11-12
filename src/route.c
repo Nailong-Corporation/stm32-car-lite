@@ -378,7 +378,7 @@ static float row_pivot_approach_cm(const RoutePlanner *p)
     float approach=p->steps[p->index].turn_approach_cm;
     return approach>0.0f?approach:TURN_PIVOT_APPROACH_CM;
 }
-/* R17 紧接 (275,0) 的 95 cm 特例：用本段原点定位转角，不依赖元件横线
+/* 表内标记的 R17/Q18/Q22 特例：用本段原点定位转角，不依赖元件横线
  * 的出现位置。本段原点已保留前一弯的出口方向位移；本次转弯还须单独
  * 预留单轮枢轴的前移量。内轮停、外轮前进时，轮轴中心的理想半径为 track/2，
  * 90° 会沿入口方向再移动 track/2；若到角点才起转，出口就平行错开约 7 cm。
@@ -462,9 +462,9 @@ static void accept_target(RoutePlanner *p,float d,float h,uint32_t now)
 static void anchor_next_segment(RoutePlanner *p,float d,uint32_t now)
 {
     p->next_segment_origin_cm=d;p->next_segment_ms=now;
-    /* The R17 row describes the 100 cm from the preceding corner, not from
-     * a later exit capture. Retain only measured outgoing-axis progress;
-     * the preceding turn's incoming approach and arc length are not credit. */
+    /* Marked rows describe corner-to-corner travel, not travel from a later
+     * exit capture. Retain only measured outgoing-axis progress; the preceding
+     * turn's incoming approach and full arc length are not distance credit. */
     if(p->close_corner_tracking && p->index+1<p->count &&
        close_corner_row(&p->steps[p->index+1])) {
         p->next_segment_origin_cm-=p->short_link_forward_cm;
@@ -1183,9 +1183,8 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
         if(p->candidate_count<samples || d-p->entry_cm<distance) return;
         p->last_confirmed_kind=p->candidate_kind;
         if(p->junctions_seen<UINT16_MAX) ++p->junctions_seen; /* Saturate; lock until clearance. */
-        /* 特例（用户明确允许）：本行的枢轴距离已在 begin_action 改为“到几何角点”，
-         * 所以电阻节点授权也无妨——它不会再让枢轴提前停在电阻上。这里保持原判据，
-         * 不额外抑制节点，避免把真实角点也当成通过型丢掉。 */
+        /* 几何枢轴行仍使用同一个实际段距门禁。授权后由 begin_action 定位到
+         * 角点前半轮距，不从当前图形重新走完整接近距离；计数不能提前放行。 */
         p->passing_junction=!route_target_ready(p,d,false) && !bar_marks_corner(p);
         if(p->passing_junction) unbind_bar_hold(p);
         else if(p->bar_hold_state==ROUTE_BAR_HOLD_PENDING && p->bar_hold_index==p->index)

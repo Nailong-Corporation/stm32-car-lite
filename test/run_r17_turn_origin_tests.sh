@@ -18,8 +18,9 @@ if args == ['--before']:
 elif args == ['--before-pivot']:
     source = project / 'docs/evidence/2026-11-12-r17-pivot-footprint/route-before.c'
 failures = 0
+schemes = (1, 4, 9)
 with tempfile.TemporaryDirectory(prefix='r17_origin_') as folder:
-    for scheme in (1, 4):
+    for scheme in schemes:
         for polarity in (0, 1):
             binary = Path(folder) / ('r17_' + str(scheme) + '_' + str(polarity))
             command = shlex.split(os.environ.get('CC', 'cc')) + [
@@ -39,6 +40,6 @@ with tempfile.TemporaryDirectory(prefix='r17_origin_') as folder:
                                     env=dict(os.environ, ASAN_OPTIONS='detect_leaks=0:halt_on_error=1',
                                              UBSAN_OPTIONS='halt_on_error=1:print_stacktrace=1'))
             failures += result.returncode != 0
-print('RESULT R17 origin PASS=' + str(4-failures) + ' FAIL=' + str(failures), flush=True)
+print('RESULT R17 origin PASS=' + str(len(schemes)*2-failures) + ' FAIL=' + str(failures), flush=True)
 raise SystemExit(bool(failures))
 PY

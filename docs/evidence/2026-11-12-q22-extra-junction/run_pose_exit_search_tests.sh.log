@@ -1,0 +1,38 @@
+pose_exit_search mode=working-tree
+route=/Users/zhendong/Documents/PlatformIO/Projects/car_stm32/src/route.c
+controller=/Users/zhendong/Documents/PlatformIO/Projects/car_stm32/src/line_follow.c
+BUILD polarity=0
+RUN polarity=0 case=authorization
+PASS pose_exit_search: authorization (GRAY_INVERT_ENABLED=0, checks=9504)
+RUN polarity=0 case=search
+PASS pose_exit_search: search (GRAY_INVERT_ENABLED=0, checks=10586)
+RUN polarity=0 case=noise
+PASS pose_exit_search: noise (GRAY_INVERT_ENABLED=0, checks=10386)
+RUN polarity=0 case=deadline
+PASS pose_exit_search: deadline (GRAY_INVERT_ENABLED=0, checks=30647)
+RUN polarity=0 case=handoff
+PASS pose_exit_search: handoff (GRAY_INVERT_ENABLED=0, checks=20474)
+RUN polarity=0 case=geometry
+PASS pose_exit_search: geometry (GRAY_INVERT_ENABLED=0, checks=20320)
+RUN polarity=0 case=reset
+PASS pose_exit_search: reset (GRAY_INVERT_ENABLED=0, checks=10158)
+RUN polarity=0 case=controller
+PASS pose_exit_search: controller (GRAY_INVERT_ENABLED=0, checks=2322)
+BUILD polarity=1
+RUN polarity=1 case=authorization
+PASS pose_exit_search: authorization (GRAY_INVERT_ENABLED=1, checks=9504)
+RUN polarity=1 case=search
+PASS pose_exit_search: search (GRAY_INVERT_ENABLED=1, checks=10586)
+RUN polarity=1 case=noise
+PASS pose_exit_search: noise (GRAY_INVERT_ENABLED=1, checks=10386)
+RUN polarity=1 case=deadline
+PASS pose_exit_search: deadline (GRAY_INVERT_ENABLED=1, checks=30647)
+RUN polarity=1 case=handoff
+PASS pose_exit_search: handoff (GRAY_INVERT_ENABLED=1, checks=20474)
+RUN polarity=1 case=geometry
+PASS pose_exit_search: geometry (GRAY_INVERT_ENABLED=1, checks=20320)
+RUN polarity=1 case=reset
+PASS pose_exit_search: reset (GRAY_INVERT_ENABLED=1, checks=10158)
+RUN polarity=1 case=controller
+PASS pose_exit_search: controller (GRAY_INVERT_ENABLED=1, checks=2322)
+RESULT: PASS all 16 case/configuration pairs

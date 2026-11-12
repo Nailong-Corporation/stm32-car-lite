@@ -13,8 +13,8 @@ typedef struct {
     int cruise_speed;        /* cm/s, not PWM. */
     float angle_deg;         /* CUSTOM_TURN / HEXAGON: clockwise positive, unwrapped. */
     bool corner_arc_enabled;
-    /* START / previous completion -> target; R17 scenario retains preceding
-     * pivot's outgoing projection in the origin. 0 means unknown. */
+    /* START / previous completion -> target; marked R17/Q18/Q22 rows retain
+     * the preceding pivot's outgoing projection in the origin. 0 means unknown. */
     float segment_length_cm;
     float short_link_cm;     /* Explicit full corner-to-corner geometry, 0 disables; 20..40 cm. */
     /* 转弯前保持入口航向的直走总距离（cm），含候选确认和入口减速行程。
@@ -117,7 +117,7 @@ typedef struct {
     uint32_t turn_rewind_ms; /* Continuous near-target loss before one bounded rewind. */
     /* Position relative to the preceding pivot, integrated in its outgoing axis. */
     bool short_link_tracking, short_link_active;
-    /* R17's 95 cm row reuses the pivot projection below to retain outgoing
+    /* Marked geometric-corner rows reuse the projection below to retain outgoing
      * travel before exit capture. Mutually exclusive with short-link tracking. */
     bool close_corner_tracking;
     float short_link_heading, short_link_forward_cm, short_link_lateral_cm;
@@ -210,8 +210,9 @@ typedef struct {
  * route.c ships a weak default = ROUTE_START_*; a table that needs another
  * origin (scheme 8 ring test) provides a strong definition. */
 const RouteStartPose *route_scenario_start_pose(void);
-/* Explicit table-row exception for a resistor immediately followed by a corner.
- * It shortens passage dedup only after a real center corridor, never the target gate. */
+/* Explicit R17/Q18/Q22 table rows: preserve the preceding outgoing projection,
+ * then place the pivot half a track before the corner after node authorization.
+ * Passage dedup can shorten only after a real center corridor; the gate remains. */
 bool route_scenario_close_corner(const RouteStep *step);
 /* Speed feedback must be updated before route_update in production. */
 void route_set_speed(RoutePlanner *planner, float left_cm_s, float right_cm_s);
