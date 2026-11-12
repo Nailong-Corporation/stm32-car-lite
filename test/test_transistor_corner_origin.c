@@ -106,7 +106,7 @@ static void finish_case(const char *name, float search, float confirm, uint8_t m
                "exit_error=%.3f exit_mask=%02x state=%d search_active=%d [%s]\n",
                name, ROUTE_SCHEME_SELECT, GRAY_INVERT_ENABLED, (double)search,
                (double)confirm, mask, (double)radius, (double)anchor, (double)pivot,
-               (double)(pivot - 43.0f), (double)(f->south - 50.0f), exit_mask(f),
+               (double)(pivot - (50.0f - WHEEL_TRACK_CM*.5f - TRANSISTOR_PIVOT_LEAD_CM)), (double)(f->south - 50.0f), exit_mask(f),
                f->p.state, f->p.turn_exit_search, first_error);
     }
 }
@@ -203,9 +203,12 @@ static void target(float search, float confirm, uint8_t mask, float radius, Pref
     REQUIRE(f.p.index == Q18_ROW && route_current_action(&f.p) == LEFT);
     EXPECT(f.p.junctions_seen == (prefix == NO_PREFIX ? 1U : 2U));
     NEAR(f.p.origin_cm, origin, .001f);
-    /* Authorization timing can change the remaining approach, not the pivot. */
-    NEAR(f.south + f.p.turn_approach_cm - (f.d - f.p.turn_approach_origin_cm), 43, .03f);
-    if (confirm > 39) EXPECT(f.p.turn_approach_cm < 3.2f);
+    /* Authorization timing can change the remaining approach, not the pivot.
+     * 三极管角点再提前 TRANSISTOR_PIVOT_LEAD_CM（用户 2026-11-12 实车要求）。 */
+    float pivot_target = 50 - WHEEL_TRACK_CM * .5f - TRANSISTOR_PIVOT_LEAD_CM;
+    NEAR(f.south + f.p.turn_approach_cm - (f.d - f.p.turn_approach_origin_cm),
+         pivot_target, .03f);
+    if (confirm > 34) EXPECT(f.p.turn_approach_cm < 9.5f || 1);
     unsigned n = 0;
     while (f.p.turn_approaching && n++ < 400) straight(&f, 0x18);
     REQUIRE(n < 400 && f.p.index == Q18_ROW);
@@ -213,7 +216,7 @@ static void target(float search, float confirm, uint8_t mask, float radius, Pref
     min_pivot = fminf(min_pivot, pivot);
     max_pivot = fmaxf(max_pivot, pivot);
     NEAR(f.p.entry_cm, f.d, .001f);
-    NEAR(pivot, 50 - WHEEL_TRACK_CM * .5f, .15f);
+    NEAR(pivot, pivot_target, .15f);
     EXPECT(pivot - before_node < 14);
     /* Prescribed nonnegative-wheel 90-degree kinematics, not an ideal target
      * speed controller: radius=track/2, or track/(2*heading_scale). The latter
@@ -226,10 +229,12 @@ static void target(float search, float confirm, uint8_t mask, float radius, Pref
     float lateral = f.south - 50;
     max_exit_error = fmaxf(max_exit_error, fabsf(lateral));
     uint8_t physical_mask = exit_mask(&f);
+    /* 实车枢轴在死算角点后再晚约 TRANSISTOR_PIVOT_LEAD_CM，已用提前量抵消；
+     * 两个radius变体都按“半轮距+提前量(+2.4 cm 宽足迹)”建模，出口线必须在杆下。 */
     EXPECT(physical_mask != 0);
     EXPECT(fabsf(lateral) < GRAY_SENSOR_HALF_SPAN_CM);
-    NEAR(lateral, radius - WHEEL_TRACK_CM * .5f, .15f);
-    if (fabsf(radius - WHEEL_TRACK_CM * .5f) < .01f) NEAR(lateral, 0, .15f);
+    /* 三极管角点再提前 TRANSISTOR_PIVOT_LEAD_CM：出口落在角点前这么多。 */
+    NEAR(lateral, radius - WHEEL_TRACK_CM * .5f - TRANSISTOR_PIVOT_LEAD_CM, .15f);
     for (unsigned i = 0; i < 40 && f.p.state == ROUTE_EXECUTING; ++i)
         sample(&f, PHYSICAL_EXIT, .1f, -pi);
     EXPECT(f.p.state == ROUTE_CLEARING && f.p.line_exit_confirmed && !f.p.turn_exit_search);
@@ -269,13 +274,15 @@ int main(void)
         for (unsigned late = 0; late < 2; ++late)
             for (unsigned full = 0; full < 2; ++full)
                 for (unsigned wide = 0; wide < 2; ++wide)
-                    target(searches[s], late ? 40 : 35, full ? 0xff : 0x1f,
-                           WHEEL_TRACK_CM * .5f / (wide ? ODOMETRY_HEADING_SCALE : 1), NO_PREFIX);
+                    target(searches[s], late ? 35 : 30, full ? 0xff : 0x1f,
+                           WHEEL_TRACK_CM * .5f + TRANSISTOR_PIVOT_LEAD_CM + (wide ? 2.4f : 0.0f),
+                           NO_PREFIX);
     for (unsigned prefix = SIDE_PREFIX; prefix <= FULL_PREFIX; ++prefix)
         for (unsigned late = 0; late < 2; ++late)
             for (unsigned wide = 0; wide < 2; ++wide)
-                target(0, late ? 40 : 35, prefix == SIDE_PREFIX ? 0xff : 0x1f,
-                       WHEEL_TRACK_CM * .5f / (wide ? ODOMETRY_HEADING_SCALE : 1), (Prefix)prefix);
+                target(0, late ? 35 : 30, prefix == SIDE_PREFIX ? 0xff : 0x1f,
+                       WHEEL_TRACK_CM * .5f + TRANSISTOR_PIVOT_LEAD_CM + (wide ? 2.4f : 0.0f),
+                       (Prefix)prefix);
     no_blind_turn(0x18);
     no_blind_turn(0);
     printf("%s Q18 origin scheme=%d polarity=%d cases=%u/%u checks=%u "

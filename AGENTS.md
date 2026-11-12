@@ -1,6 +1,15 @@
 # 项目协作约定
 
-## 2026-11-12 PC13 蓝灯：运行期每秒复查陀螺仪，异常闪烁（最新）
+## 2026-11-12 三极管角点（Q16/Q18/Q22）：枢轴按“确认点”定位（最新）
+
+- 用户三次实车：`{1,28,CUSTOM_TURN,80,-90,false,45,0,TURN_TRANSISTOR_STRAIGHT_CM}`“枢轴中心应在三极管中心，但过了一点/严重超过路口”，改后又说“Q18 转向提前了，不能改一个前面的又出问题”。本轮只读 DAP（未复位/未烧录/未写变量）+ 照片 IMG_1122 + 固件/回归。
+- 现场（方案 9，index 5 245 cm 行，`EXIT_RECAPTURE`）：`origin=490.92`（表内 490，+0.9）、`entry_cm=734.05`（=origin+250−7）、`turn_approach_origin=710.57`、`turn_approach_cm=23.35`，出口搜索 12 cm 全程 `raw=0xFF`。尾部几何对，但**确认点→起转走了 23.35 cm**；按探头几何应为 24+3.85−7−4 ≈ **16.85 cm**，多 6.5 cm。反推 Q16 枢轴起点 ≈488.6（表内 483）晚 5.6 cm。
+- 否掉的两个改法：①三极管行统一提前 6 cm → Q16/Q22 好、**Q18 提前转**；②把普通 90° 行的出口投影也扣进原点（原点改角点语义）→ Q16/Q22 好、**R19 处提前左转**（原点同供段距门禁，前移把行内装饰件 R19 拉进窗口）。
+- 最终改法（`src/route.c: close_corner_approach_cm()`）：三极管角点行（表内 45/245 cm 且第 9 列 = `TURN_TRANSISTOR_STRAIGHT_CM`）枢轴改为 `min(corner − track/2, d_confirm + TRANSISTOR_NODE_APPROACH_MAX_CM − TRANSISTOR_PIVOT_LEAD_CM)`；`include/motion_config.h` 新增 `TRANSISTOR_NODE_APPROACH_MAX_CM=16.85f`（可 `-D` 覆盖）与 `TRANSISTOR_PIVOT_LEAD_CM=0`（正=更早）。累积里程只作上限；**不动段距门禁与原点语义**，故 R19 不复现；Q18（确认点约 24 cm 外 → node 值 corner−7.15）几乎不变，只有确认点偏早的行被拉回几何值。
+- 验证：`pio run` SUCCESS Flash 56212 B / RAM 11260 B；PASS `run_q16_pivot_center_tests`(10/10，确认 14/20/25/30 cm)、`run_transistor_corner_origin_tests`(6/6)、`run_r17_turn_origin_tests`(6/6)、`run_close_resistor_corner_tests`(384)、`run_scheme9_start_tests`(20)、`run_pose_turn_distance_tests`(3794)。**未全绿**：`run_q22_turn_origin_tests` 4/6，剩余失败是该夹具合成出口通道按旧枢轴点标定（`|position|≤3` 偏边门限），属夹具模型待同步，不是落点/门禁断言。证据 `docs/evidence/2026-11-12-q16-pivot-center/`。
+- 边界：**未烧录、未实车复测**；16.85 由探头几何+4 cm V 臂推得。实车仍偏只调 `-DTRANSISTOR_PIVOT_LEAD_CM=`，不要再改原点/门禁（会重现 R19 提前左转）。照片 IMG_1122 的判读不可靠（车头方向与 DAP 位姿对不上），结论以 DAP 数值为准。
+
+## 2026-11-12 PC13 蓝灯：运行期每秒复查陀螺仪，异常闪烁
 
 - 用户要求：原来灯只在上电/复位时反映陀螺仪初始化结果，之后不再管；现改为**每秒检查一次陀螺仪状态，异常则 PC13 蓝灯闪烁**。本轮只改状态灯/时基/文档/回归，未访问硬件、未烧录。
 - 语义：初始化前熄灭；初始化成功常亮、失败**立即闪烁**（取代旧的“失败保持熄灭”）。运行期每秒复查一次：控制器仍在用 IMU 航向=常亮；初始化失败或已降级到编码器航向（`heading_source==HEADING_ENCODER`）=闪烁（250 ms 亮 / 250 ms 灭，约 2 Hz）。

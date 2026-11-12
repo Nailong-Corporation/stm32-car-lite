@@ -210,9 +210,11 @@ typedef struct {
  * route.c ships a weak default = ROUTE_START_*; a table that needs another
  * origin (scheme 8 ring test) provides a strong definition. */
 const RouteStartPose *route_scenario_start_pose(void);
-/* Explicit R17/Q18/Q22 table rows: preserve the preceding outgoing projection,
- * then place the pivot half a track before the corner after node authorization.
- * Passage dedup can shorten only after a real center corridor; the gate remains. */
+/* Explicit R17/Q18/Q16/Q22 table rows: preserve the preceding outgoing projection,
+ * then place the pivot half a track before the geometric corner after node
+ * authorization — independent of when the transistor's centre+branch node was
+ * confirmed. Passage dedup can shorten only after a real center corridor; the
+ * gate remains. */
 bool route_scenario_close_corner(const RouteStep *step);
 /* Speed feedback must be updated before route_update in production. */
 void route_set_speed(RoutePlanner *planner, float left_cm_s, float right_cm_s);

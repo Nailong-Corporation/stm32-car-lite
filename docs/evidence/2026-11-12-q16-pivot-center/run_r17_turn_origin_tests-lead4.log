@@ -1,0 +1,213 @@
+scheme=1 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=93.0992 lateral=0.0992 mask=0x18 state=3 search=0
+PASS R17 origin and physical exit search=6.0 corner=72.4 mask=0x1f radius=7.0000
+scheme=1 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=9.3583 pivot_west=93.0992 lateral=2.4575 mask=0x02 state=3 search=0
+PASS R17 origin and physical exit search=6.0 corner=72.4 mask=0x1f radius=9.3583
+scheme=1 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=93.0992 lateral=0.0992 mask=0x18 state=3 search=0
+PASS R17 origin and physical exit search=6.0 corner=72.4 mask=0xff radius=7.0000
+scheme=1 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=9.3583 pivot_west=93.0992 lateral=2.4575 mask=0x02 state=3 search=0
+PASS R17 origin and physical exit search=6.0 corner=72.4 mask=0xff radius=9.3583
+scheme=1 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1003.9976
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=93.0992 lateral=0.0992 mask=0x18 state=3 search=0
+PASS R17 origin and physical exit search=6.0 corner=76.0 mask=0x1f radius=7.0000
+scheme=1 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1003.9976
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+exit radius=9.3583 pivot_west=93.0992 lateral=2.4575 mask=0x02 state=3 search=0
+PASS R17 origin and physical exit search=6.0 corner=76.0 mask=0x1f radius=9.3583
+scheme=1 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1003.9976
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=93.0992 lateral=0.0992 mask=0x18 state=3 search=0
+PASS R17 origin and physical exit search=6.0 corner=76.0 mask=0xff radius=7.0000
+scheme=1 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1003.9976
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+exit radius=9.3583 pivot_west=93.0992 lateral=2.4575 mask=0x02 state=3 search=0
+PASS R17 origin and physical exit search=6.0 corner=76.0 mask=0xff radius=9.3583
+scheme=1 search=10.0 completion=1021.3984 west_advance=17.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=93.0992 lateral=0.0992 mask=0x18 state=3 search=0
+PASS R17 origin and physical exit search=10.0 corner=72.4 mask=0x1f radius=7.0000
+scheme=1 search=10.0 completion=1021.3984 west_advance=17.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=9.3583 pivot_west=93.0992 lateral=2.4575 mask=0x02 state=3 search=0
+PASS R17 origin and physical exit search=10.0 corner=72.4 mask=0x1f radius=9.3583
+scheme=1 search=10.0 completion=1021.3984 west_advance=17.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=93.0992 lateral=0.0992 mask=0x18 state=3 search=0
+PASS R17 origin and physical exit search=10.0 corner=72.4 mask=0xff radius=7.0000
+scheme=1 search=10.0 completion=1021.3984 west_advance=17.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=9.3583 pivot_west=93.0992 lateral=2.4575 mask=0x02 state=3 search=0
+PASS R17 origin and physical exit search=10.0 corner=72.4 mask=0xff radius=9.3583
+scheme=1 search=10.0 completion=1021.3984 west_advance=17.4000 anchor=1003.9976
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=93.0992 lateral=0.0992 mask=0x18 state=3 search=0
+PASS R17 origin and physical exit search=10.0 corner=76.0 mask=0x1f radius=7.0000
+scheme=1 search=10.0 completion=1021.3984 west_advance=17.4000 anchor=1003.9976
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+exit radius=9.3583 pivot_west=93.0992 lateral=2.4575 mask=0x02 state=3 search=0
+PASS R17 origin and physical exit search=10.0 corner=76.0 mask=0x1f radius=9.3583
+scheme=1 search=10.0 completion=1021.3984 west_advance=17.4000 anchor=1003.9976
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=93.0992 lateral=0.0992 mask=0x18 state=3 search=0
+PASS R17 origin and physical exit search=10.0 corner=76.0 mask=0xff radius=7.0000
+scheme=1 search=10.0 completion=1021.3984 west_advance=17.4000 anchor=1003.9976
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+exit radius=9.3583 pivot_west=93.0992 lateral=2.4575 mask=0x02 state=3 search=0
+PASS R17 origin and physical exit search=10.0 corner=76.0 mask=0xff radius=9.3583
+scheme=1 search=0.0 completion=1011.4009 west_advance=7.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=93.0992 lateral=0.0992 mask=0x18 state=3 search=0
+PASS R17 origin and physical exit search=0.0 corner=72.4 mask=0x1f radius=7.0000
+scheme=1 search=0.0 completion=1011.4009 west_advance=7.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=9.3583 pivot_west=93.0992 lateral=2.4575 mask=0x02 state=3 search=0
+PASS R17 origin and physical exit search=0.0 corner=72.4 mask=0x1f radius=9.3583
+scheme=1 search=0.0 completion=1011.4009 west_advance=7.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=93.0992 lateral=0.0992 mask=0x18 state=3 search=0
+PASS R17 origin and physical exit search=0.0 corner=72.4 mask=0xff radius=7.0000
+scheme=1 search=0.0 completion=1011.4009 west_advance=7.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=9.3583 pivot_west=93.0992 lateral=2.4575 mask=0x02 state=3 search=0
+PASS R17 origin and physical exit search=0.0 corner=72.4 mask=0xff radius=9.3583
+scheme=1 search=0.0 completion=1011.4009 west_advance=7.4000 anchor=1003.9976
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=93.0992 lateral=0.0992 mask=0x18 state=3 search=0
+PASS R17 origin and physical exit search=0.0 corner=76.0 mask=0x1f radius=7.0000
+scheme=1 search=0.0 completion=1011.4009 west_advance=7.4000 anchor=1003.9976
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+exit radius=9.3583 pivot_west=93.0992 lateral=2.4575 mask=0x02 state=3 search=0
+PASS R17 origin and physical exit search=0.0 corner=76.0 mask=0x1f radius=9.3583
+scheme=1 search=0.0 completion=1011.4009 west_advance=7.4000 anchor=1003.9976
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=93.0992 lateral=0.0992 mask=0x18 state=3 search=0
+PASS R17 origin and physical exit search=0.0 corner=76.0 mask=0xff radius=7.0000
+scheme=1 search=0.0 completion=1011.4009 west_advance=7.4000 anchor=1003.9976
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+exit radius=9.3583 pivot_west=93.0992 lateral=2.4575 mask=0x02 state=3 search=0
+PASS R17 origin and physical exit search=0.0 corner=76.0 mask=0xff radius=9.3583
+PASS R17 tracking cleared on active START/recovery and pose exit anchored once
+PASS R17 preceding-turn origin scheme=1 polarity=0 checks=33598
+scheme=1 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=93.0992 lateral=0.0992 mask=0x18 state=3 search=0
+PASS R17 origin and physical exit search=6.0 corner=72.4 mask=0x1f radius=7.0000
+scheme=1 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=9.3583 pivot_west=93.0992 lateral=2.4575 mask=0x02 state=3 search=0
+PASS R17 origin and physical exit search=6.0 corner=72.4 mask=0x1f radius=9.3583
+scheme=1 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=93.0992 lateral=0.0992 mask=0x18 state=3 search=0
+PASS R17 origin and physical exit search=6.0 corner=72.4 mask=0xff radius=7.0000
+scheme=1 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=9.3583 pivot_west=93.0992 lateral=2.4575 mask=0x02 state=3 search=0
+PASS R17 origin and physical exit search=6.0 corner=72.4 mask=0xff radius=9.3583
+scheme=1 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1003.9976
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=93.0992 lateral=0.0992 mask=0x18 state=3 search=0
+PASS R17 origin and physical exit search=6.0 corner=76.0 mask=0x1f radius=7.0000
+scheme=1 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1003.9976
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+exit radius=9.3583 pivot_west=93.0992 lateral=2.4575 mask=0x02 state=3 search=0
+PASS R17 origin and physical exit search=6.0 corner=76.0 mask=0x1f radius=9.3583
+scheme=1 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1003.9976
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=93.0992 lateral=0.0992 mask=0x18 state=3 search=0
+PASS R17 origin and physical exit search=6.0 corner=76.0 mask=0xff radius=7.0000
+scheme=1 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1003.9976
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+exit radius=9.3583 pivot_west=93.0992 lateral=2.4575 mask=0x02 state=3 search=0
+PASS R17 origin and physical exit search=6.0 corner=76.0 mask=0xff radius=9.3583
+scheme=1 search=10.0 completion=1021.3984 west_advance=17.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=93.0992 lateral=0.0992 mask=0x18 state=3 search=0
+PASS R17 origin and physical exit search=10.0 corner=72.4 mask=0x1f radius=7.0000
+scheme=1 search=10.0 completion=1021.3984 west_advance=17.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=9.3583 pivot_west=93.0992 lateral=2.4575 mask=0x02 state=3 search=0
+PASS R17 origin and physical exit search=10.0 corner=72.4 mask=0x1f radius=9.3583
+scheme=1 search=10.0 completion=1021.3984 west_advance=17.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=93.0992 lateral=0.0992 mask=0x18 state=3 search=0
+PASS R17 origin and physical exit search=10.0 corner=72.4 mask=0xff radius=7.0000
+scheme=1 search=10.0 completion=1021.3984 west_advance=17.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=9.3583 pivot_west=93.0992 lateral=2.4575 mask=0x02 state=3 search=0
+PASS R17 origin and physical exit search=10.0 corner=72.4 mask=0xff radius=9.3583
+scheme=1 search=10.0 completion=1021.3984 west_advance=17.4000 anchor=1003.9976
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=93.0992 lateral=0.0992 mask=0x18 state=3 search=0
+PASS R17 origin and physical exit search=10.0 corner=76.0 mask=0x1f radius=7.0000
+scheme=1 search=10.0 completion=1021.3984 west_advance=17.4000 anchor=1003.9976
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+exit radius=9.3583 pivot_west=93.0992 lateral=2.4575 mask=0x02 state=3 search=0
+PASS R17 origin and physical exit search=10.0 corner=76.0 mask=0x1f radius=9.3583
+scheme=1 search=10.0 completion=1021.3984 west_advance=17.4000 anchor=1003.9976
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=93.0992 lateral=0.0992 mask=0x18 state=3 search=0
+PASS R17 origin and physical exit search=10.0 corner=76.0 mask=0xff radius=7.0000
+scheme=1 search=10.0 completion=1021.3984 west_advance=17.4000 anchor=1003.9976
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+exit radius=9.3583 pivot_west=93.0992 lateral=2.4575 mask=0x02 state=3 search=0
+PASS R17 origin and physical exit search=10.0 corner=76.0 mask=0xff radius=9.3583
+scheme=1 search=0.0 completion=1011.4009 west_advance=7.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=93.0992 lateral=0.0992 mask=0x18 state=3 search=0
+PASS R17 origin and physical exit search=0.0 corner=72.4 mask=0x1f radius=7.0000
+scheme=1 search=0.0 completion=1011.4009 west_advance=7.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=9.3583 pivot_west=93.0992 lateral=2.4575 mask=0x02 state=3 search=0
+PASS R17 origin and physical exit search=0.0 corner=72.4 mask=0x1f radius=9.3583
+scheme=1 search=0.0 completion=1011.4009 west_advance=7.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=93.0992 lateral=0.0992 mask=0x18 state=3 search=0
+PASS R17 origin and physical exit search=0.0 corner=72.4 mask=0xff radius=7.0000
+scheme=1 search=0.0 completion=1011.4009 west_advance=7.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=9.3583 pivot_west=93.0992 lateral=2.4575 mask=0x02 state=3 search=0
+PASS R17 origin and physical exit search=0.0 corner=72.4 mask=0xff radius=9.3583
+scheme=1 search=0.0 completion=1011.4009 west_advance=7.4000 anchor=1003.9976
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=93.0992 lateral=0.0992 mask=0x18 state=3 search=0
+PASS R17 origin and physical exit search=0.0 corner=76.0 mask=0x1f radius=7.0000
+scheme=1 search=0.0 completion=1011.4009 west_advance=7.4000 anchor=1003.9976
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+exit radius=9.3583 pivot_west=93.0992 lateral=2.4575 mask=0x02 state=3 search=0
+PASS R17 origin and physical exit search=0.0 corner=76.0 mask=0x1f radius=9.3583
+scheme=1 search=0.0 completion=1011.4009 west_advance=7.4000 anchor=1003.9976
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=93.0992 lateral=0.0992 mask=0x18 state=3 search=0
+PASS R17 origin and physical exit search=0.0 corner=76.0 mask=0xff radius=7.0000
+scheme=1 search=0.0 completion=1011.4009 west_advance=7.4000 anchor=1003.9976
+corner_west=76.499 gate_ready=1 state=2 passing=0 count=2
+exit radius=9.3583 pivot_west=93.0992 lateral=2.4575 mask=0x02 state=3 search=0
+PASS R17 origin and physical exit search=0.0 corner=76.0 mask=0xff radius=9.3583
+PASS R17 tracking cleared on active START/recovery and pose exit anchored once
+PASS R17 preceding-turn origin scheme=1 polarity=1 checks=33598
+FAIL target:155: fabsf(lateral)<GRAY_SENSOR_HALF_SPAN_CM
+scheme=4 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=89.0992 lateral=-3.9008 mask=0x80 state=3 search=0
+FAIL target:155: fabsf(lateral)<GRAY_SENSOR_HALF_SPAN_CM
+scheme=4 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=89.0992 lateral=-3.9008 mask=0x80 state=3 search=0
+FAIL target:155: fabsf(lateral)<GRAY_SENSOR_HALF_SPAN_CM
+scheme=9 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=89.0992 lateral=-3.9008 mask=0x80 state=3 search=0
+FAIL target:155: fabsf(lateral)<GRAY_SENSOR_HALF_SPAN_CM
+scheme=9 search=6.0 completion=1017.3994 west_advance=13.4000 anchor=1003.9976
+corner_west=72.899 gate_ready=1 state=2 passing=0 count=2
+exit radius=7.0000 pivot_west=89.0992 lateral=-3.9008 mask=0x80 state=3 search=0
+RESULT R17 origin PASS=2 FAIL=4

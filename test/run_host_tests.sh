@@ -36,6 +36,8 @@ sh "$project_dir/test/run_close_resistor_corner_tests.sh"
 sh "$project_dir/test/run_r17_turn_origin_tests.sh"
 sh "$project_dir/test/run_transistor_corner_origin_tests.sh"
 sh "$project_dir/test/run_q22_turn_origin_tests.sh"
+# 2026-11-12 实车：45 cm 三极管行（Q16）枢轴中心必须在角点，与确认时刻无关。
+sh "$project_dir/test/run_q16_pivot_center_tests.sh"
 # 方案9从右下角开始，真实表后缀、起点、节点授权与特例匹配范围。
 sh "$project_dir/test/run_scheme9_start_tests.sh"
 # 普通（非短连接）出口搜索的同侧偏边确认。
