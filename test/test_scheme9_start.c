@@ -76,8 +76,11 @@ static void suffix_and_waypoints(void)
         CHECK(a->action==b->action && a->corner_arc_enabled==b->corner_arc_enabled);
         NEAR(a->turn_speed,b->turn_speed);CHECK(a->cruise_speed==b->cruise_speed);
         NEAR(a->angle_deg,b->angle_deg);NEAR(a->segment_length_cm,b->segment_length_cm);
-        NEAR(a->short_link_cm,b->short_link_cm);NEAR(a->turn_approach_cm,b->turn_approach_cm);
+        NEAR(a->short_link_cm,b->short_link_cm);
+        /* Q4 calibration is shared by the production route and its suffix. */
+        NEAR(a->turn_approach_cm,b->turn_approach_cm);
     }
+    NEAR(route[12].turn_approach_cm,15);
     CHECK(route[0].junction_count==5 && route[0].segment_length_cm==215);
     CHECK(route[0].action==CUSTOM_TURN && route[0].angle_deg==-90);
     CHECK(route[16].action==STOP && route[16].angle_deg==0);

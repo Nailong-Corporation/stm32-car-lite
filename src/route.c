@@ -35,6 +35,12 @@ static void fail(RoutePlanner *p, RouteFailure reason)
     if (p->failure == ROUTE_FAILURE_NONE) p->failure = reason;
     p->state = ROUTE_FAILED;
 }
+bool route_dashed_hold(const RoutePlanner *p)
+{
+    if(!p || p->index>=p->count) return false;
+    if(route_scenario_dashed_row(&p->steps[p->index])) return true;
+    return p->index+1<p->count && route_scenario_dashed_row(&p->steps[p->index+1]);
+}
 bool route_is_narrow_line(GrayObservation o)
 {
     return o.kind == GRAY_VALID && o.region_count == 1 && o.white_count > 0 &&
@@ -213,6 +219,7 @@ static void reset_evidence(RoutePlanner *p, uint32_t now)
     p->turn_rewind_active=p->turn_rewind_pending=false;
     p->line_exit_confirmed=p->turn_ended_on_line=p->capture_line_seen=false;
     p->capture_line_samples=0;p->turn_exit_search=false;
+    p->exit_component_extension_used=false;
     p->next_junction_samples=0;p->candidate_separated=false;
     p->turn_branch_samples=0;p->turn_branch_sides=0;
     p->line_confirmed_exit_used=false;
@@ -235,6 +242,11 @@ __attribute__((weak)) const RouteStartPose *route_scenario_start_pose(void)
     static const RouteStartPose pose={ROUTE_START_X_CM,ROUTE_START_Y_CM,
         ROUTE_START_HEADING_RAD};
     return &pose;
+}
+__attribute__((weak)) bool route_scenario_dashed_row(const RouteStep *step)
+{
+    (void)step;
+    return false;
 }
 __attribute__((weak)) bool route_scenario_close_corner(const RouteStep *step)
 {
@@ -405,10 +417,14 @@ static float close_corner_approach_cm(const RoutePlanner *p,float d)
     float corner=p->origin_cm+s->segment_length_cm+ROUTE_WAYPOINT_MARGIN_CM;
     float pivot=corner-WHEEL_TRACK_CM*.5f;
     if(transistor_lead_row(s)) {
-        /* 三极管角点：从实际确认点再走固定几何距离就起转，不受累积里程漂移影响。
-         * 角点估计更早时以角点为准（迟到授权在上面已钳到 0）。 */
-        float node_pivot=d+TRANSISTOR_NODE_APPROACH_MAX_CM-TRANSISTOR_PIVOT_LEAD_CM;
-        if(node_pivot<pivot) pivot=node_pivot;
+        /* 长行（>=200 cm，顶边 245 cm 至 Q22）才用“确认点 + 16.85 cm”定位：
+         * 累积里程误差随行长增长，245 cm 行的确认点会被估得偏早；短行
+         * （Q16/Q18 45 cm，紧接上一角点）仍用几何“角点前半个轮距”，
+         * 否则会把 Q16 提前约 6 cm 而过不去（2026-11-12 实车反馈）。 */
+        if(s->segment_length_cm>=200.0f) {
+            float node_pivot=d+TRANSISTOR_NODE_APPROACH_MAX_CM-TRANSISTOR_PIVOT_LEAD_CM;
+            if(node_pivot<pivot) pivot=node_pivot;
+        }
     }
     return fmaxf(0.0f,pivot-d);
 }
@@ -523,7 +539,14 @@ static void enter_clear(RoutePlanner *p,float d,uint32_t now)
             /* The preceding pivot's lateral motion measures its effective
              * turn footprint, including coast. Reuse it only on this explicit
              * link instead of pretending every moving turn has radius track/2. */
-            p->short_link_pivot_lead_cm=fmaxf(WHEEL_TRACK_CM*.5f,fabsf(p->short_link_lateral_cm));
+            /* 用户 2026-11-12（R25）：进入“y40 西行过 R25”那一行（表内 145 cm）的
+             * 短连接转弯再提前 SHORT_LINK_TURN_EARLY_CM，让出弯探头落在电阻之前。
+             * 其它短连接（Q13 25/30、Q22 链）保持原“半个轮距”几何。 */
+            float early=0.0f;
+            if(p->index+1<p->count && p->steps[p->index+1].segment_length_cm==145.0f)
+                early=SHORT_LINK_TURN_EARLY_CM;
+            p->short_link_pivot_lead_cm=fmaxf(WHEEL_TRACK_CM*.5f-early,
+                                              fabsf(p->short_link_lateral_cm));
             if(p->short_link_pivot_lead_cm>SHORT_LINK_MAX_LATERAL_CM ||
                p->steps[p->index+1].short_link_cm-p->short_link_pivot_lead_cm-p->short_link_forward_cm<1.0f) {
                 p->short_link_tracking=false;fail(p,ROUTE_FAILURE_EXIT_RECAPTURE);return;
@@ -551,6 +574,7 @@ static void enter_clear(RoutePlanner *p,float d,uint32_t now)
 static void begin_turn_exit_search(RoutePlanner *p,float d,uint32_t now)
 {
     p->turn_exit_search=true;
+    p->exit_component_extension_used=false;
     p->capture_line_ms=now;p->capture_line_cm=d;
     p->capture_line_samples=p->exit_count=0;p->exit_candidate_pending=false;
     p->short_exit_edge_side=p->short_exit_edge_samples=0;
@@ -561,9 +585,25 @@ static void begin_turn_exit_search(RoutePlanner *p,float d,uint32_t now)
 static void update_turn_exit_search(RoutePlanner *p,GrayObservation o,float d,float h,
                                     uint32_t now,bool adjacent)
 {
+    /* 宽线（空心电阻 R25/极板等）是可穿越图形，不是出口丢失：图形压在杆下时
+     * 把出口搜索的时/距**上限**加一段（只加一次，其它故障保护不变）。
+     * 2026-11-12 教训：不能去改 capture_line_ms/cm 本身（那会让 now < 基准，
+     * 无符号相减溢出成“已超时”，一看到电阻就立刻停车）。 */
+    uint32_t limit_ms=JUNCTION_EXIT_SEARCH_TIMEOUT_MS;
+    float limit_cm=JUNCTION_EXIT_SEARCH_MAX_CM;
+#if EXIT_COMPONENT_EXTEND_ENABLED
+    if(gray_is_component_pattern(o) && !p->exit_component_extension_used &&
+       p->index+1<p->count && p->steps[p->index+1].segment_length_cm==145.0f) {
+        p->exit_component_extension_used=true;
+    }
+    if(p->exit_component_extension_used) {
+        limit_ms+=COMPONENT_CROSS_MS;
+        limit_cm+=COMPONENT_CROSS_MAX_CM;
+    }
+#endif
     /* Deadlines precede even the third valid exit frame. Noise never renews them. */
-    if((uint32_t)(now-p->capture_line_ms)>=JUNCTION_EXIT_SEARCH_TIMEOUT_MS ||
-       fabsf(d-p->capture_line_cm)>=JUNCTION_EXIT_SEARCH_MAX_CM) {
+    if((uint32_t)(now-p->capture_line_ms)>=limit_ms ||
+       fabsf(d-p->capture_line_cm)>=limit_cm) {
         fail(p,ROUTE_FAILURE_EXIT_RECAPTURE);return;
     }
     if(p->short_link_tracking && p->index+1<p->count) {
@@ -588,6 +628,18 @@ static void update_turn_exit_search(RoutePlanner *p,GrayObservation o,float d,fl
     else if(p->exit_count<LINE_CONFIRM_SAMPLES) ++p->exit_count;
     p->capture_line_samples=p->exit_count;
     bool confirmed=p->exit_count>=LINE_CONFIRM_SAMPLES;
+#if EXIT_COMPONENT_EXTEND_ENABLED
+    /* 宽线/空心图形（电阻 R25、极板等）压在出口杆下时不是歧义也不是丢线，
+     * 是可穿越图形：航向已与出口轴对齐就按“出口已过”交棒，由离口/巡线的
+     * 元件穿越窗口继续走，而不是 12 cm 搜索耗尽后 EXIT_RECAPTURE 停车。 */
+    bool component_exit=adjacent && gray_is_component_pattern(o) &&
+        p->index+1<p->count && p->steps[p->index+1].segment_length_cm==145.0f &&
+        fabsf(h-(p->entry_heading+route_turn_target_rad(p)))<=SHORT_LINK_MAX_HEADING_RAD;
+    if(component_exit) {
+        confirmed=true;
+        p->capture_line_samples=p->exit_count=LINE_CONFIRM_SAMPLES;
+    }
+#endif
     if(short_exit) {
         /* Q13 leaves only a brief, same-side edge window before the 12 cm
          * deadline. Keep the fast +/-3 exit; farther edges need both time and
@@ -1149,6 +1201,14 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
         bool history=(p->state==ROUTE_CANDIDATE && d>=p->entry_cm) || recent_center;
         uint8_t sides;
         JunctionEvidence kind=junction_shape(o,&sides);
+        /* A dashed row may stay blank right up to its end bar: recent narrow
+         * center history cannot be required there. The real wide bar still
+         * needs the normal consecutive samples, travel and distance gate. */
+        if(route_scenario_dashed_row(&p->steps[p->index])) {
+            if(o.white_count<DASHED_NODE_MIN_WHITE) {
+                kind=JUNCTION_EVIDENCE_NONE;sides=0;
+            } else if(kind!=JUNCTION_EVIDENCE_NONE) history=true;
+        }
         /* The three-channel drift is a single sliding line, but a real branch
          * adds at least a fourth channel before it can reach center. Keep the
          * existing latch for narrow connected shapes; wider connected shapes

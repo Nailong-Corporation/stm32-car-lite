@@ -31,6 +31,7 @@ header = '''#include "route.h"
 /* 灰度确认路口后，转弯前继续直走的总距离（cm）。 */
 #define TURN_RIGHT_ANGLE_STRAIGHT_CM  4.0f
 #define TURN_TRANSISTOR_STRAIGHT_CM   6.0f
+#define TURN_Q4_STRAIGHT_CM (TURN_TRANSISTOR_STRAIGHT_CM + 1.0f)
 
 /* 字段：最多路口数、转弯速度、动作、巡航速度、右正左负角度、圆弧开关、总段距离、短段几何长度、
  *       转弯前直走总距离（turn_approach_cm，非追加量）。
@@ -77,6 +78,22 @@ CLOSE_CORNER_FOOTER = '''
  * 若按“确认点 + 配置直走距离（14 cm）”起转，枢轴中心就落过角点，出弯与目标线
  * 平行偏开，探头再也压不到线。因此同一链上的角点必须共用“角点前半个轮距”的
  * 几何规则，与确认时刻无关。方案 1/4/5/8/9 的这四行内容相同，规则一并生效。 */
+/* 虚线行：进入虚线的那一行是 35 cm + 40 cm 短连接，虚线行紧随其后（75 cm）。 */
+bool route_scenario_dashed_row(const RouteStep *step)
+{
+#if (ROUTE_SCHEME_SELECT == 1 || ROUTE_SCHEME_SELECT == 4 || \\
+     ROUTE_SCHEME_SELECT == 5 || ROUTE_SCHEME_SELECT == 8 || ROUTE_SCHEME_SELECT == 9)
+    for(size_t i=1;i<route_count;++i) {
+        const RouteStep *r=&route[i];
+        if(step!=r) continue;
+        if(r->segment_length_cm!=75.0f || r->angle_deg!=90.0f) return false;
+        const RouteStep *prev=&route[i-1];
+        return prev->segment_length_cm==35.0f && prev->short_link_cm>0.0f;
+    }
+#endif
+    (void)step;return false;
+}
+
 bool route_scenario_close_corner(const RouteStep *step)
 {
 #if (ROUTE_SCHEME_SELECT == 1 || ROUTE_SCHEME_SELECT == 4 || \\
@@ -192,9 +209,12 @@ for key, scheme in manifest['schemes'].items():
         nxt = (steps[n+1][2] - margin) if n+1 < len(steps) else None
         next_short = (steps[n+1][2] if (n+1) in short_steps else 0) if n+1 < len(steps) else 0
         wx, wy, wh = advance(wx, wy, wh, angle, geometric)
+        approach = corner_approach(wx, wy)
+        if key == '4' and abs(wx-95) < .01 and abs(wy-140) < .01 and angle == 90:
+            approach = 'TURN_Q4_STRAIGHT_CM'
         body += row(count, angle, geometric, f'{n}: {note}', turn=scheme_turn, cruise=scheme_cruise,
                     short_link=short_link, arc=arc_flag(angle, geometric-margin, nxt, short_link, next_short),
-                    action=action, turn_approach=corner_approach(wx, wy))
+                    action=action, turn_approach=approach)
 # Scheme 9 preserves the calibrated, handwritten suffix verbatim. This does not
 # make regeneration safe for the OTHER handwritten schemes: review those first.
 current_table = (root / 'src/route_table.c').read_text()
