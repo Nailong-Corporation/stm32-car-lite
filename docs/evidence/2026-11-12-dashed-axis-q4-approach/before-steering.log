@@ -1,0 +1,2 @@
+FAIL fixed_axis_steering:112: fabsf(follow.left_target_cm_s-follow.right_target_cm_s) < .01f
+FAIL main:170: fixed_axis_steering(row) == 0

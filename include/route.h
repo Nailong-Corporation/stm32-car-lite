@@ -159,6 +159,7 @@ typedef struct {
     /* Pose pivot reached its full angle away from the estimated corner.
      * Remains EXECUTING until a real exit is confirmed within capture_line_ms/cm. */
     bool turn_exit_search;
+    bool exit_component_extension_used; /* 宽线图形只延长一次出口搜索 */
     uint32_t capture_line_ms;
     float capture_line_cm;
     float line_exit_heading_rad;
@@ -216,6 +217,11 @@ const RouteStartPose *route_scenario_start_pose(void);
  * confirmed. Passage dedup can shorten only after a real center corridor; the
  * gate remains. */
 bool route_scenario_close_corner(const RouteStep *step);
+/* 虚线行（5/5 cm）：当前行或下一行是虚线行时放宽有界丢线窗口。
+ * 入口转弯确认出口后的离口及整行按固定轴行驶，不追短划或位姿横偏；
+ * 末端宽横杠仍需连续帧/位移/段距门禁。默认 weak=false，路由表强定义。 */
+bool route_scenario_dashed_row(const RouteStep *step);
+bool route_dashed_hold(const RoutePlanner *planner);
 /* Speed feedback must be updated before route_update in production. */
 void route_set_speed(RoutePlanner *planner, float left_cm_s, float right_cm_s);
 bool route_target_ready(const RoutePlanner *planner, float distance_cm, bool next_junction);

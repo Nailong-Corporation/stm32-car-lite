@@ -387,6 +387,35 @@
 #ifndef TRANSISTOR_NODE_APPROACH_MAX_CM
 #define TRANSISTOR_NODE_APPROACH_MAX_CM 16.85f
 #endif
+/* 虚线行（x=55 的 5/5 cm 虚线）特殊处理：转弯进入虚线后，24 cm 前伸杆经常正好
+ * 落在两个短划之间的空白上，被误判成丢线。虚线行（以及进入它的那一行）放宽
+ * 有界丢线窗口，按位姿航向直行捕线，而不是 2000 ms/30 cm 就停车。 */
+#ifndef DASHED_HOLD_LOSS_MS
+#define DASHED_HOLD_LOSS_MS 3200U
+#endif
+#ifndef DASHED_HOLD_LOSS_CM
+#define DASHED_HOLD_LOSS_CM 50.0f
+#endif
+/* 虚线行内的路口判据（用户 2026-11-12）：短划只有窄窄一条，不能当路口；
+ * 只有末端那一条“一排光电管全检测到”的实线才算。车身与实线有夹角时可能有
+ * 几个通道漏检，所以按覆盖 8 路中的至少 6 路计，短划（1~3 路）一律不计数。 */
+/* 虚线行盲行余量（超出整行长度后仍允许的距离，cm）。 */
+#ifndef DASHED_HOLD_EXTRA_CM
+#define DASHED_HOLD_EXTRA_CM 15.0f
+#endif
+#ifndef DASHED_NODE_MIN_WHITE
+#define DASHED_NODE_MIN_WHITE 6U
+#endif
+/* 用户 2026-11-12 实车（R25）：短连接转弯再提前 1 cm 起转，让出弯后探头
+ * 落在电阻图形之前，出弯线更容易捕到。0 = 保持“半个轮距”几何。 */
+#ifndef SHORT_LINK_TURN_EARLY_CM
+#define SHORT_LINK_TURN_EARLY_CM 1.0f
+#endif
+/* 宽线（空心电阻/极板）不是歧义：出口搜索在图形下允许额外延长一次
+ * （COMPONENT_CROSS_MS / MAX_CM），不再把 R25 这类元件当丢线停车。 */
+#ifndef EXIT_COMPONENT_EXTEND_ENABLED
+#define EXIT_COMPONENT_EXTEND_ENABLED 1
+#endif
 /* 保留的微调量：在按确认点定位的基础上再提前/延后（0 = 按上面的几何值）。 */
 #ifndef TRANSISTOR_PIVOT_LEAD_CM
 #define TRANSISTOR_PIVOT_LEAD_CM       0.0f

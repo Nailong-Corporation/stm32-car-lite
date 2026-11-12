@@ -3,6 +3,8 @@
 /* 转弯前直走总距离（cm）：普通行遇全排横线从首个滤波帧锁航向，无横线则从节点确认起。 */
 #define TURN_RIGHT_ANGLE_STRAIGHT_CM  9.0f
 #define TURN_TRANSISTOR_STRAIGHT_CM   14.0f
+/* Q4 南下右转（方案 4/9 共用）：原 14+3，减 2 cm 后为 14+1。 */
+#define TURN_Q4_STRAIGHT_CM (TURN_TRANSISTOR_STRAIGHT_CM + 1.0f)
 
 /* 字段：最多路口数、转弯速度、动作、巡航速度、右正左负角度、圆弧开关、总段距离、短段几何长度、
  *       转弯前直走总距离（turn_approach_cm，非追加量）。
@@ -21,7 +23,7 @@
  * 本文件由 test/sync_new_track_routes.py 生成。
  */
 #ifndef ROUTE_SCHEME_SELECT
-#define ROUTE_SCHEME_SELECT 9
+#define ROUTE_SCHEME_SELECT 4
 #endif
 
 /* 起跑位姿锚点（世界坐标：x 向东、y 向南）。
@@ -167,7 +169,7 @@ const RouteStep route[] = {
     { 2, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   75.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 22: y80 东至 (245,80)，过 R24；几何 80 - 5 = 75 cm */
     { 1, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 23: x245 北上至 (245,40)；几何 40 - 5 = 35 cm */
     { 4, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,  145.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 24: y40 西至 (95,40)，过 R25/x165/R23；几何 150 - 5 = 145 cm */
-    { 1, 28.0f, CUSTOM_TURN,  80,    90.0f,false,   95.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 25: x95 南下至 Q4(95,140)；几何 100 - 5 = 95 cm */
+    { 1, 28.0f, CUSTOM_TURN,  80,    90.0f,false,   95.0f, 0.0f, TURN_Q4_STRAIGHT_CM}, /* 25: x95 南下至 Q4(95,140)；与方案 9 共用起转距离 */
     { 1, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 26: y140 西至 (55,140)，左转进入虚线；几何 40 - 5 = 35 cm */
     { 2, 28.0f, CUSTOM_TURN,  80,    90.0f,false,   75.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 27: x55 虚线仅南下至 (55,220)，过 R26；几何 80 - 5 = 75 cm */
     { 1, 28.0f, CUSTOM_TURN,  80,    90.0f,false,   50.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 28: 底边西至 (0,220)；几何 55 - 5 = 50 cm */
@@ -291,7 +293,7 @@ const RouteStep route[] = {
     { 2, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   75.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 9: y80 东至 (245,80)，过 R24 */
     { 1, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 10: x245 北上至 (245,40) */
     { 4, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,  145.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 11: y40 西至 (95,40) */
-    { 1, 28.0f, CUSTOM_TURN,  80,    90.0f,false,   95.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM + 5.0f}, /* 12: x95 南下至 Q4(95,140) */
+    { 1, 28.0f, CUSTOM_TURN,  80,    90.0f,false,   95.0f, 0.0f, TURN_Q4_STRAIGHT_CM}, /* 12: x95 南下至 Q4(95,140)；17→15 cm，起转提前 2 cm */
     { 1, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 13: y140 西至 (55,140)，左转进入虚线 */
     { 2, 28.0f, CUSTOM_TURN,  80,    90.0f,false,   75.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 14: x55 虚线南下至 (55,220)，过 R26 */
     { 1, 28.0f, CUSTOM_TURN,  80,    90.0f,false,   50.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 15: 底边西至 (0,220) */
@@ -310,6 +312,23 @@ const size_t route_count = sizeof(route) / sizeof(route[0]);
  * 出弯与 x=95 平行偏开，12 cm 出口搜索耗尽后 EXIT_RECAPTURE）。因此同一链上的
  * 角点必须共用“角点前半个轮距”的几何规则，与确认时刻无关。
  * 方案 1/4/5/8/9 的这四行内容相同，规则一并生效。 */
+/* 虚线行：进入虚线的那一行是 35 cm + 40 cm 短连接，虚线行紧随其后（75 cm）。
+ * 只按表内容识别，不绑定索引。 */
+bool route_scenario_dashed_row(const RouteStep *step)
+{
+#if (ROUTE_SCHEME_SELECT == 1 || ROUTE_SCHEME_SELECT == 4 || \
+     ROUTE_SCHEME_SELECT == 5 || ROUTE_SCHEME_SELECT == 8 || ROUTE_SCHEME_SELECT == 9)
+    for(size_t i=1;i<route_count;++i) {
+        const RouteStep *r=&route[i];
+        if(step!=r) continue;
+        if(r->segment_length_cm!=75.0f || r->angle_deg!=90.0f) return false;
+        const RouteStep *prev=&route[i-1];
+        return prev->segment_length_cm==35.0f && prev->short_link_cm>0.0f;
+    }
+#endif
+    (void)step;return false;
+}
+
 bool route_scenario_close_corner(const RouteStep *step)
 {
 #if (ROUTE_SCHEME_SELECT == 1 || ROUTE_SCHEME_SELECT == 4 || \

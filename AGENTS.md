@@ -1,6 +1,24 @@
 # 项目协作约定
 
-## 2026-11-12 三极管角点（Q16/Q18/Q22）：枢轴按“确认点”定位（最新）
+## 2026-11-12 R25 空心电阻压在出口杆下：宽线不算歧义，修复“一看到电阻就停车”（最新）
+
+- 用户实车：左转进入 y40 行后立即停车；只读 DAP `EXIT_RECAPTURE`、`route_index=10`（下一行 145 cm 过 R25）、`kind=GRAY_AMBIGUOUS`、`line_mask=0x7F`（7 路宽线、`region_count=1`、`selected_mask=0`）、`reliable_age=3075 ms`。
+- **上一轮无效的真正原因**：第一次“宽线延长”把 `capture_line_ms += 1000`、`capture_line_cm += 20`，导致 `now < capture_line_ms`，无符号相减溢出成“已超时”→ 一看到电阻立刻停车。修法：只放宽**上限**（`limit_ms/limit_cm = 原上限 + COMPONENT_CROSS_*`，一次性标记），不动基准。
+- 同时新增 `component_exit`：`gray_is_component_pattern()` 且航向与出口轴对齐（≤`SHORT_LINK_MAX_HEADING_RAD`）时按“出口已过”交棒进入 CLEARING；**仅对“下一行 145 cm（过 R25）”生效**，Q13/Q22 短连接现场回放判据不变。
+- `enter_clear`：进入该行的短连接转弯再提前 `SHORT_LINK_TURN_EARLY_CM=1.0f`（用户“提前 1 厘米”），其它短连接保持半轮距。
+- 验证：`pio run` SUCCESS Flash **56832 B** / RAM 11260 B；新增 `test/test_r25_wide_exit.c` + `run_r25_wide_exit_tests.sh`（已入 host）PASS（宽线+对齐→CLEARING；偏离 0.6 rad 不交棒）；回归 PASS `run_short_link_edge`(14)、`run_short_link_exit_capture`(12)、`run_two_turn_short_link`(10)、`run_q16_pivot_center`(10)、`run_dashed_hold`(269)。
+- 边界：**未烧录、未实车复测**。放宽上限为一次性 1000 ms/20 cm，持续图形仍停车；规则只覆盖 R25 那一行，推广到其它行前要先确认不会把真实窄线出口放过早。证据 `docs/evidence/2026-11-12-r25-wide-exit/`。
+
+## 2026-11-12 虚线行（x=55 的 5/5 cm 虚线）：短划空白不按丢线停车（最新）
+
+- 用户实车：向西（转弯）进入虚线后“传感器在虚线的线之间（没线），被当作丢线处理”，明确允许“作为特殊情况处理：转弯后保持位姿直行捕线”。本轮只读 DAP（未复位/未烧录/未写变量）。
+- 现场：`LINE_STOP_LOST`、`state_before_stop=LINE_GAP_HOLD`、`route_state=FOLLOW`、`route_index=14`（方案 9 的 x55 虚线行）、`route_progress=30.02 cm`（正好 2000 ms/30 cm 有界丢线）、`pose_cross=-4.99 cm`（横向残差约 5 cm）、`reliable_age=1605 ms`。
+- 改法：`include/motion_config.h` 新增 `DASHED_HOLD_LOSS_MS=3200U` / `DASHED_HOLD_LOSS_CM=50.0f`；`src/route_table.c` 新增 `route_scenario_dashed_row()`（表内容：75 cm、+90°、前一行 35 cm 且 `short_link_cm>0`，不绑定索引，方案 1/4/5/8/9）；`src/route.c` 新增 `route_dashed_hold()`（当前行或下一行是虚线行）；`src/line_follow.c` 在 `dashed_hold` 时用放宽窗口，并把杆边短划按可信窄线处理（`usable=(trusted||dashed_hold)&&narrow&&!branch`），**持续空白仍停车**。
+- 追加（用户第二次实车）：首次修复后仍停，DAP `LINE_STOP_LOST`、`index=14`、`junctions_seen=2`、`pose_cross=-23.68 cm`（已越本行末端约 56 cm）。用户要求“虚线内保持位姿直行，路口判据=整排光电管全检测到（有夹角漏检几路也算）”。固件再改：`motion_config.h` `DASHED_NODE_MIN_WHITE=6U`；`route.c` 虚线行节点门槛 `white_count<6` 不计数（短划 1~3 路不再当路口）；`line_follow.c` 虚线行 `usable=false`（短划不驱动位置 PID），用位姿航向保持，丢线窗口仍 `DASHED_HOLD_LOSS_MS/CM`。
+- 验证：`pio run` SUCCESS Flash **56424→56472 B** / RAM 11260 B；新增 `test/test_dashed_hold.c` + `test/run_dashed_hold_tests.sh`（已入 `run_host_tests.sh`）PASS 259 checks（5 cm 短划/5 cm 空白交替 50 cm 不停车、持续空白仍 `LINE_STOP_LOST`）；回归 PASS `run_straight_gray_steer`(11486)、`run_transverse_bar_hold`(44)、`run_q16_pivot_center`(10)、`run_transistor_corner_origin`(6)、`run_r17_turn_origin`(6)、`run_close_resistor_corner`(384)、`run_scheme9_start`(20；方案 9 的 Q4 行 `+5` 已按用户提交的标定放行)。仍非全绿：`run_q22_turn_origin_tests` 4/6（夹具合成出口通道按旧枢轴点标定）。
+- 边界：**未烧录、未实车复测**；放宽只覆盖虚线行与其入口弯，其它行保持 2000 ms/30 cm。杆边短划被采信，若该段有同形装饰件可能短暂被跟随；`pose_cross≈-5 cm` 是上一弯横向残差，本改法不主动消除。证据 `docs/evidence/2026-11-12-dashed-gap/`。
+
+## 2026-11-12 三极管角点（Q16/Q18/Q22）：枢轴按“确认点”定位
 
 - 用户三次实车：`{1,28,CUSTOM_TURN,80,-90,false,45,0,TURN_TRANSISTOR_STRAIGHT_CM}`“枢轴中心应在三极管中心，但过了一点/严重超过路口”，改后又说“Q18 转向提前了，不能改一个前面的又出问题”。本轮只读 DAP（未复位/未烧录/未写变量）+ 照片 IMG_1122 + 固件/回归。
 - 现场（方案 9，index 5 245 cm 行，`EXIT_RECAPTURE`）：`origin=490.92`（表内 490，+0.9）、`entry_cm=734.05`（=origin+250−7）、`turn_approach_origin=710.57`、`turn_approach_cm=23.35`，出口搜索 12 cm 全程 `raw=0xFF`。尾部几何对，但**确认点→起转走了 23.35 cm**；按探头几何应为 24+3.85−7−4 ≈ **16.85 cm**，多 6.5 cm。反推 Q16 枢轴起点 ≈488.6（表内 483）晚 5.6 cm。

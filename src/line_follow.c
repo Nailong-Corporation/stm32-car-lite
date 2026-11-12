@@ -560,8 +560,26 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
      * component-crossing window instead of the plain 400 ms / 8 cm cut. */
     bool pose_bounded_loss=f->route.pose_mode &&
         (f->route.state==ROUTE_FOLLOW || f->route.state==ROUTE_CANDIDATE);
-    uint32_t lost_ms=pose_bounded_loss?POSE_BOUNDED_LOSS_MS:INTERFERENCE_TIMEOUT_MS;
-    float lost_cm=pose_bounded_loss?POSE_BOUNDED_LOSS_CM:INTERFERENCE_MAX_DISTANCE_CM;
+    /* 虚线行（用户 2026-11-12 实车）：24 cm 前伸杆常正好落在短划之间的空白上，
+     * 那是虚线本身的结构，不是丢线。虚线行（含进入它的那一弯）按位姿航向
+     * 直行，短划和空白都不接管位置 PID，直到末端路口授权转弯。 */
+    bool dashed_hold=PRESET_ROUTE_ENABLED && route_dashed_hold(&f->route);
+    uint32_t lost_ms=dashed_hold?DASHED_HOLD_LOSS_MS:
+        (pose_bounded_loss?POSE_BOUNDED_LOSS_MS:INTERFERENCE_TIMEOUT_MS);
+    float lost_cm=dashed_hold?DASHED_HOLD_LOSS_CM:
+        (pose_bounded_loss?POSE_BOUNDED_LOSS_CM:INTERFERENCE_MAX_DISTANCE_CM);
+    if(dashed_hold) {
+        /* 用户 2026-11-12：进入虚线后**整行**按位姿直行，短划/空白都不改变丢线计时，
+         * 直到末端整排实线（>=DASHED_NODE_MIN_WHITE 路）确认路口再按表内距离转弯。
+         * 用一个整行长度+余量的距离上限兜底，避免真丢线时一直盲行。 */
+        float row_len=f->route.index<f->route.count
+            ?f->route.steps[f->route.index].segment_length_cm:0.0f;
+        lost_cm=fmaxf(lost_cm,row_len+ROUTE_WAYPOINT_MARGIN_CM+DASHED_HOLD_EXTRA_CM);
+        /* 时间上限也按整行算（按 10 cm/s 的最慢车速折算）：现场 3200 ms 会
+         * 在本行末端前 5 cm 就到期，导致没走到路口、一直直行不转弯。 */
+        uint32_t row_ms=(uint32_t)((lost_cm/10.0f)*1000.0f);
+        if(row_ms>lost_ms) lost_ms=row_ms;
+    }
     bool gray_loss_expired=(LOST_LINE_STOP_ENABLED || PRESET_ROUTE_ENABLED) && f->abnormal &&
         !component_crossing &&
         ((uint32_t)(now_ms-f->last_reliable_ms)>=lost_ms ||
@@ -815,7 +833,29 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
     float base_speed = LINE_FOLLOW_SPEED_CM_S;
 #endif
 #if PRESET_ROUTE_ENABLED
-    if(route_bar_hold_active(&f->route,f->odometry.distance_cm)) {
+    /* Keep the outgoing axis through entry clearance and the whole dashed row.
+     * FOLLOW-only suppression leaves clearance/candidate fallbacks free to steer
+     * at dash edges, and cross-track pursuit bends an otherwise straight hold. */
+    bool on_dashed_row=route_scenario_dashed_row(&f->route.steps[f->route.index]);
+    bool entering_dashed=f->route.state==ROUTE_CLEARING && !f->route.passing_junction &&
+        f->route.index+1<f->route.count &&
+        route_scenario_dashed_row(&f->route.steps[f->route.index+1]);
+    bool dashed_straight=entering_dashed || (on_dashed_row &&
+        (f->route.state==ROUTE_FOLLOW || f->route.state==ROUTE_CANDIDATE ||
+         (f->route.state==ROUTE_CLEARING && f->route.passing_junction)));
+    if(dashed_straight) {
+        f->state=LINE_GAP_HOLD;pid_reset(&f->pid);
+        if(!f->abnormal) {
+            f->abnormal=true;f->abnormal_origin_cm=f->odometry.distance_cm;
+        }
+        float heading=entering_dashed
+            ?f->route.entry_heading+route_turn_target_rad(&f->route)
+            :f->route.pose_seg_heading_rad;
+        float correction=HEADING_KP_CM_S_PER_RAD*atan2f(
+            sinf(heading-f->odometry.heading_rad),cosf(heading-f->odometry.heading_rad))-
+            JUNCTION_YAW_DAMPING*f->turn_yaw_rate_rad_s;
+        straight_targets(f,base_speed,correction,dt);
+    } else if(route_bar_hold_active(&f->route,f->odometry.distance_cm)) {
         /* A transistor stroke must not regain the position PID merely because
          * a non-target node cleared after 2 cm or its candidate was cancelled. */
         f->state=LINE_JUNCTION;pid_reset(&f->pid);
@@ -852,7 +892,9 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
          * 本行线段方向（含横偏回线），等支路离开杆后再交回位置 PID。它是结构而不是
          * 丢线，因此不启动丢线窗口。 */
         bool branch=route_gray_shows_branch(obs);
-        bool usable=trusted && narrow && !branch;
+        /* 虚线行（用户 2026-11-12）：短划不是可靠的控制目标，进入虚线后保持位姿
+         * 航向直行，等末端整排实线（>=DASHED_NODE_MIN_WHITE 路）确认路口。 */
+        bool usable=trusted && narrow && !branch && !dashed_hold;
         if(usable) {
             if(stable) {
                 f->have_reliable=true;f->last_reliable_ms=now_ms;

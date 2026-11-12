@@ -21,6 +21,9 @@ sh "$project_dir/test/run_status_led_tests.sh"
 # issue #9: “无新样本”不是 IMU 失效。DATA_RDY 单帧缺失/单次 I2C 失败保持 IMU；
 # 连续 N 帧 I2C 失败才降级，数据非法仍立即降级且不自动恢复。
 sh "$project_dir/test/run_imu_sample_stability_tests.sh"
+# Whole dashed-row fixed heading and the configurable Q4 approach, both polarities.
+sh "$project_dir/test/run_dashed_hold_tests.sh"
+sh "$project_dir/test/run_scheme9_q4_approach_tests.sh"
 # 2026-11-08 field fix: on pose-mode straights the grey position PID owns the
 # steering (the gyro/pose only damps yaw and holds through grey loss).
 sh "$project_dir/test/run_straight_gray_steer_tests.sh"
@@ -38,6 +41,9 @@ sh "$project_dir/test/run_transistor_corner_origin_tests.sh"
 sh "$project_dir/test/run_q22_turn_origin_tests.sh"
 # 2026-11-12 实车：45 cm 三极管行（Q16）枢轴中心必须在角点，与确认时刻无关。
 sh "$project_dir/test/run_q16_pivot_center_tests.sh"
+
+# R25 空心电阻压在出口杆下：宽线不算歧义/丢线，航向对齐就交棒（且不能溢出计时）。
+sh "$project_dir/test/run_r25_wide_exit_tests.sh"
 # 方案9从右下角开始，真实表后缀、起点、节点授权与特例匹配范围。
 sh "$project_dir/test/run_scheme9_start_tests.sh"
 # 普通（非短连接）出口搜索的同侧偏边确认。

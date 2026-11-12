@@ -23,12 +23,14 @@ with tempfile.TemporaryDirectory(prefix='scheme9_start_') as folder:
                        '-Droute=scheme4_route', '-Droute_count=scheme4_route_count',
                        '-Droute_scenario_start_pose=scheme4_start_pose',
                        '-Droute_scenario_close_corner=scheme4_close_corner',
+                       '-Droute_scenario_dashed_row=scheme4_dashed_row',
                        '-c', str(project / 'src/route_table.c'), '-o', str(reference)],
                        cwd=project, check=True, timeout=30)
         for scheme in range(10):
             table = folder / ('table_' + str(scheme) + '_' + str(polarity) + '.o')
-            # No define for scheme 9: also verify that the actual firmware default is 9.
-            selection = [] if scheme == 9 else ['-DROUTE_SCHEME_SELECT=' + str(scheme)]
+            # The user may change the firmware default while calibrating.
+            # Each fixture must explicitly select the table it claims to test.
+            selection = ['-DROUTE_SCHEME_SELECT=' + str(scheme)]
             subprocess.run(compiler + flags + selection + ['-c',
                            str(project / 'src/route_table.c'), '-o', str(table)],
                            cwd=project, check=True, timeout=30)

@@ -120,11 +120,14 @@ static void pivot_center(float confirm_before_cm)
     CHECK(f.p.turn_approaching && !f.p.passing_junction);
 
     const float corner = 50.0f; /* origin(0) + 45 + ROUTE_WAYPOINT_MARGIN_CM(5) */
-    /* 三极管角点：按确认点起转（角点估计只作上限）。 */
+    /* 45 cm 短三极管行：仍用几何“角点前半个轮距”；只有 >=200 cm 的长行
+     * 才用“确认点 + 16.85 cm”（见 route.c 注释）。 */
     float pivot_at = corner - WHEEL_TRACK_CM * .5f;
-    float node_pivot = f.p.turn_approach_origin_cm + TRANSISTOR_NODE_APPROACH_MAX_CM -
-        TRANSISTOR_PIVOT_LEAD_CM;
-    if (node_pivot < pivot_at) pivot_at = node_pivot;
+    if (route[Q16_ROW].segment_length_cm >= 200.0f) {
+        float node_pivot = f.p.turn_approach_origin_cm + TRANSISTOR_NODE_APPROACH_MAX_CM -
+            TRANSISTOR_PIVOT_LEAD_CM;
+        if (node_pivot < pivot_at) pivot_at = node_pivot;
+    }
     float target = f.p.turn_approach_origin_cm + f.p.turn_approach_cm;
     NEAR(target, pivot_at, .05f);
     CHECK(route_scenario_close_corner(&route[Q16_ROW]));
