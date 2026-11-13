@@ -210,7 +210,7 @@ for key, scheme in manifest['schemes'].items():
         next_short = (steps[n+1][2] if (n+1) in short_steps else 0) if n+1 < len(steps) else 0
         wx, wy, wh = advance(wx, wy, wh, angle, geometric)
         approach = corner_approach(wx, wy)
-        if key == '4' and abs(wx-95) < .01 and abs(wy-140) < .01 and angle == 90:
+        if key in ('1', '4', '8') and abs(wx-95) < .01 and abs(wy-140) < .01 and angle == 90:
             approach = 'TURN_Q4_STRAIGHT_CM'
         body += row(count, angle, geometric, f'{n}: {note}', turn=scheme_turn, cruise=scheme_cruise,
                     short_link=short_link, arc=arc_flag(angle, geometric-margin, nxt, short_link, next_short),
