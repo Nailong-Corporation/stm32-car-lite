@@ -218,7 +218,9 @@
 ### 表内实车标定值（改前先看注释）
 
 - `TURN_RIGHT_ANGLE_STRAIGHT_CM = 9.0`、`TURN_TRANSISTOR_STRAIGHT_CM = 14.0`、
-  `TURN_Q4_STRAIGHT_CM = TURN_TRANSISTOR_STRAIGHT_CM + 1.0 = 15`（方案 4/9 共用，用户给定 17 提前 2 cm）。
+  `TURN_Q4_STRAIGHT_CM = TURN_TRANSISTOR_STRAIGHT_CM + 4.0 = 18`（方案 1/4/8/9 的 Q4 行共用；
+  2026-11-13 现场：15 cm 仍偏早、右转后丢线，按用户要求再延后 3 cm）。
+  方案 5/6（快速版）的同一 Q4 几何行仍用裸 `TURN_TRANSISTOR_STRAIGHT_CM`，属故意不同。
 - 方案 4 索引 7（底边东行）`segment_length_cm = 265`（几何 280−5 = 275 曾被实车门禁证明晚 7.5 cm）。
 - 方案 0 调试行 `234`（几何 239−5）。
 
@@ -255,9 +257,11 @@ pio run                        # 交叉构建（唯一环境）
 git diff --check               # 空白检查
 ```
 
-- 主机套件当前**先停在 `run_q22_turn_origin_tests.sh`**（`RESULT Q22 origin PASS=4 FAIL=2`），后面还有
-  `run_pose_clear_anchor_tests.sh` 与 `run_hexagon_entry_tests.sh` 两个既有红测；**不能宣称全绿**。
-  报结果时给出中断点与已完成项。
+- 主机套件当前**先停在 `run_scheme9_q4_approach_tests.sh`**（`FAIL setup:42: route_count==17`）：
+  方案 9 首行（215 cm）在当前表里被注释掉，`route_count=16`，夹具按 17 项写死。
+  恢复该行后该脚本与 `run_scheme9_start_tests.sh` 均 PASS（已验证）。
+  之后还有 `run_q22_turn_origin_tests.sh`、`run_pose_clear_anchor_tests.sh`、`run_hexagon_entry_tests.sh`
+  三个既有红测；**不能宣称全绿**。报结果时给出中断点与已完成项。
 - 定向脚本（按改动选择，均已接入 `run_host_tests.sh`，除注明外）：
   `run_dashed_hold_tests.sh`、`run_scheme9_q4_approach_tests.sh`、`run_scheme9_start_tests.sh`、
   `run_r17_turn_origin_tests.sh`、`run_close_resistor_corner_tests.sh`、

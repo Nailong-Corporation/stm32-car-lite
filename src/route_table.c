@@ -25,22 +25,25 @@
  * 本文件由 test/sync_new_track_routes.py 生成。
  */
 #ifndef ROUTE_SCHEME_SELECT
-#define ROUTE_SCHEME_SELECT 4
+#define ROUTE_SCHEME_SELECT 10
 #endif
 
 /* 起跑位姿锚点（世界坐标：x 向东、y 向南）。
- * 方案 8 是单独的环岛测试，应从环岛北侧 x=345 的主线（y=110 路口）朝南出发：
+ * 方案 8 / 10 是单独的环岛测试，应从环岛北侧 x=345 的主线（y=110 路口）朝南出发：
  * HEXAGON 的环岛几何固定为右顶点 (345,165)、中心 (310,165)。如果仍用生产起点
  * P(0,110) 朝北，车与右顶点相距约 380 cm，而入环阶段只允许直行
  * HEXAGON_ENTRY_APPROACH_MAX_CM(35 cm)，必然 ENTRY_SPEED 后丢线停车。
  * 2026-11-11 只读现场（方案 8）：第 0 行 HEXAGON 在 d≈24 已确认环岛入口，
  * 但 d=84.7 的底部 T 口被当成入环口再次动作，d≈119.7 ENTRY_SPEED，恢复 12 cm
  * 后 EXIT_LOST 停车；hexagon.state 始终没到 FOLLOWING —— 即“不进入环岛”。
+ * 2026-11-13（方案 10）：同一现象复现 —— 锚点仍是 P 时第 0 行确认后
+ * hexagon 停在 ENTERING，d≈entry+35 报 ENTRY_SPEED，车直行穿过入口。
  * 其它方案（生产 1–7、调试 0）仍锚在 P。 */
 /* 方案 9：从方案 4 的实际 index 12 开始，轮轴中心置于右下角朝北。 */
 #if (ROUTE_SCHEME_SELECT == 9)
 static const RouteStartPose route_scenario_pose={375.0f,220.0f,-1.570796327f};
-#elif (ROUTE_SCHEME_SELECT == 8 || ROUTE_SCHEME_SELECT == 1)
+#elif (ROUTE_SCHEME_SELECT == 8 || ROUTE_SCHEME_SELECT == 10 || \
+       ROUTE_SCHEME_SELECT == 1)
 static const RouteStartPose route_scenario_pose={345.0f,110.0f,1.570796327f}; /* +pi/2 = 朝南 */
 #else
 static const RouteStartPose route_scenario_pose={ROUTE_START_X_CM,ROUTE_START_Y_CM,
@@ -300,6 +303,9 @@ const RouteStep route[] = {
     { 2, 28.0f, CUSTOM_TURN,  80,    90.0f,false,   75.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 14: x55 虚线南下至 (55,220)，过 R26 */
     { 1, 28.0f, CUSTOM_TURN,  80,    90.0f,false,   50.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 15: 底边西至 (0,220) */
     { 2, 28.0f, STOP       ,  80,     0.0f,false,  105.0f, 0.0f, 0.0f}, /* 16: x0 北上过 R27 至 P(0,110) */
+#elif (ROUTE_SCHEME_SELECT == 10)
+    { 1, 28.0f, HEXAGON    ,  80,   360.0f,false,   50.0f, 0.0f, 0.0f}, /* 10: HEXAGON：x345 南下入环（北进），绕环一周后从南侧 x345 出环到 (345,220)；几何 55 - 5 = 50 cm */
+    { 1, 28.0f, STOP,  80,   -90.0f,false,   50.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM},
 #endif
 };
 

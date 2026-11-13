@@ -6,6 +6,22 @@
 
 ---
 
+## 2026-11-13
+
+### Q4 起转再延后 3 cm（方案 1/4/8/9）
+- 现场：方案 4 运行到 Q4（x95 南下、右转）时起转偏早，转完丢线（用户描述 + 轨迹图，本节未读 DAP）。
+- 改动：`src/route_table.c` 的 `TURN_Q4_STRAIGHT_CM` 由 `TURN_TRANSISTOR_STRAIGHT_CM + 1`（15 cm）改为 `+ 4`（18 cm）；
+  方案 1 的 Q4 行从裸 `TURN_TRANSISTOR_STRAIGHT_CM` 改为引用该宏，方案 4/8/9 原本已引用。
+  **只动这一行**：段距、其它行第九列、三极管角点枢轴规则、阈值全部未改。
+- 边界：15→18 使 Q4 枢轴（轮目标切换点）后移 3 cm；方案 9 的同一行同宏。方案 5/6 不动。
+- 验证：`run_scheme9_q4_approach_tests.sh` 两极性 `checks=13292` PASS（含 15→18 前后差 3 cm 的对照），
+  `run_scheme9_start_tests.sh` 需 scheme 9 首行有效（当前工作树把该行注释掉，故 18/20），
+  `run_dashed_hold_tests.sh`、`short_link_edge/exit_capture/two_turn`、`passing_corner_handoff`、
+  `transverse_bar_hold`、`bottom_right_turn`、`pose_*` 全 PASS；`pio run` SUCCESS（Flash 57616 B / RAM 11260 B）。
+  未烧录、未实车复测。
+
+---
+
 ## 2026-11-12
 
 ### 虚线整行固定航向 + Q4 起转参数共用
