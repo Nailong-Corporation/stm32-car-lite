@@ -25,7 +25,7 @@
  * 本文件由 test/sync_new_track_routes.py 生成。
  */
 #ifndef ROUTE_SCHEME_SELECT
-#define ROUTE_SCHEME_SELECT 10
+#define ROUTE_SCHEME_SELECT 1
 #endif
 
 /* 起跑位姿锚点（世界坐标：x 向东、y 向南）。
@@ -38,12 +38,15 @@
  * 后 EXIT_LOST 停车；hexagon.state 始终没到 FOLLOWING —— 即“不进入环岛”。
  * 2026-11-13（方案 10）：同一现象复现 —— 锚点仍是 P 时第 0 行确认后
  * hexagon 停在 ENTERING，d≈entry+35 报 ENTRY_SPEED，车直行穿过入口。
- * 其它方案（生产 1–7、调试 0）仍锚在 P。 */
+ * 其它方案（生产 1–7、调试 0）仍锚在 P。
+ * 2026-11-13（方案 1）：曾误把方案 1 也放进本分支，整圈从 P 朝北变成
+ * (345,110) 朝南，位姿与真实赛道旋转 180°；前 10 行靠灰度照走，到第 10 行
+ * HEXAGON 时位姿距固定环岛几何数百 cm，d≈1197 报 EXIT_LOST。方案 1 是
+ * 生产整圈（第 0 行“P 北上”），必须走 #else 的 ROUTE_START_*。 */
 /* 方案 9：从方案 4 的实际 index 12 开始，轮轴中心置于右下角朝北。 */
 #if (ROUTE_SCHEME_SELECT == 9)
 static const RouteStartPose route_scenario_pose={375.0f,220.0f,-1.570796327f};
-#elif (ROUTE_SCHEME_SELECT == 8 || ROUTE_SCHEME_SELECT == 10 || \
-       ROUTE_SCHEME_SELECT == 1)
+#elif (ROUTE_SCHEME_SELECT == 8 || ROUTE_SCHEME_SELECT == 10)
 static const RouteStartPose route_scenario_pose={345.0f,110.0f,1.570796327f}; /* +pi/2 = 朝南 */
 #else
 static const RouteStartPose route_scenario_pose={ROUTE_START_X_CM,ROUTE_START_Y_CM,

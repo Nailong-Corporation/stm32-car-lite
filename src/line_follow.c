@@ -1021,9 +1021,26 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             outer_targets(f,outer,correction,dt);
         } else {
             pid_reset(&f->pid);
-            correction=HEADING_KP_CM_S_PER_RAD*(x->target_heading-f->odometry.heading_rad)-
-                JUNCTION_YAW_DAMPING*f->turn_yaw_rate_rad_s;
-            if(f->route.pose_mode) {
+            /* 2026-11-13（方案 1 实车）：出环最后 30° 枢轴以 0.06 rad 门限结束时
+             * 仍有约 0.2 rad/s 横摆；EXITING 若沿用 HEADING_KP(12)/阻尼 2.5，
+             * 车头会继续转到 π+0.28 rad（现场 3.418），24 cm 前伸杆横偏约 7 cm
+             * 离开主线，30 cm 内找不到出口线报 EXIT_LOST。出环保持段沿用环内
+             * 40/2.0 的枢轴增益先把横摆压住。 */
+            bool exiting=x->state==HEXAGON_EXITING;
+            float kp=exiting?HEXAGON_TURN_KP:HEADING_KP_CM_S_PER_RAD;
+            float kd=exiting?HEXAGON_TURN_DAMPING:JUNCTION_YAW_DAMPING;
+            correction=kp*(x->target_heading-f->odometry.heading_rad)-
+                kd*f->turn_yaw_rate_rad_s;
+            if(exiting && f->route.pose_valid) {
+                /* 出环横偏以“锚定 V0 + 出口航向”定义的主线量取，不能再用
+                 * pose_cross_cm：那是 waypoint 链（表内段距含手工门禁标定，
+                 * 环岛处比真实主线偏西约 15 cm），会把车进一步带离主线。 */
+                float wh=x->target_heading+f->route.start_heading_rad;
+                float dx=f->route.pose_axle_x_cm-x->vertex_x_cm;
+                float dy=f->route.pose_axle_y_cm-x->vertex_y_cm;
+                float cross=-dx*sinf(wh)+dy*cosf(wh);
+                correction-=JUNCTION_CROSS_KP*cross;
+            } else if(f->route.pose_mode) {
                 /* Inside-ring legs use the leg cross-track; the entry approach
                  * uses the incoming segment cross-track so a drifted approach
                  * lands on V0 instead of beside it. */

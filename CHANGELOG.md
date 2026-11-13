@@ -8,6 +8,28 @@
 
 ## 2026-11-13
 
+### 方案 1 起跑锚点误用环岛测试锚点：第 10 行 HEXAGON `EXIT_LOST`
+- 现场：方案 1（`ROUTE_SCHEME_SELECT 1`）跑到第 10 行（`HEXAGON`）停车。只读 DAP（halt→读→resume→detach）：
+  `route_index=10/30`、`ROUTE_FAILED/ROUTE_FAILURE_EXIT_LOST`、`distance≈1196.4 cm`、
+  `entry_cm=1149.2`、`origin=1118.76`、段进度 77.6 cm、`junctions_seen=2`；
+  最后 640 ms 轨迹全为 `RECOVERING`、`line_mask=0`、`raw_mask=0xFF`。
+  链式反推：`entry_cm + HEXAGON_ENTRY_APPROACH_MAX_CM(35) + 恢复 12 cm = 1196.2 cm`，
+  与停车里程 1196.4 吻合——入环阶段没看见位姿到达 V0，`ENTRY_SPEED` 后恢复超限转 `EXIT_LOST`。
+- 根因：`src/route_table.c` 的环岛测试锚点分支把**方案 1**也写进去了（`bbc125f` 起，
+  `04e93b2` 又加入方案 10），方案 1 因此从生产起点 `P(0,110)` 朝北变成 `(345,110)` 朝南，
+  位姿与真实赛道整体旋转 180°。前 10 行靠灰度照走，到第 10 行 `HEXAGON` 时位姿距固定环岛几何
+  （右顶点 `(345,165)`、中心 `(310,165)`）数百 cm。方案 1 = 方案 4 表 + 第 10 行 `HEXAGON`，
+  方案 4 已从 P 完赛，方案 1 必须同样锚在 P。
+- 改动：锚点分支只保留方案 8/10；方案 1/2/3/4/5/6/7/0 走 `ROUTE_START_*`
+  （`P(0,110)` 朝北）。未改环岛几何/门限/速度。
+- 验证：`test_ring_test_start_pose.c` 以 `-DROUTE_SCHEME_SELECT=1` 单独编译运行 PASS（8 checks，
+  `start_x/y/heading` 恢复为 `0/110/-π/2`）；`pio run` SUCCESS（方案 1：Flash 57744 B / RAM 11260 B）。
+  `run_ring_test_start_pose_tests.sh` 仍在**方案 8 分支**失败：方案 8 当前提交表把 `HEXAGON` 行注释掉，
+  夹具仍断言 `route[0].action==HEXAGON`/`route_count==2`——既有过期夹具，本轮未改。
+- 边界：只读现场的解释依赖读取时 ELF；本轮读完后本地已用修复版重建，故未保留“片上与本地一致”的
+  sha256 结论。片上 `start_x/y/heading=(345,110,π/2)` 与 `steps[9..12]`（含 `HEXAGON`）解码与方案 1 源码一致，
+  结构体布局未因本次常量改动变化，现场结论按读取时布局解释。未烧录、未实车复测。
+
 ### Q4 起转再延后 3 cm（方案 1/4/8/9）
 - 现场：方案 4 运行到 Q4（x95 南下、右转）时起转偏早，转完丢线（用户描述 + 轨迹图，本节未读 DAP）。
 - 改动：`src/route_table.c` 的 `TURN_Q4_STRAIGHT_CM` 由 `TURN_TRANSISTOR_STRAIGHT_CM + 1`（15 cm）改为 `+ 4`（18 cm）；
