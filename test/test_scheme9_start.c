@@ -80,7 +80,7 @@ static void suffix_and_waypoints(void)
         /* Q4 calibration is shared by the production route and its suffix. */
         NEAR(a->turn_approach_cm,b->turn_approach_cm);
     }
-    NEAR(route[12].turn_approach_cm,15);
+    NEAR(route[12].turn_approach_cm,18);
     CHECK(route[0].junction_count==5 && route[0].segment_length_cm==215);
     CHECK(route[0].action==CUSTOM_TURN && route[0].angle_deg==-90);
     CHECK(route[16].action==STOP && route[16].angle_deg==0);

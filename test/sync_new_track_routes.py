@@ -31,7 +31,7 @@ header = '''#include "route.h"
 /* 灰度确认路口后，转弯前继续直走的总距离（cm）。 */
 #define TURN_RIGHT_ANGLE_STRAIGHT_CM  4.0f
 #define TURN_TRANSISTOR_STRAIGHT_CM   6.0f
-#define TURN_Q4_STRAIGHT_CM (TURN_TRANSISTOR_STRAIGHT_CM + 1.0f)
+#define TURN_Q4_STRAIGHT_CM (TURN_TRANSISTOR_STRAIGHT_CM + 4.0f)
 
 /* 字段：最多路口数、转弯速度、动作、巡航速度、右正左负角度、圆弧开关、总段距离、短段几何长度、
  *       转弯前直走总距离（turn_approach_cm，非追加量）。

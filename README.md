@@ -20,8 +20,8 @@ STM32F103C8T6 + TB6612FNG + 八路 GPIO 数字灰度，C / STM32Cube HAL，HSI/2
 - **虚线整行固定航向**：进入虚线的转弯确认出口后即保持出口轴；虚线行 `FOLLOW`、候选、非目标过口离口
   全部沿本行固定方向，位置 PID 冻结。短划位置、空白和位姿横偏都不改变航向。末端横杠要求
   ≥`DASHED_NODE_MIN_WHITE`(6) 路，仍须连续帧、前进位移与段距门禁；**持续空白仍停车**。
-- **Q4 起转距离**：方案 4/9 共用 `TURN_Q4_STRAIGHT_CM = TURN_TRANSISTOR_STRAIGHT_CM + 1 = 15 cm`
-  （比用户给定的 17 cm 提前 2 cm）。只改这一处即同时影响两张表。
+- **Q4 起转距离**：方案 1/4/8/9 共用 `TURN_Q4_STRAIGHT_CM = TURN_TRANSISTOR_STRAIGHT_CM + 4 = 18 cm`
+  （2026-11-13 现场：15 cm 仍偏早、转完丢线，按实测再延后 3 cm）。只改这一处即同时影响这几张表。
 - **三极管角点（Q16/Q18/Q22）枢轴按“确认点”定位**：
   `min(corner − track/2, d_confirm + 16.85 − TRANSISTOR_PIVOT_LEAD_CM)`，累积里程只作上限。
   不要改成“统一提前几厘米”——那会让上一行的角点提前转。

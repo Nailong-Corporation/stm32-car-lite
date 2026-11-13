@@ -167,18 +167,18 @@ static float controller_pivot(float approach,bool bar)
 int main(void)
 {
     for(unsigned bar=0;bar<2;++bar) for(unsigned braking=0;braking<2;++braking) {
-        Result a=run(17,bar!=0,braking!=0,false);
+        Result a=run(18,bar!=0,braking!=0,false);
         Result b=run(15,bar!=0,braking!=0,false);
         NEAR(a.anchor,b.anchor,.001f);
         NEAR(a.confirmed,b.confirmed,.001f);
-        NEAR(a.pivot-b.pivot,2,.02f);
+        NEAR(a.pivot-b.pivot,3,.02f);
         NEAR(a.link_pivot,b.link_pivot,.02f);
     }
-    NEAR(route[12].turn_approach_cm,15,.001f);
+    NEAR(route[12].turn_approach_cm,18,.001f);
     run(route[12].turn_approach_cm,true,true,true);
     for(unsigned bar=0;bar<2;++bar) {
-        float a=controller_pivot(17,bar!=0),b=controller_pivot(15,bar!=0);
-        NEAR(a-b,2,.04f);
+        float a=controller_pivot(18,bar!=0),b=controller_pivot(15,bar!=0);
+        NEAR(a-b,3,.04f);
     }
     printf("PASS scheme9 Q4 approach polarity=%d checks=%u\n",GRAY_INVERT_ENABLED,checks);
     return 0;
