@@ -1,10 +1,14 @@
 # HEXAGON 六边形环岛
 
-2026-11-03：源码与主机逻辑实现完成，未烧录、未读取或操作硬件。当前实际路径表保留。进度与验证入口见 [hexagon-progress.md](hexagon-progress.md)。
+2026-11-03：源码与主机逻辑实现完成，未烧录、未读取或操作硬件。当前实际路径表保留。
+那一次的进度与验证流水已并入 [`CHANGELOG.md`](../CHANGELOG.md)（2026-11-03 条目），原 `hexagon-progress.md`
+与两份旧构建日志已删除（内存数字属当时的构建，不代表现在）。
 
-> 2026-11-04独立审查补充：HEXAGON下一段起点建立在原净转角、新出口分支、连续中心出口证据通过且进入CLEARING时；后续公共去重不丢弃出口行程，预看包络与切段用同一基准。RECOVERING只因持续无可靠线超限停车，持续有线保留PID历史且不按阶段总时距停车。当前验证见[审查证据](evidence/2026-11-04-navigation-review/README.md)。
-
-> 2026-11-04：入口选择继承距离/最多计数 OR 及图案节点规则；未知长度默认60 cm/s（示例表速40只用于>100 cm长段），实际HEXAGON入口及动作仍受16 cm/s上限。动作超时/错向/过转改走公共导航软恢复，不宣称完成环岛；持续出口失效与硬故障仍停车，详见[当前证据](evidence/2026-11-04-total-distance/README.md)。下方11-03状态限界保留，触发后的退路以本条为准。
+> **本文件是 HEXAGON 的设计说明，数值以源码为准。** 2026-11-04 的两条引用已随证据归档删除，
+> 结论归档在 [`CHANGELOG.md`](../CHANGELOG.md)。当前生效规则见 [`AGENTS.md`](../AGENTS.md)。
+>
+> 注意：`RouteStep` 现在是 **9 列**（末列 `turn_approach_cm`，HEXAGON 不用它，填 0）。
+> 下方示例表仍是 7 列旧写法，仅作字段语义对照，**不能直接编译进当前固件**。
 
 ## 路径调用
 
@@ -13,7 +17,8 @@
 > 环岛北侧 x=345、y≈110 再 START。若仍用生产起点 P(0,110) 朝北，车与右顶点相距约 380 cm，入环直行 35 cm 后
 > 必然 `ENTRY_SPEED`，表现为“不进入环岛”。详见 `evidence/2026-11-11-ring-scheme8-entry/`。
 
-字段仍为 `{路口数, 转弯速度, 动作, 巡航速度, 角度, 圆弧开关, 总段实测长度}`。仅在 `ENCODER_CONTROL_ENABLED=1` 和 `PRESET_ROUTE_ENABLED=1` 下执行。
+字段为 `{路口数, 转弯速度, 动作, 巡航速度, 角度, 圆弧开关, 总段长度, 短连接, 转弯直走}`；HEXAGON 不用后两列，均填 0。
+仅在 `ENCODER_CONTROL_ENABLED=1` 和 `PRESET_ROUTE_ENABLED=1` 下执行。
 
 | 顺序 | RouteStep 字段 | 示例值与含义 |
 | --- | --- | --- |
@@ -27,10 +32,11 @@
 
 ```c
 #include "route.h"
-/* 示例，按实际赛道选择；没有替换 src/route_table.c 中的用户表。 */
+/* 示例，按实际赛道选择；没有替换 src/route_table.c 中的用户表。
+ * 9 列写法：HEXAGON 不用 short_link_cm / turn_approach_cm，均填 0。 */
 const RouteStep example[] = {
-    {1, 12.0f, HEXAGON, 40, -300.0f, false, 0.0f},
-    {1, 12.0f, STOP,    40,    0.0f, false, 0.0f},
+    {1, 12.0f, HEXAGON, 40, -300.0f, false, 0.0f, 0.0f, 0.0f},
+    {1, 12.0f, STOP,    40,    0.0f, false, 0.0f, 0.0f, 0.0f},
 };
 /* 顺时针绕行：把 -300.0f 改成 +300.0f。 */
 ```
@@ -84,8 +90,14 @@ stateDiagram-v2
 
 已通过 GitHub API / raw URL 读取指定仓库的 [CircleHandler.c](https://github.com/Rema1nder/Maybach-S680/blob/main/User/CircleHandler.c)。留存目录清单 `hexagon-reference-tree.json` 和只读源文本 `hexagon-reference-CircleHandler.c.txt`。借鉴分阶段入环/沿环/出环、方向分支与出环连续确认的结构。参考实现使用16路ADC、LSM6DSR，当前部分出口按里程/光电触发，且超时调用完成；本工程保持8路GPIO、现有MPU6050/编码器航向，并要求角度加真实出口证据，超限停车。未直接移植其硬件接口或超时成功逻辑。
 
-`test/test_hexagon.c` 已纳入 `sh test/run_host_tests.sh`，两极性×IMU关/开均使用ASan/UBSan，检查左右镜像、到角持续单线不出环、旧分支不挪用、出口证据中断、非目标计数、入口过速、时距/错向/过转/NaN、图形单次恢复及期限、控制器轮目标、IMU当帧连续降级和任务故障锁定；同时调用已有导航回归。完整主机套件退出0，日志73行包含PASS（其中HEXAGON执行会额外打印其调用的通用导航结果）；四种HEXAGON组合打印9141/9145/9141/9145项检查，包含通用导航检查数，不称为独立六边形用例数。
+- `test/test_hexagon.c` 已纳入 `sh test/run_host_tests.sh`（两极性 × IMU 关/开，ASan/UBSan），
+  检查左右镜像、到角持续单线不出环、旧分支不挪用、出口证据中断、非目标计数、入口过速、
+  时距/错向/过转/NaN、图形单次恢复及期限、控制器轮目标、IMU 当帧连续降级和任务故障锁定。
+- **当前主机聚合入口在 `run_pose_clear_anchor_tests.sh` / `run_hexagon_entry_tests.sh` 处中断**，
+  不能宣称 HEXAGON 相关用例全绿；单独跑 `test_hexagon.c` 的构建可通过，但这不等于实车拓扑正确。
+- `pio run` 交叉构建是唯一环境下的验收；内存占用请以当次输出为准（历史数字已作废）。
+  子状态字段会改变 RAM 布局，现场诊断必须保留读取时 ELF。
 
-`pio run` 首次因全局平台锁写权限失败；使用项目内缓存入口 `PLATFORMIO_CORE_DIR="$PWD/.pio/hexagon-core" pio run`，复用本机已安装工具链后成功。Flash41248 B、RAM10340 B。日志见 `hexagon-host-tests.log`、`hexagon-build.log`。RAM布局因子状态字段而变化，后续诊断必须保留读取时ELF。
+`pio run` 首次因全局平台锁写权限失败；使用项目内缓存入口 `PLATFORMIO_CORE_DIR="$PWD/.pio/hexagon-core" pio run`，复用本机已安装工具链后成功。历史日志见 `hexagon-host-tests.log`、`hexagon-build.log`（内存数字属那一次构建，不代表现在）。RAM布局因子状态字段而变化，后续诊断必须保留读取时ELF。
 
 余项仅为实际赛道拓扑、角度/距离尺度、轮速跟随、图形区分与控制周期耗时的硬件验证；本轮没有执行硬件操作，不能宣称实车成功。

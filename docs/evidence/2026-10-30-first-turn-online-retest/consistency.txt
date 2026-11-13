@@ -1,2 +1,0 @@
-Local read-time ELF only; no Flash read or firmware comparison.
-128-byte stop snapshots identical: True

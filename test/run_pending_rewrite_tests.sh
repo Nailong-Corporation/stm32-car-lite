@@ -16,7 +16,7 @@ for invert in 0 1; do
         "$project_dir/src/pid.c" "$project_dir/src/odometry.c" "$project_dir/src/braking_planner.c" \
         "$project_dir/src/route.c" "$project_dir/src/speed_control.c" \
         "$project_dir/src/line_follow.c" -lm -o /tmp/pending_junction_$invert
-    /tmp/pending_junction_$invert "$project_dir/docs/evidence/2026-10-31-component-stop/trace.csv" || true
+    /tmp/pending_junction_$invert "$project_dir/test/fixtures/component-stop-trace.csv" || true
 done
 
 # Independent approach / exit / reverse brake switches, all eight combinations.

@@ -1,0 +1,271 @@
+# 变更记录（只写结论与证据）
+
+本文件是 `AGENTS.md` 的历史流水归档：按日期**倒序**，每条只写“发生了什么、结论是什么、边界在哪、证据在哪”。
+**当前生效规则只看 `AGENTS.md` 与源码**；本文件中的旧数值、旧状态机和已撤销实验一律不代表现在。
+完整日志/原始 dump 在 git 历史里，已按 2026-11-13 的归档规则移出工作树（见文末“归档规则”）。
+
+---
+
+## 2026-11-12
+
+### 虚线整行固定航向 + Q4 起转参数共用
+- 结论：进入虚线的转弯确认出口后即保持出口轴；虚线行的 FOLLOW/CANDIDATE/非目标 CLEARING 全部沿本行固定方向，冻结灰度 PID，短划、空白与位姿横偏不改变航向。末端横杠要求至少 6 路且仍须连续帧、位移与段距门禁。
+- 参数：方案 4/9 的 Q4 共用 `TURN_Q4_STRAIGHT_CM = TURN_TRANSISTOR_STRAIGHT_CM + 1`（15 cm，比用户给定 17 cm 提前 2 cm）。
+- 证据：[dashed-axis-q4-approach](docs/evidence/2026-11-12-dashed-axis-q4-approach/README.md)。未烧录、未实车复测。
+
+### R25 空心电阻压在出口杆下：宽线不算歧义
+- 现场：y40 行左转后立即停车，`EXIT_RECAPTURE`、`line_mask=0x7F`、`region_count=1`。
+- 结论：只放宽**上限**（`COMPONENT_CROSS_MS/CM` 一次性延长），不动 `capture_line_ms` 基准（旧写法无符号相减溢出，导致“一看到电阻就超时”）。宽线 + 航向与出口轴对齐按“出口已过”交棒。短连接再提前 `SHORT_LINK_TURN_EARLY_CM=1.0`。
+- 证据：[r25-wide-exit](docs/evidence/2026-11-12-r25-wide-exit/README.md)。仅覆盖该行，未烧录。
+
+### 虚线行短划空白不按丢线停车
+- 结论：`DASHED_HOLD_LOSS_MS/CM = 3200 ms / 50 cm`、`DASHED_NODE_MIN_WHITE=6`；虚线行短划不驱动位置 PID，用位姿航向保持；持续空白仍在放宽窗口内停车。
+- 边界：放宽只覆盖虚线行与其入口弯；上一弯的横向残差不主动消除。
+- 证据：[dashed-gap](docs/evidence/2026-11-12-dashed-gap/README.md)、[dashed-resistor](docs/evidence/2026-11-12-dashed-resistor/)。未烧录。
+
+### 三极管角点（Q16/Q18/Q22）枢轴按“确认点”定位
+- 现场：确认点→起转走了 23.35 cm（几何应为 16.85 cm），Q16 晚 5.6 cm。
+- 结论：三极管角点行枢轴改 `min(corner − track/2, d_confirm + TRANSISTOR_NODE_APPROACH_MAX_CM − TRANSISTOR_PIVOT_LEAD_CM)`，累积里程只作上限；不动段距门禁与原点语义（否则 Q18 提前转、R19 被拉进窗口）。可调旋钮 `TRANSISTOR_PIVOT_LEAD_CM`（正=更早）。
+- 未全绿：`run_q22_turn_origin_tests` 4/6，属夹具按旧枢轴点标定。
+- 证据：[q16-pivot-center](docs/evidence/2026-11-12-q16-pivot-center/README.md)、[transistor-pivot-center](docs/evidence/2026-11-12-transistor-pivot-center/)、[q16-fail](docs/evidence/2026-11-12-q16-fail/)、[q22-pivot-late](docs/evidence/2026-11-12-q22-pivot-late/)、[q22-extra-junction](docs/evidence/2026-11-12-q22-extra-junction/)。
+
+### PC13 蓝灯运行期每秒复查陀螺仪
+- 结论：初始化前熄灭，成功常亮、失败立即闪烁；运行期每秒复查，`imu.ready && heading_source==HEADING_IMU` 常亮，否则 250 ms 亮/灭闪烁。SysTick 只计数置标志，判定与闪烁相位在控制循环 `status_led_update()` 非阻塞推进（中断里不读 I²C）。
+- 边界：不报告单帧抖动/`STALE`；未烧录，核心板极性未实测（`STATUS_LED_ACTIVE_LOW` 可覆盖）。
+- 证据：[status-led-runtime](docs/evidence/2026-11-12-status-led-runtime/README.md)。
+
+### R17 后 95 cm 行晚一口：保留前一弯出口方向位移
+- 结论：仅该特例，从前一弯开始枢轴时启用 close-corner tracking，出口确认用 `d − 出口轴位移` 建立下段原点；门禁与 `原点 + 95 + 5` 同基准。同时取消“直走距离必须恰好 9 cm”的匹配条件。
+- 验证：`run_r17_turn_origin_tests.sh` 48 组轨迹 PASS（旧源码 4 构建均失败）。
+- 边界：合成连续轨迹，非现场重放；不能补偿打滑/尺度/真实横偏。证据：[r17-corner-match](docs/evidence/2026-11-12-r17-corner-match/README.md)、[r17-live-exit](docs/evidence/2026-11-12-r17-live-exit/)、[r17-pivot-footprint](docs/evidence/2026-11-12-r17-pivot-footprint/)。
+
+### issue #10：运行期 MPU6050 改成一次 15 字节连读
+- 结论：`0x3A` 起一次 15 字节 burst（`burst[0]`=状态位），同一 5 ms 周期不再做两次阻塞事务；最坏阻塞 4 ms → 2 ms。2 ms 超时、重试、有效性检查全部保留。
+- 证据：[imu-single-burst](docs/evidence/2026-11-12-imu-single-burst/README.md)。
+
+### issue #9：无新样本不再永久降级编码器
+- 结论：采样分 `OK/STALE/FAULT_I2C/FAULT_DATA`；`STALE` 保持上一帧航向不降级；I²C 连续 3 帧才降级（`HEADING_FALLBACK_I2C`），数据非法仍立即降级；连续 100 ms 无新样本升级为停摆。降级后不自动恢复。
+- 证据：[imu-sample-stability](docs/evidence/2026-11-12-imu-sample-stability/README.md)、[imu-midrun-live.txt](docs/evidence/2026-11-12-imu-midrun-live.txt)。
+
+---
+
+## 2026-11-11
+
+### 右上三极管后电阻紧接转角（用户授权特例）
+- 结论：`route_scenario_close_corner()` 按表内容（95 cm、−90°、非圆弧、配置正直走、前一行 215/220 cm 北上）把枢轴放到几何角点；不改段距门禁、计数与第 9 列数值，方案 2/6 的 95 cm 行不受影响。
+- 同轮：普通（非短连接）出口搜索的同侧偏边确认从 250 ms/6 cm 收到 100 ms/0.5 cm（仍要求单区 ≤3 路、逐帧航向差 ≤0.30 rad）。
+- 验证：`run_close_resistor_corner_tests` 64/64 PASS（`--before` 36 PASS/28 FAIL）；`run_ordinary_exit_edge_tests` 46/46。
+- 证据：[upper-right-transistor](docs/evidence/2026-11-11-upper-right-transistor/)。
+
+### 元件保持 / 相邻角点 / 30 cm 短连接三处修复
+- 结论：①门禁前 ≥4 路分支首帧锁入口航向、按本行 `turn_approach_cm` 有界直走；②位姿 passing CLEARING 满 2 cm 后保留真实中心走廊（3 帧/20 ms/0.3 cm）并把当帧交回候选；③显式短连接出口接受同侧 ≤3 路偏边，但须 3 帧、50 ms、0.5 cm 且逐帧航向合格；位姿近角点退出也必须先拿到真实出口。
+- 证据：[two-left-turns](docs/evidence/2026-11-11-two-left-turns/)。
+
+### 方案 8 环岛测试起跑锚点
+- 结论：环岛几何是绝对坐标，方案 8 起跑锚点改到 `(345,110)` 朝南；`route_update_pose()` 的前伸杆/期望航向按 `start_heading_rad` 换算（P 朝北时与原值逐位等价）。
+- 边界：烧方案 8 后必须把车摆在该点朝南；未烧录。
+- 证据：[ring-scheme8-entry](docs/evidence/2026-11-11-ring-scheme8-entry/README.md)。
+
+### PC13 蓝灯上电常亮（后被运行期复查取代）
+- 结论：`status_led_init()` 先写灭灯电平再切输出；初始化成功常亮。现行为见 2026-11-12 条目。证据：[status-led](docs/evidence/2026-11-11-status-led/)。
+
+---
+
+## 2026-11-10
+
+### Q13 前 30 cm 短连接停车
+- 结论：仅显式短连接出口把位置门限放到 ±3（观测中心约 ±1.65 cm），每帧仍须 ≤3 路、单区、邻接采样、航向差 ≤0.30 rad、连续 3 帧；普通搜索仍 ±2。期限 1200 ms/12 cm 与空间检查优先。
+- 证据：[q13-short-link-stop](docs/evidence/2026-11-10-q13-short-link-stop/)。
+
+### 方案 1 索引 7 右下角：段距 275 → 265 cm
+- 结论：旧门禁晚 7.5 cm，角点被计成通过。仅该行改 265（新门禁比角点提前 2.46 cm）。表值参与 waypoint 累加，后续角点沿本段移动 10 cm；生成器仍会写回 275，不要直接重跑覆盖手工表。
+- 证据：[bottom-right-left-turn](docs/evidence/2026-11-10-bottom-right-left-turn/)。
+
+### 段距门禁补上“杆半跨”（`ROUTE_GATE_LOOKAHEAD_CM = 24 + 3.85 = 27.85 cm`）
+- 现场：第 2 行角点节点在 `d=620.28` 确认，旧门禁 621.65，差 1.37 cm 被判“通过型”丢弃，随后 30 cm 无线停车。
+- 结论：门禁改按探头最外通道计；语义不变（仍是“正段距先达标 + 之后确认节点授权”），枢轴位置不动。
+- 证据：[row2-turn-gate](docs/evidence/2026-11-10-row2-turn-gate/README.md)、[route-row1-no-turn](docs/evidence/2026-11-10-route-row1-no-turn/)、[row5-turn-failure](docs/evidence/2026-11-10-row5-turn-failure/)、[row6-no-turn](docs/evidence/2026-11-10-row6-no-turn/)、[row3-transistor-turn](docs/evidence/2026-11-10-row3-transistor-turn/)、[positive90-left](docs/evidence/2026-11-10-positive90-left/)。
+
+### 三极管正面横线首帧锁航向
+- 结论：滤波后全排 `0xFF` 即锁航向+里程、暂停灰度 PID（`bar_hold`），跨候选取消/非目标过口/2 cm 后 FOLLOW 都不恢复；只有原候选连续确认且距离门禁已满足才把首帧基准交给动作。EXECUTING 内不能新建保持。
+- 证据：[transistor-bar-hold](docs/evidence/2026-11-10-transistor-bar-hold/README.md)（`--before` 16 PASS/18 FAIL）。
+
+### 索引 3 距离优先 + 到角后有界出口搜索
+- 结论：185 cm 行必须距离先达标、再由确认节点授权，计数 3 不提前放行。位姿普通枢轴满角仍无出口时进入 `turn_exit_search`：冻结灰度 PID、按出口航向直行、双轮 ≤`min(turn_speed,16)`，3 帧合格出口才交接，1200 ms/12 cm 到限停车。
+- 证据：[count3-no-right](docs/evidence/2026-11-10-count3-no-right/)。
+
+### `RouteStep` 第 9 列 = 转弯前直走总距离
+- 结论：`turn_approach_cm` 从全排横线首帧（无横线则由节点确认）起算，包含候选确认与入口减速行程；正值直接使用，不叠加全局接近距离；0 保留旧行为。普通直角/三极管角点分别用 `TURN_RIGHT_ANGLE_STRAIGHT_CM` / `TURN_TRANSISTOR_STRAIGHT_CM`。
+
+### 方案 A：段距门禁按探头里程 + 枢轴接近 17 cm
+- 结论：`ROUTE_GATE_LOOKAHEAD_CM` 默认 = 前伸 24 cm；`TURN_PIVOT_APPROACH_CM` 恢复几何值 `24 − track/2 = 17 cm`（旧记录“用户要求 10 cm”被用户否认，已作废）。三极管行第 9 列由生成器标注 `+4 cm`（V 形斜臂提前量）。
+- 验证：方案 1 从“卡在 index 0”变为 index 0→2 都转过，仍在 index 2 失败（仿真）。未烧录。
+
+### 位姿不再否决可见窄线（换赛道第 1 条）
+- 结论：`gray_plausible()` 去掉“与位姿期望位置的权重差”否决，单区域窄线一律可信；位姿只否决宽线/多区域/图形/无线。旧规则把表内无动作的折线按住直行，导致 35.1 cm 后丢线。
+- 代价：印刷笔画、环岛斜边这类 2~3 路单区域可能被短暂跟随（已明确接受）；缓解应做“按行标记”，不要恢复全局否决。
+
+### 换赛道硬编码审查 + 表行数上限
+- 结论：`ROUTE_MAX_STEPS` 32 → 64，且超限在 `route_init` 直接判非法（旧实现只是静默关闭位姿导航）。其余硬编码清单见 README「更换赛道移植清单」。
+
+### 普通转弯必须距离达标且确认灰度路口
+- 结论：删除 FOLLOW 中前杆到 waypoint / 距离 fallback 的独立授权；距离 0 的行保留计数授权。位姿不再能单独授权普通动作。
+
+### 位姿模式全黑不再豁免丢线停车
+- 结论：`line_mask==0` 无条件 arm 有界丢线窗口（2000 ms/30 cm），不再以 `pose_cross` 超限为前提。旧实现可让车在 8 路全黑下按巡航速度盲行。
+
+### 转弯点改由表内段距决定 + 非 90° 自定义角必须转到设定角
+- 结论：仅非 90° `CUSTOM_TURN` 增加“必须先走满段距”的交棒门禁；90° 枢轴/圆弧保留前杆提前量。位姿提前退出不再给非 90° 自定义角 0.12 rad 余量（改为 0.02 rad 且不要求灰度出口线）。新增 `JUNCTION_SETTLE_MAX_ERR_RAD=0.06` / `SETTLE_MIN_DIFF_CM_S=6.0`，避免尾段两轮同速。
+- 证据：[turn-before-distance](docs/evidence/2026-11-09-turn-before-distance/)（该轮 11-09 深夜延续到 11-10 凌晨）。
+
+### 方案 0 第一步转弯晚 4 cm
+- 结论：滚动转弯起转早 δ 会让出弯线与真实线平行偏移 δ，只调触发阈值无效；把该行 `segment_length_cm` 由 230 改为 **234**（表约定几何−5，物理 239）。
+
+### 编码器降级估角系数 0.641 → 0.748
+- 结论：同一条 90° 行“有时正好、有时 105°”只能解释为估角偏小；`ODOMETRY_HEADING_SCALE = 0.641 × 105/90 ≈ 0.748`。只改轮差→航向换算，不动轮距/距离系数/控制律。标定步骤：读 `handoff_turn_rad` + 量实际角度反算。
+- 证据：[encoder-heading-scale](docs/evidence/2026-11-10-encoder-heading-scale/README.md)。
+
+### DAP 无法烧录：探针字符串描述符 stall
+- 结论：不是端口占用；`ioreg` 能枚举但 EP0 字符串请求 Pipe error。判为探针固件/USB 链路（供电、线材、hub、目标板过流）。`tools/free_dap.sh --check` 新增该分支。证据：[dap-upload](docs/evidence/2026-11-10-dap-upload/README.md)。
+
+---
+
+## 2026-11-09
+
+### 提速 A1–A3
+- 结论：弯前减速改连续包络 `base ≤ sqrt(vt² + 2·a_safe·d)`（末 4 cm 仍硬压到 vt）；`TARGET_RISE_CM_S2` 160→400、`BRAKING_TARGET_JERK_CM_S3` 800→2000；通过型节点 `COMPONENT_RECOVERY_SPEED_CM_S` 16→60（出弯低速速度钳加 `&&!passing_junction`，两者必须同时改）。仿真七组完赛时间 −6 s 左右。
+- 边界：400/2000 无实车依据；台架若实测驱动加速度只有 ~250，把 rise 回调 300。
+- 证据：[speed-without-stability](docs/evidence/2026-11-09-speed-without-stability/)。
+
+### 环岛提速（24→28 / 直边 45）
+- 结论：`HEXAGON_SPEED_CM_S` 是枢轴速度，被当全程速度用；新增 `HEXAGON_LEG_SPEED_CM_S=45`（按 `a_safe` 向下一顶点做包络）、`HEXAGON_PIVOT_LEAD_CM=4`、`HEXAGON_TURN_KP/DAMPING=40/2.0`。环岛 13.35→10.28 s。停在 28/45 是因为 r14 元件通过距离余量只剩 ~1 cm。
+
+### 路径表扩到 8 组
+- 结论：新增方案 4（走虚线不进环岛）与 5/6/7（1/2/3 的快速版）；生成器支持每方案 `cruise/turn` 与显式 `STRAIGHT`。方案 5 cruise 被 Q18 覆盖锁在 ≤220，方案 6 在 ≥180 时环岛入口失稳，反向减速默认保持关闭。
+- 证据：[four-new-routes](docs/evidence/2026-11-09-four-new-routes/)、[fast-reverse](docs/evidence/2026-11-09-fast-reverse/)。
+
+### 手推 60 cm 里程标定（DAP 只读）
+- 结论：用只读 DAP 记录手推直线里程，复核距离尺度。证据：[push-calib](docs/evidence/2026-11-09-push-calib/)。
+
+---
+
+## 2026-11-08
+
+### 实测标定写回：满速 190 / a_safe 115 / 弧速 45
+- 结论：9 组滑行标定 `a≈119+0.34v`；断驱点 `pwm/v≈1.33` → 满 PWM≈190 cm/s。写回 `VEHICLE_MAX_SPEED_CM_S=190`（前馈随之 1.34）、`BRAKING_SAFE_DECEL_CM_S2=115`（0.8×min）、`CORNER_ARC_SPEED_CM_S=45`（滚弯物理上限 `sqrt(14.9·a)`）；删除死常量 `CORNER_ENTRY_DECEL_CM_S2`。
+- 边界：新前馈下能到 160，需满电复测 120/160 档再定 cruise。
+
+### 黑线晃动：混速器修复
+- 结论：正常 `LINE_TRACKING` 不再按“实测外轮/目标外轮”压内轮（原逻辑把共同欠速放大成 141 cm/s 差速）；改由 `TRACKING_SPEED_LEAD_CM_S=10` 限制共同外轮目标。中间版本（只删补偿不加约束）会让方案 1 idx4 丢线。
+
+### 直行不纠偏：灰度 PID 被位姿航向顶替
+- 结论：位姿直行分支不再用“位姿线段 + 航向误差”产生转向；单条窄线走位置 PID，IMU 只做 `STRAIGHT_YAW_DAMPING` 阻尼。`gray_plausible()` 在位姿横偏 >`ROUTE_WAYPOINT_GATE_CM` 时不再否决可见窄线。
+
+### 在线上启动就左转
+- 结论：①表内第 0 行段长被误改成 0 → waypoint 退化到起点前 5 cm；②START 时相对航向非 0，位姿写死“朝北”把角点算到车后。修复：START 重锚航向零点+里程（`imu_heading_offset_rad`）、段长 0 行禁止位姿交棒、加 30 cm 滞后上限。
+
+### 黑线无法启动：控制周期计时误锁
+- 结论：旧实现用 1 ms 分辨率判“达到 5 ms”，START 那周期跨 tick 被读成超预算并永久锁故障。改为 DWT 精确测量，单周期 ≥5 ms 只记录，连续 2 周期或单次 ≥10 ms 才锁存；只在受控行驶 arm。
+
+### DAP 被残留 openocd 占用
+- 结论：CMSIS-DAP 是 USB 设备，`lsof` 看不到占用；占用者一定是持有 3333/4444/6666 的 openocd。统一用 `sh tools/free_dap.sh`（列表→kill→adapter-only 验证）。不要 `nohup openocd &` 后不管。
+
+### 制动标定准备（P0-3）
+- 结论：只加 `braking_accel_min_cm_s2` 诊断与操作手册，未改 `a_safe`。关键约束：`a_safe` 同时是滚弯上限 `v_arc ≤ sqrt(14.9·a)`。
+
+### 新建标定工程 car_stm32_calib
+- 结论：独立工程复制速度环与机械常量，跑 80/120/160 加速→断驱→`a=v0²/(2d)`。是拷贝不是引用，主工程改速度环后要同步。
+
+### 滚动转弯（rolling corner）
+- 结论：90° 普通转角改与两段相切的圆弧（R=13），差速 `v·track/(2R)`，单动作 1445→470 ms；出弯 0.05 s 提前交棒。证据：[rolling-turn](docs/evidence/2026-11-08-rolling-turn/)。
+
+### 第一次左转起转里程只读
+- 结论：现场只读确认起转里程与表值关系。证据：[left-turn-distance](docs/evidence/2026-11-08-left-turn-distance/)。
+
+---
+
+## 2026-11-07
+
+### 位姿导航（编码器+IMU）：两条参考路线整圈完成
+- 结论：waypoint 链由起点 + 表内累积推导；FOLLOW 灰度优先、位姿有界兜底；环岛用 30°+5×60°+30° 姿态多边形；`pose_enabled=false` 可退回旧灰度-only 夹具。
+- 当时的仿真整圈：方案 1 29/29 段（155.5 s，27/27 元件）、方案 2 27/27 段（148.7 s，26/27）；后续提速轮次再降到 −26%（具体数字见证据文件，不要引用本条）。
+- 证据：[pose-navigation](docs/evidence/2026-11-07-pose-navigation/README.md)、[course-verify](docs/evidence/2026-11-07-course-verify/)。
+
+### 换电机 MG310（1:10、12 V）
+- 结论：空载轮速 ≈5.5 m/s、扭矩减半；`COUNTS_PER_WHEEL_REV` 1560→780、`ODOMETRY_DISTANCE_SCALE` 3.05→1.525（乘积不变，纯记账）。赛道段长 190 cm 内 5 m/s 不可达，瓶颈是转弯。后期实测又改为 1064 计数/1.0，见 11-08 条目。
+
+### 距离 −5 cm + 节点触发规则
+- 结论：表内段距 = 几何 −5 cm，让距离提前达标、由随后确认的路口授权；计数是动作唯一授权，距离只做速度/包络与搜口。表改为由 `test/new_track_routes.json` 生成。
+- 边界：整圈仍未完成（虚线方案卡 Q6 后 `EXIT_LOST`，不走虚线卡第 18 步 `EXIT_RECAPTURE`）；关键教训是 8 路杆半跨 3.85 cm 会让樞軸早于真实转角约 4.7 cm，且“改一个弯会连带影响别的行”。
+
+### 新版赛道（375×220）与首个完整闭合圈
+- 结论：中线左半 y=140、右半 y=110；x=95 为 0..140/170..220；x=245 止于 170；x=275 止于 110；环岛中心 (310,165)、右顶点 (345,165)。元件 footprint 遮线、只保留白色符号笔画。仿真首个整圈 51.97 s。元件尺寸按图样 55% 缩放属**仿真标定假设**。
+
+### 三张正式赛道路径表
+- 结论：方案 1（全元件 30 步/2710 cm，HEXAGON −300°）、方案 2（不走虚线 30 步/2680 cm，+300°）、方案 3（去环岛 25 步/2550 cm）。全部为图纸推算初值。
+
+### 方案 1 Q4 漏计与非目标过口航向
+- 结论：①平滑同侧抑制对 CENTER_BRANCH 加宽度资格（≤3 路），四路以上恢复强候选；②普通 ±90° 捕线后相邻非目标候选使用临时“几何出口轴” `entry_heading+turn_target`（误差 ≤0.6 rad 才引用，回正 0.10 rad 或低 yaw 0.15 释放，24 cm/新目标/START/RECOVERING 清空）。
+- 证据：[q6-stop](docs/evidence/2026-11-06-q6-stop/)、[pass_heading 回归](test/test_pass_heading.c)。
+
+### 第 7 步右下角 + 减速惯性
+- 结论：`JUNCTION_TARGET_FALLBACK_CM=15` 只允许“计数仍不足 + 前探头进入本段最后 15 cm + 轴未越段长 + 非 STRAIGHT”的最终动作；距离耗尽的搜索节点仍不授权。仿真恢复滑行式减速（保零目标、按 tau 衰减），删除“≤0.5 cm/s 才放行”实验。
+- 未修：入环前 30 cm 短段（轴在 361.8、探头已在 345 线后方）。证据：[step7](docs/evidence/2026-11-07-step7/)。
+
+### 电阻首节点误转
+- 结论：授权回到“计数 OR 距离任一达到 + 随后确认的真实灰度节点”，距离不合成节点；转弯必须达到设定净角度，提前看见电阻上端不得捕线/退出；达成后无线沿目标航向有界直行（1200 ms/12 cm）。同时确认编码器估角系数应下调（0.77→0.641，后被 0.748 取代）。
+- 证据：[resistor-node](docs/evidence/2026-11-07-resistor-node/)、[turn-early-recheck](docs/evidence/2026-11-07-turn-early-recheck/)。
+
+### 实车首跑：位姿抢主控 / 首弯过转
+- 结论：位姿模式 FOLLOW 改灰度优先；弯前减速用段内剩余距离；出弯横向容差 3→8 cm 并取消“航向过 90°”兜底。
+- 证据：[oversteer](docs/evidence/2026-11-07-oversteer/)。
+
+### 顶部/右上角现场（计数与距离授权）
+- 证据：[top-left-stop](docs/evidence/2026-11-07-top-left-stop/)、[top-right-count](docs/evidence/2026-11-07-top-right-count/)。
+
+### 方案 1/1+2 起跑现场
+- 证据：[scheme1-start](docs/evidence/2026-11-07-scheme1-start/)、[scheme12-start](docs/evidence/2026-11-07-scheme12-start/)、[start-on-black](docs/evidence/2026-11-07-start-on-black/)。
+
+### 提速参数扫描
+- 结论：234 组仿真实验，两条路线都能完赛的最快配置；到边界后需滚动转弯 + 按速度缩放的前视/增益。证据：[speed-sweep](docs/evidence/2026-11-07-speed-sweep/README.md)、[speed](docs/evidence/2026-11-07-speed/)。
+
+---
+
+## 2026-11-06
+
+### 总段距离语义与生成式路径表
+- 结论：`segment_length_cm` = START/上次动作完成点到目标灰度触发点的总长，中间节点不重建；≤100 cm 默认 60 cm/s，>100 用表速与包络。生成器 `test/sync_new_track_routes.py` 支持 `--check`。
+
+### 首弯出口横移被误计数
+- 结论：`0x38→0x30→0x70` 是同一段单线横移；同侧平滑抑制从 EDGE 扩到宽度 ≤3 的 CENTER_BRANCH，连续 3 帧中心恢复才解除；反侧/分离分支仍走原规则。C/TS 共有缺口，分别修复。
+- 证据：[simulator-repair](docs/evidence/2026-11-06-simulator-repair/)。
+
+### 仿真器移植差异（独立问题）
+- 结论：捕线强制原转向最小差速、普通丢线截止缺失、`LINE_STOPPED` 显示成暂停、HUD 世界/相对角混排——都属于 TS 移植问题，不得据此认定实车根因。仍保留“减速扣 24 cm”和“元件只绘制不采样”两处模型差异。
+
+### 全程重标定与 30 cm 短段
+- 证据：[full-course](docs/evidence/2026-11-06-full-course/)、[short-link](docs/evidence/2026-11-06-short-link/)、[official-route](docs/evidence/2026-11-06-official-route/)、[new-track](docs/evidence/2026-11-06-new-track/README.md)、[distance-margin](docs/evidence/2026-11-06-distance-margin/)。
+
+---
+
+## 2026-11-05 及更早
+
+- **2026-11-05 路口计数与“见口就转”**：只读 DAP 现场 `junctions_seen=4`、三次 `ACTION_TIMEOUT`。结论：`junction_count>0` 时计数是唯一授权；±90° `CUSTOM_TURN` 与 LEFT/RIGHT 同几何，捕到连续居中窄出口即交回位置 PID。
+- **2026-11-05 首段冲出/普通动作失线/首弯失败**：BRAKING 零目标后无线转 RECOVERING 的源码缺口；普通 EXECUTING/CLEARING 不因失线直接停车；短段转弯全段限 16 cm/s。
+- **2026-11-04 总段距离 + 最多节点导航 / 独立审查三项修正**：目标动作完成点锁存下段原点；非目标 CLEARING 继续本段包络；RECOVERING 只在进入或失线时复位 PID。
+- **2026-11-03 HEXAGON 显式六边形动作**：有符号净累计航向、独立入环/沿环/出口 FSM、必须 `corner_arc_enabled=false`。
+- **2026-11-02 机械参数更新与提前入弯**：轮径 6.5 cm、轮距 14 cm、前伸 24 cm；转弯外轮目标从动作开始即限 `min(turn_speed,16)`；同侧强中心分支允许 2 帧提前确认。
+- **2026-10-31 元件处停车分型与有界直行**：弱候选 4 帧/0.15 cm；一次 12 cm/1200 ms 低速保持航向穿越图形。
+- **2026-10-30 路口计数/速度重构、IMU 降级授权、计时保护、启动故障系列**：`junction_count` 取代距离窗口；IMU 失败降级编码器而不阻塞 START；反向反馈左右独立确认；速度斜坡被位置曲线钳死（`braking_slew` 钳位删除）；编码器 3.3 V 线脱落是“转一下就停”的实车根因。
+- **2026-10-23 至 10-19**：距离比例 1.53（后被 1.0+轮径标定取代）、离口去重、转弯出口有界角度、路径循环次数、双环/PWM 开关、巡检极性与引脚分配。
+
+> 以上老条目对应的 `docs/evidence/2026-10-*`、`2026-11-0{0..4}-*` 目录已按归档规则删除；需要原始日志时用 `git log -- docs/evidence/<date>-<slug>` 取回。
+
+---
+
+## 归档规则（2026-11-13 起）
+
+1. `docs/evidence/` 只保留 2026-11-05 及以后的现场/回归证据，且必须有 `README.md` 或在本索引登记。
+2. `docs/evidence/README.md` 是索引；`docs/evidence/SHA256SUMS` 是校验和（`sh tools/evidence_checksums.sh` 重新生成）。
+3. 二进制（`*.elf/*.bin/*.core/*.png/*.jpg/*.csv`）按 LFS 或附件管理：运行 `sh tools/evidence_lfs_migrate.sh` 前请先安装 `git-lfs`。
+4. 新规则写进 `AGENTS.md`；旧规则移入本文件，只保留结论与证据链接。
