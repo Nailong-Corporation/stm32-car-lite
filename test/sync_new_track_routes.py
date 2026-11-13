@@ -31,7 +31,7 @@ header = '''#include "route.h"
 /* 灰度确认路口后，转弯前继续直走的总距离（cm）。 */
 #define TURN_RIGHT_ANGLE_STRAIGHT_CM  4.0f
 #define TURN_TRANSISTOR_STRAIGHT_CM   6.0f
-#define TURN_Q4_STRAIGHT_CM (TURN_TRANSISTOR_STRAIGHT_CM + 1.0f)
+#define TURN_Q4_STRAIGHT_CM (TURN_TRANSISTOR_STRAIGHT_CM + 4.0f)
 
 /* 字段：最多路口数、转弯速度、动作、巡航速度、右正左负角度、圆弧开关、总段距离、短段几何长度、
  *       转弯前直走总距离（turn_approach_cm，非追加量）。
@@ -210,7 +210,7 @@ for key, scheme in manifest['schemes'].items():
         next_short = (steps[n+1][2] if (n+1) in short_steps else 0) if n+1 < len(steps) else 0
         wx, wy, wh = advance(wx, wy, wh, angle, geometric)
         approach = corner_approach(wx, wy)
-        if key == '4' and abs(wx-95) < .01 and abs(wy-140) < .01 and angle == 90:
+        if key in ('1', '4', '8') and abs(wx-95) < .01 and abs(wy-140) < .01 and angle == 90:
             approach = 'TURN_Q4_STRAIGHT_CM'
         body += row(count, angle, geometric, f'{n}: {note}', turn=scheme_turn, cruise=scheme_cruise,
                     short_link=short_link, arc=arc_flag(angle, geometric-margin, nxt, short_link, next_short),
