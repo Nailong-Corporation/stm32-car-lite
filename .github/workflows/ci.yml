@@ -1,10 +1,9 @@
 name: CI
 
 # 只验证固件可交叉编译（pio run）。主机回归暂不上 CI：
-# test/run_host_tests.sh 目前会在 run_pose_clear_anchor_tests.sh
-# （controller_row6，两极性）中断，另有 run_ring_test_start_pose_tests.sh、
-# run_hexagon_entry_tests.sh 与 docs/evidence/2026-11-05-entry-loss
-# 的归档夹具为既有红测；修好后再把回归加进来。
+# test/run_host_tests.sh 目前会在 run_pose_clear_anchor_tests.sh（controller_row6，
+# 两极性）、run_q22_turn_origin_tests.sh（4/6）与 run_hexagon_entry_tests.sh
+# 三处既有红测中断；修好后再把回归加进来。已知清单见 AGENTS.md §0。
 on:
   push:
     branches: [main, dev]

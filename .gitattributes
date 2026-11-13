@@ -1,0 +1,37 @@
+# 二进制与大文件属性
+#
+# 本仓库**默认不启用 LFS**：未安装 git-lfs 的环境必须能正常 clone。
+# docs/evidence/ 的 *.elf/*.bin/*.core/*.png/*.jpg/*.csv 若要转 LFS，
+# 按 docs/EVIDENCE-LFS.md 的顺序执行（会改写历史，需团队确认）：
+#
+#   1. brew install git-lfs && git lfs install
+#   2. 取消下面 [lfs] 段的注释
+#   3. sh tools/evidence_lfs_migrate.sh --confirm
+#   4. git push --force-with-lease 所有分支/tag，并通知所有协作者重新 clone
+#
+# 不要只改 .gitattributes 就提交：已有 blob 仍是普通对象，新克隆会得到
+# 未被 smudge 的二进制 + 指向缺失对象的指针，两者都不正确。
+
+# ---- 可选：LFS 段（默认注释）----
+# [lfs]
+# *.elf filter=lfs diff=lfs merge=lfs -text
+# *.bin filter=lfs diff=lfs merge=lfs -text
+# *.core filter=lfs diff=lfs merge=lfs -text
+# *.png filter=lfs diff=lfs merge=lfs -text
+# *.jpg filter=lfs diff=lfs merge=lfs -text
+# *.HEIC filter=lfs diff=lfs merge=lfs -text
+# *.MOV filter=lfs diff=lfs merge=lfs -text
+# docs/evidence/**/*.csv filter=lfs diff=lfs merge=lfs -text
+
+# ---- 始终生效：让 diff/日志不把二进制当文本 ----
+*.elf binary
+*.bin binary
+*.core binary
+*.HEIC binary
+*.MOV binary
+*.png binary
+*.jpg binary
+
+# 证据里的 CSV/日志多为机器产物，折叠 diff 便于 review。
+docs/evidence/**/*.csv -diff
+docs/evidence/**/*.log -diff

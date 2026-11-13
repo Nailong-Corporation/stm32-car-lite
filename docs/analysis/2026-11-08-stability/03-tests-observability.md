@@ -208,7 +208,7 @@ src/route_table.c:14,15  (仅此两处定义)
 | 4 | **没有“为什么计数/为什么没计数”的独立记录** | `navigation_trace` 有 `evidence/sides/rejection/candidate_samples`，但没有 `junction_shape()` 判出的区域数/宽度，也没有“这次被 `JUNCTION_COUNT_CLEAR_CM` 去重挡掉”的标记。误计/漏计是当前最频发的实车问题（R3 笔画被当节点、Q4/R2 去重） | `src/route.c:74-100 junction_shape()`；`route.c:783,1189` 去重分支无诊断输出 |
 | 5 | **没有丢线原因分类** | `stop_snapshot` 有 `reliable_age_ms`，但“为什么丢线”只区分 `LINE_STOP_LOST` vs 路径接管；无法区分“全白 / 宽线 / 多区域 / 元件图形 / 灰度被 `gray_plausible` 否决”。四种情况的修法完全不同 | `LineStopReason` 枚举（`line_follow.h:12-16`）没有细分；`GrayKind` 只有一维 |
 | 6 | **`TurnTrace` 20 ms 间隔对 5 ms 控制律太粗**，且只在转弯阶段采样 | 直行段的车道保持摆振（`STRAIGHT_YAW_DAMPING` 调参）完全没有 trace 覆盖 | `src/line_follow.c:1099` |
-| 7 | **诊断没有版本/布局校验字段** | 现场用本地 ELF 解释 RAM 依赖“板上固件 == 本地 ELF”。`docs/evidence/2026-10-30-start-reverse-retest/` 已经踩过“字段改变 RAM 布局，旧布局解码失效”的坑。缺一个 `diag_layout_crc` / `build_id` 字段 | `ControlDiagnostics`（`main.h:7-74`）无任何 version/crc 字段 |
+| 7 | **诊断没有版本/布局校验字段** | 现场用本地 ELF 解释 RAM 依赖“板上固件 == 本地 ELF”。2026-10-30 的一次现场读取已经踩过“字段改变 RAM 布局，旧布局解码失效”的坑。缺一个 `diag_layout_crc` / `build_id` 字段 | `ControlDiagnostics`（`main.h:7-74`）无任何 version/crc 字段 |
 | 8 | **没有“拒绝 START 计数器按原因分类”** | 只有总 `start_request_count` 和最后一次 `start_result`。连续 6 次 `REJECTED_FAULT` 与 6 次 `REJECTED_LINE` 无法区分 | `main.h:14-15` |
 
 ### 诊断对 5 ms 周期的影响

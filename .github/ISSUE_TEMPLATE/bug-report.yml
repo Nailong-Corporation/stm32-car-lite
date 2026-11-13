@@ -1,0 +1,131 @@
+name: Bug report（现场/回归问题）
+description: 实车或主机上出现异常行为（停车、晚转、漏计、丢线、灯不亮、测试失败…）。请先只读取证，再写结论。
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先读 [`CONTRIBUTING.md`](https://github.com/winterlzd/car_stm32_school_competition/blob/main/CONTRIBUTING.md)
+        与 [`AGENTS.md`](https://github.com/winterlzd/car_stm32_school_competition/blob/main/AGENTS.md)。
+
+        **三件事分开写**：现象（看到什么）→ 证据（怎么读到的）→ 根因（读码得出，未证实就标“推断”）。
+        不要把“仿真回放”当成实车证据，也不要在没做整片 Flash 比对时宣称板上固件等于本地 ELF。
+  - type: dropdown
+    id: scope
+    attributes:
+      label: 问题类型
+      description: 先分类，决定需要哪些证据。
+      options:
+        - 实车现场（停车 / 晚转 / 早转 / 漏计 / 误计 / 丢线 / 过转）
+        - 启动与 IMU（无法 START / 降级编码器 / 俯仰锁存 / 状态灯）
+        - 主机回归失败（test/ 下某个脚本或 C 用例）
+        - 交叉构建失败（pio run）
+        - 工具与探针（DAP / 读取脚本 / CI）
+        - 文档与证据归档（README / AGENTS / evidence 索引）
+    validations:
+      required: true
+  - type: textarea
+    id: symptom
+    attributes:
+      label: 现象
+      description: 一句话描述在哪一步、什么阶段、车或程序做了什么。附用户原话。
+      placeholder: |
+        例：y40 行左转后立即停车，stop_reason=LINE_STOP_ROUTE，route_failure=EXIT_RECAPTURE。
+        例：sh test/run_xxx_tests.sh 断言 test_branch_identity 失败，junctions_seen 期望 1 实得 0。
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现条件与环境
+      description: 现场问题写配置与环境（方案、表行、极性、IMU、电压）；回归问题写真正执行的命令、退出码、编译器与 commit。
+      placeholder: |
+        现场：
+          方案 ROUTE_SCHEME_SELECT=4 ／ 表内索引 10 ／ cruise 80, turn_speed 28
+          GRAY_INVERT_ENABLED=1（巡白线）／ 电池电压 11.8 V
+          IMU：正常 / 已降级编码器 / 未启用
+        回归：
+          命令 sh test/run_host_tests.sh　退出码 1　中断点 Q22 origin PASS=4 FAIL=2
+          cc=Apple clang 15 ／ PlatformIO Core 6.1.x ／ dev@4857a31
+    validations:
+      required: true
+  - type: textarea
+    id: readonly-evidence
+    attributes:
+      label: 只读证据
+      description: 只读取得的原始观测。没有就写“无”，不要用推测填空。
+      render: shell
+      placeholder: |
+        读取方式（DAP halt → 读 → resume → detach / 串口 / 主机回放）：
+        读取时 ELF（commit 或路径）：
+        是否复位 / 烧录 / 写内存：否
+        是否做过整片 Flash 比对：否（因此板上固件版本未证实）
+
+        stop_reason: LINE_STOP_ROUTE
+        route_failure: EXIT_RECAPTURE
+        route_state_before_stop: CLEARING
+        line_mask / filtered / white_count / region_count / position: 0x7F / 0x7F / 7 / 1 / +5
+        route_index / junctions_seen / segment_progress_cm: 10 / 7 / 39.49
+        heading_source / fallback_reason / imu_sample_state: 1 / 0 / 1
+        left/right target vs measured: 20.0 / 20.0 vs 18.4 / 19.1
+    validations:
+      required: false
+  - type: textarea
+    id: trace
+    attributes:
+      label: 轨迹与现场附件
+      description: navigation_trace / turn_exit 字段 / 视频帧 / 照片。可直接贴片段或写路径。
+      render: text
+      placeholder: |
+        follow.navigation_trace 末尾 20 帧（t_ms, mask, filtered, position, route_state）：
+        ...
+        turn_exit[10].line_confirmed_exit / handoff_turn_rad：
+        证据目录：docs/evidence/2026-11-12-xxx/
+    validations:
+      required: false
+  - type: textarea
+    id: root-cause
+    attributes:
+      label: 根因（未证实请标“推断”）
+      description: 写清是源码/几何/时序机制，还是仅现场触发条件。附文件与常量名，不要只写“修好了”。
+      placeholder: |
+        (a) 已证实：src/route.c update_turn_exit_search() 把 capture_line_ms 前移 →
+                     无符号相减溢出 → 每帧判超时。
+        (b) 推断：现场 0x7F 宽线来自空心电阻外框（未读取该元件前的 trace，未证实）。
+    validations:
+      required: false
+  - type: textarea
+    id: affected-constants
+    attributes:
+      label: 建议改动（只改哪些常量/行）
+      description: 如果已经定位到修改点，列出常量与新值，并声明影响范围（是否全局阈值、影响哪些方案/行）。
+      render: text
+      placeholder: |
+        src/route.c: update_turn_exit_search() 改为只放宽上限（limit_ms/limit_cm），不动基准。
+        include/motion_config.h: COMPONENT_CROSS_MS=1000 / COMPONENT_CROSS_MAX_CM=20（保持）
+        影响范围：仅出口搜索的宽线分支；普通出口与短连接门限不变。
+    validations:
+      required: false
+  - type: checkboxes
+    id: boundary
+    attributes:
+      label: 未验证边界
+      description: 如实勾选。这一节不能空，未知就选“尚未确认”。
+      options:
+        - label: 未烧录
+        - label: 未实车复测
+        - label: 只用合成输入/主机回放复现，不是现场重放
+        - label: 未核对板上 Flash 与本地 ELF
+        - label: 未测量实际转角 / 轮速 / 制动距离
+        - label: 仿真器（工作区外）未同步
+  - type: checkboxes
+    id: self-check
+    attributes:
+      label: 提交前自检
+      options:
+        - label: 我没有烧录 / 复位 / 发 START / 写内存（若做过，已在“只读证据”里写明）
+          required: true
+        - label: 现象与根因分开写，未证实的内容标了“推断”
+        - label: 没有把仿真回放或构建通过当成实车验证
+        - label: 若这是回归失败，我已确认它不是已知长期红测（pose_clear_anchor / q22_turn_origin / hexagon_entry）
