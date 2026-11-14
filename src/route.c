@@ -516,7 +516,7 @@ static void start_pivot_tracking(RoutePlanner *p,float d,float h,uint32_t now)
         p->steps[p->index+1].short_link_cm>0 && ordinary_right_angle(p->steps[p->index]);
     p->close_corner_tracking=p->pose_mode && !p->passing_junction &&
         p->index+1<p->count && close_corner_row(&p->steps[p->index+1]) &&
-        ordinary_right_angle(p->steps[p->index]);
+        (ordinary_right_angle(p->steps[p->index]) || close_corner_row(&p->steps[p->index]));
     if(!p->short_link_tracking && !p->close_corner_tracking) return;
     p->short_link_heading=p->entry_heading+route_turn_target_rad(p);
     p->short_link_forward_cm=p->short_link_lateral_cm=0;
@@ -543,7 +543,9 @@ static void enter_clear(RoutePlanner *p,float d,uint32_t now)
              * 短连接转弯再提前 SHORT_LINK_TURN_EARLY_CM，让出弯探头落在电阻之前。
              * 其它短连接（Q13 25/30、Q22 链）保持原“半个轮距”几何。 */
             float early=0.0f;
-            if(p->index+1<p->count && p->steps[p->index+1].segment_length_cm==145.0f)
+            if(p->index+1<p->count &&
+               (p->steps[p->index+1].segment_length_cm==145.0f ||
+                p->steps[p->index+1].segment_length_cm==142.0f))
                 early=SHORT_LINK_TURN_EARLY_CM;
             p->short_link_pivot_lead_cm=fmaxf(WHEEL_TRACK_CM*.5f-early,
                                               fabsf(p->short_link_lateral_cm));
@@ -586,7 +588,7 @@ static bool exit_component_row(const RoutePlanner *p)
 {
     if(p->index+1>=p->count) return false;
     float next_len=p->steps[p->index+1].segment_length_cm;
-    return next_len==145.0f ||
+    return next_len==145.0f || next_len==142.0f ||
            (p->steps[p->index].short_link_cm>0.0f && next_len==65.0f);
 }
 static void update_turn_exit_search(RoutePlanner *p,GrayObservation o,float d,float h,
@@ -1270,7 +1272,8 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
          * 环岛出口后车体略偏，接近段没有满足 |position|<=2 的中心记忆，
          * 到 (345,220) 的整排横杠时被 JUNCTION_REJECT_HISTORY 拒绝，直行出赛道
          * （读取快照 index=11、route=FOLLOW、rejection=HISTORY）。 */
-        if(o.line_mask==0xffU) history=true;
+        if(o.line_mask==0xffU && (!close_corner_row(&p->steps[p->index]) || d-p->clear_cm>4.0f))
+            history=true;
         uint8_t sides;
         JunctionEvidence kind=junction_shape(o,&sides);
         /* A dashed row may stay blank right up to its end bar: recent narrow
@@ -1280,6 +1283,16 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
             if(o.white_count<DASHED_NODE_MIN_WHITE) {
                 kind=JUNCTION_EVIDENCE_NONE;sides=0;
             } else if(kind!=JUNCTION_EVIDENCE_NONE) history=true;
+        }
+        /* R17 紧接 (275,0) 的 T 形路口：穿越空心电阻期间灰度 PID 冻结，出电阻后至
+         * (275,0) 车体微偏（|position|>2）即无 3 帧中心记忆且可能锁存 smooth_edge_sides；
+         * 而 (275,0) 是顶边向下的单侧左支 T 口（0x0e/0x0f/0x1f/0x3f），已计过 R17 且达
+         * 段距门禁后，直接放行历史并清除横移锁存。 */
+        if(close_corner_row(&p->steps[p->index]) && p->junctions_seen>=1 &&
+           route_target_ready(p,d,true) &&
+           kind!=JUNCTION_EVIDENCE_NONE && (sides&1U)!=0 && o.line_mask!=0xffU) {
+            history=true;
+            p->smooth_edge_sides=0;
         }
         /* The three-channel drift is a single sliding line, but a real branch
          * adds at least a fourth channel before it can reach center. Keep the
@@ -1590,11 +1603,12 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
          * 只要求 0.3 cm 就交回正常候选流程；角点仍须自己完成连续帧/位移确认，
          * 段距门禁、计数和解口去重其它行均不变。 */
         bool close_row=close_corner_row(&p->steps[p->index]);
-        float clear_distance=close_row?JUNCTION_ADJACENT_EXIT_CM:ROUTE_CLEAR_POSE_CM;
-        if(d-p->clear_cm<clear_distance || (branch && !history)) return;
+        float clear_distance=close_row && history?JUNCTION_ADJACENT_EXIT_CM:ROUTE_CLEAR_POSE_CM;
+        if(d-p->clear_cm<clear_distance || ((!route_is_narrow_line(o) || branch) && !history)) return;
         uint32_t center_ms=p->approach_center_ms;float center_cm=p->approach_center_cm;
-        if(history && p->bar_hold_state==ROUTE_BAR_HOLD_PASS &&
-           (branch || route_target_ready(p,d,false))) p->bar_hold_state=ROUTE_BAR_HOLD_NONE;
+        if(p->bar_hold_state==ROUTE_BAR_HOLD_PASS &&
+           (close_row || (history && (branch || route_target_ready(p,d,false)))))
+            p->bar_hold_state=ROUTE_BAR_HOLD_NONE;
         if(!complete_clear(p,d,now) || !history) return;
         p->have_approach_center=true;p->approach_center_count=LINE_CONFIRM_SAMPLES;
         p->approach_center_ms=center_ms;p->approach_center_cm=center_cm;

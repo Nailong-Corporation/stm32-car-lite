@@ -61,10 +61,11 @@ static void setup(Fixture *f, float d)
     route_init(&f->p, route, route_count, NULL, NULL);
     route_start(&f->p, 0, 0);
     CHECK(f->p.valid && Q22_ROW + 1 <= route_count);
-    CHECK(route[Q16_ROW].segment_length_cm == (ROUTE_SCHEME_SELECT == 4 ? 38 : 45) && route[Q16_ROW].angle_deg == -90);
+    CHECK(route[Q16_ROW].segment_length_cm == (ROUTE_SCHEME_SELECT == 4 ? 38 : 45) &&
+          (route[Q16_ROW].angle_deg == -90 || route[Q16_ROW].angle_deg == -85));
     CHECK(!route[Q16_ROW].corner_arc_enabled && route[Q16_ROW].short_link_cm == 0);
     CHECK(route[Q16_ROW - 1].segment_length_cm == 65);
-    CHECK(route[Q22_ROW].segment_length_cm == (ROUTE_SCHEME_SELECT == 4 ? 235 : 245));
+    CHECK(route[Q22_ROW].segment_length_cm == (ROUTE_SCHEME_SELECT == 4 ? 232 : 245));
     CHECK(Q22_ROW == Q16_ROW + 1);
     gray_sensor_init(&f->gray);
     route_set_speed(&f->p, 16, 16);
@@ -163,7 +164,7 @@ static void pivot_center(float confirm_before_cm)
     /* Q22's own corner is 250 cm from this row's origin; the pivot for it is
      * placed the same way by its own row (covered by run_q22_turn_origin). */
     NEAR(f.p.origin_cm + route[Q22_ROW].segment_length_cm + ROUTE_WAYPOINT_MARGIN_CM,
-         corner + (ROUTE_SCHEME_SELECT == 4 ? 240.0f : 250.0f), 12.0f);
+         corner + (ROUTE_SCHEME_SELECT == 4 ? 237.0f : 250.0f), 12.0f);
     printf("scheme=%d polarity=%d confirm_before=%.1f pivot=%.2f origin=%.2f "
            "corner=%.2f offset=%+.2f cm half_span=%.2f\n",
            ROUTE_SCHEME_SELECT, GRAY_INVERT_ENABLED, (double)confirm_before_cm,

@@ -22,7 +22,9 @@ static size_t wide_row(void)
 {
     size_t row = route_count;
     for (size_t i = 0; i + 1 < route_count; ++i)
-        if (route[i + 1].segment_length_cm == 145.0f && route[i].short_link_cm > 0.0f)
+        if ((route[i + 1].segment_length_cm == 145.0f ||
+             route[i + 1].segment_length_cm == 142.0f) &&
+            route[i].short_link_cm > 0.0f)
             row = i;
     CHECK(row < route_count);
     return row;

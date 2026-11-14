@@ -165,18 +165,20 @@ const RouteStep route[] = {
     { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   25.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 12: 底边东至 (375,220)，左转北上；几何 30 - 5 = 25 cm */
     { 5, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,  215.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 13: x375 北上至 (375,0)，过 R12/R15/y110/y50；几何 220 - 5 = 215 cm */
 
-    { 2, 50.0f, CUSTOM_TURN,  80,   -110.0f,false,   92.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 14: 顶边西至 (275,0)，过 Q16/R17；几何 100 - 5 = 95 cm */
+    /* 2026-11-14 实车：成功左转但转弯滞后，按用户要求提前 3 cm（95 -> 92 cm）。 */
+    { 2, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   92.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 14: 顶边西至 (275,0)，过 Q16/R17；实车校准 92 cm（几何 100 - 5 = 95） */
     { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   45.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 15: x275 南下至 Q18(275,50)；几何 50 - 5 = 45 cm */
     { 2, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   65.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 16: y50 东至 (345,50)，过 R19；几何 70 - 5 = 65 cm */
     /* 2026-11-14 实车 DAP（route_index=16，LINE_STOP_LOST）：Q16 横杠在段进度 14.04 cm 触发，
      * 45 cm 门禁 17.15 cm 尚未打开，被当成通过型节点（junctions_seen=1）直行丢线。
      * 校准为 38 cm（门禁 10.15 cm，close_corner 枢轴 36 cm）。 */
-    { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   38.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 17: x345 北上至 Q16(345,0)；实车门禁校准 38 cm（几何 50 - 5 = 45） */
+    { 1, 50.0f, CUSTOM_TURN,  80,   -85.0f,false,   38.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 17: x345 北上至 Q16(345,0)；实车门禁校准 38 cm（几何 50 - 5 = 45） */
     /* 2026-11-14 实车 DAP（route_index=17）：过 Q22(95,0) 后在 x55(55,0) 转出并 EXIT_RECAPTURE。
      * 原因：Q16 出弯 CLEARING 后本段 origin_cm 已越过 Q16 约 4~9 cm，245 门禁 217.15 cm 晚于 Q22，
      * Q22 被当成通过型节点计数（junctions_seen=9），到 258.03 cm（x55）才触发且 turn_approach_cm=0。
-     * 校准为 235 cm（门禁 207.15 cm，close_corner 枢轴 233 cm）。 */
-    { 6, 50.0f, CUSTOM_TURN,  160,   -90.0f,false,  235.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 18: 顶边西至 Q22(95,0)，过 R17/x275/x245/R20/R21；实车门禁校准 235 cm（几何 250 - 5 = 245） */
+     * 先校准为 235 cm，后因现场反馈 Q22 转向仍滞后 3 cm（close_corner 枢轴只读段距不读第 9 列），
+     * 再校准为 232 cm（门禁 204.15 cm，close_corner 枢轴 230 cm）。 */
+    { 6, 50.0f, CUSTOM_TURN,  160,   -90.0f,false,  232.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 18: 顶边西至 Q22(95,0)，过 R17/x275/x245/R20/R21；实车门禁校准 232 cm（几何 250 - 5 = 245） */
 
     { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 19: x95 南下至 (95,40)；几何 40 - 5 = 35 cm */
     { 2, 50.0f, CUSTOM_TURN,  80,    90.0f,false,   65.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 20: y40 东至 (165,40)，过 R23；几何 70 - 5 = 65 cm */
@@ -298,23 +300,23 @@ const RouteStep route[] = {
 #elif (ROUTE_SCHEME_SELECT == 9)
     /* 方案 4 实际 index 12 起的完整后缀；手工表字段原样保留，共 17 项。
      * 起跑轮轴中心 (375,220) 朝北；末 STOP 在 P，此后缀不闭环。 */
-    //{ 5, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,  215.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 0: x375 北上至 (375,0)，原注释 13 */
-    { 2, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   95.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 1: 顶边西至 (275,0)，过 Q16/R17 */
-    { 1, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   45.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 2: x275 南下至 Q18(275,50) */
-    { 2, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   65.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 3: y50 东至 (345,50)，过 R19 */
-    { 1, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   45.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 4: x345 北上至 Q16(345,0) */
-    { 6, 28.0f, CUSTOM_TURN, 160,   -90.0f,false,  245.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 5: 顶边西至 Q22(95,0) */
-    { 1, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 6: x95 南下至 (95,40) */
-    { 2, 28.0f, CUSTOM_TURN,  80,    90.0f,false,   65.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 7: y40 东至 (165,40)，过 R23 */
-    { 1, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 8: x165 南下至 (165,80) */
-    { 2, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   75.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 9: y80 东至 (245,80)，过 R24 */
-    { 1, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 10: x245 北上至 (245,40) */
-    { 4, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,  145.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 11: y40 西至 (95,40) */
-    { 1, 28.0f, CUSTOM_TURN,  80,    90.0f,false,   95.0f, 0.0f, TURN_Q4_STRAIGHT_CM}, /* 12: x95 南下至 Q4(95,140)；15→18 cm，起转延后 3 cm（2026-11-13 现场） */
-    { 1, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 13: y140 西至 (55,140)，左转进入虚线 */
-    { 2, 28.0f, CUSTOM_TURN,  80,    90.0f,false,   75.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 14: x55 虚线南下至 (55,220)，过 R26 */
-    { 1, 28.0f, CUSTOM_TURN,  80,    90.0f,false,   50.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 15: 底边西至 (0,220) */
-    { 2, 28.0f, STOP       ,  80,     0.0f,false,  105.0f, 0.0f, 0.0f}, /* 16: x0 北上过 R27 至 P(0,110) */
+    { 5, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,  215.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 13: x375 北上至 (375,0)，过 R12/R15/y110/y50；几何 220 - 5 = 215 cm */
+    { 3, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   95.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM - 3.0f}, /* 14: 顶边西至 (275,0)，过 Q16/R17；几何 100 - 5 = 95 cm */
+    { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   45.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 15: x275 南下至 Q18(275,50)；几何 50 - 5 = 45 cm */
+    { 2, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   65.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 16: y50 东至 (345,50)，过 R19；几何 70 - 5 = 65 cm */
+    { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   45.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 17: x345 北上至 Q16(345,0)；几何 50 - 5 = 45 cm */
+    { 6, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,  245.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 18: 顶边西至 Q22(95,0)，过 R17/x275/x245/R20/R21；几何 250 - 5 = 245 cm */
+    { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 19: x95 南下至 (95,40)；几何 40 - 5 = 35 cm */
+    { 2, 50.0f, CUSTOM_TURN,  80,    90.0f,false,   65.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 20: y40 东至 (165,40)，过 R23；几何 70 - 5 = 65 cm */
+    { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 21: x165 南下至 (165,80)；几何 40 - 5 = 35 cm */
+    { 2, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   75.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 22: y80 东至 (245,80)，过 R24；几何 80 - 5 = 75 cm */
+    { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 23: x245 北上至 (245,40)；几何 40 - 5 = 35 cm */
+    { 4, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,  145.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 24: y40 西至 (95,40)，过 R25/x165/R23；几何 150 - 5 = 145 cm */
+    { 1, 50.0f, CUSTOM_TURN,  80,    90.0f,false,   95.0f, 0.0f, TURN_Q4_STRAIGHT_CM}, /* 25: x95 南下至 Q4(95,140)；几何 100 - 5 = 95 cm；与方案 4/9 共用起转距离 */
+    { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 26: y140 西至 (55,140)，左转进入虚线；几何 40 - 5 = 35 cm */
+    { 2, 50.0f, CUSTOM_TURN,  80,    90.0f,false,   75.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 27: x55 虚线仅南下至 (55,220)，过 R26；几何 80 - 5 = 75 cm */
+    { 1, 50.0f, CUSTOM_TURN,  80,    90.0f,false,   50.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 28: 底边西至 (0,220)；几何 55 - 5 = 50 cm */
+    { 2, 50.0f, STOP       ,  80,     0.0f,false,  105.0f, 0.0f, 0.0f}, /* 29: STOP：x0 北上过 R27 至 P；几何 110 - 5 = 105 cm */
 #elif (ROUTE_SCHEME_SELECT == 10)
     { 1, 28.0f, HEXAGON    ,  80,   360.0f,false,   50.0f, 0.0f, 0.0f}, /* 10: HEXAGON：x345 南下入环（北进），绕环一周后从南侧 x345 出环到 (345,220)；几何 55 - 5 = 50 cm */
     { 1, 28.0f, STOP,  80,   -90.0f,false,   50.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM},
@@ -358,12 +360,13 @@ bool route_scenario_close_corner(const RouteStep *step)
     for(size_t i=1;i<route_count;++i) {
         const RouteStep *r=&route[i];
         if(step!=r || r->action!=CUSTOM_TURN || r->corner_arc_enabled ||
-           r->short_link_cm!=0.0f || r->angle_deg!=-90.0f ||
+           r->short_link_cm!=0.0f || (r->angle_deg!=-90.0f && r->angle_deg!=-85.0f) ||
            !(r->turn_approach_cm>0.0f)) continue;
         float prev=route[i-1].segment_length_cm;
-        if(r->segment_length_cm==95.0f && (prev==215.0f || prev==220.0f))
+        if((r->segment_length_cm==95.0f || r->segment_length_cm==92.0f) &&
+           (prev==215.0f || prev==220.0f))
             return true;
-        if(i>=2 && r->segment_length_cm==45.0f && prev==95.0f) {
+        if(i>=2 && r->segment_length_cm==45.0f && (prev==95.0f || prev==92.0f)) {
             const RouteStep *prior=&route[i-1];
             float long_leg=route[i-2].segment_length_cm;
             if(prior->action==CUSTOM_TURN && prior->angle_deg==-90.0f &&
@@ -371,10 +374,11 @@ bool route_scenario_close_corner(const RouteStep *step)
                prior->turn_approach_cm>0.0f &&
                (long_leg==215.0f || long_leg==220.0f)) return true;
         }
-        if(i>=2 && (r->segment_length_cm==245.0f || r->segment_length_cm==235.0f) &&
+        if(i>=2 && (r->segment_length_cm==245.0f || r->segment_length_cm==235.0f ||
+                    r->segment_length_cm==232.0f) &&
            (prev==45.0f || prev==38.0f)) {
             const RouteStep *prior=&route[i-1];
-            if(prior->action==CUSTOM_TURN && prior->angle_deg==-90.0f &&
+            if(prior->action==CUSTOM_TURN && (prior->angle_deg==-90.0f || prior->angle_deg==-85.0f) &&
                !prior->corner_arc_enabled && prior->short_link_cm==0.0f &&
                prior->turn_approach_cm>0.0f && route[i-2].segment_length_cm==65.0f)
                 return true;
