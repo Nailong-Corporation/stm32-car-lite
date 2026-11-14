@@ -1,6 +1,7 @@
 #include "main.h"
 #include "board_config.h"
 #include "control_config.h"
+#include "control_schedule.h"
 #include "encoder.h"
 #include "motor.h"
 #include "motion_config.h"
@@ -208,9 +209,13 @@ int main(void)
     g_diagnostics.task_overrun_peak_us = 0U;
     g_diagnostics.task_timing_fault_us = 0U;
     if (!watchdog_init()) Error_Handler();
-    uint32_t last_control_ms = HAL_GetTick();
+    uint32_t init_ms = HAL_GetTick();
+    ControlSchedule schedule;
+    control_schedule_init(&schedule, init_ms, cycle_counter_ready ? DWT->CYCCNT : 0U,
+                          cycle_counter_ready, CONTROL_PERIOD_MS,
+                          CONTROL_MAX_INTERVAL_MS, BOARD_SYSCLK_HZ);
     bool start_pending = false;
-    (void)button_press(last_control_ms);
+    (void)button_press(init_ms);
     for (;;) {
         uint32_t now_ms = HAL_GetTick();
         bool pressed = button_press(now_ms);
@@ -225,11 +230,12 @@ int main(void)
             start_pending = false;
         } else if (request == 1U) start_pending = true;
 
-        uint32_t interval = (uint32_t)(now_ms - last_control_ms);
-        if (interval >= CONTROL_PERIOD_MS) {
-            last_control_ms = now_ms;
-            /* 本轮控制工作开始时刻（CPU 周期，精确到 1/64 us）。 */
-            uint32_t work_start_cycles = cycle_counter_ready ? DWT->CYCCNT : 0U;
+        /* 本轮控制工作开始时刻（CPU 周期，精确到 1/64 us），同时用于 dt 与耗时测量。 */
+        uint32_t work_start_cycles = cycle_counter_ready ? DWT->CYCCNT : 0U;
+        uint32_t interval = 0U;
+        float dt_s = 0.0f;
+        if (control_schedule_step(&schedule, now_ms, work_start_cycles,
+                                  cycle_counter_ready, &interval, &dt_s)) {
             bool start_this_cycle = start_pending;
             EncoderCounts counts = {0};
 #if ENCODER_CONTROL_ENABLED
@@ -245,7 +251,7 @@ int main(void)
             imu_heading_rad = imu.heading_rad;
             if (imu.ready && follow.heading_source == HEADING_IMU) {
                 Mpu6050Sample imu_sample =
-                    mpu6050_update_sample(&imu, (float)interval / 1000.0f, &imu_heading_rad);
+                    mpu6050_update_sample(&imu, dt_s, &imu_heading_rad);
                 heading_sample = heading_sample_from_imu(imu_sample);
                 imu_valid = imu_sample == MPU6050_SAMPLE_OK;
                 g_diagnostics.imu_sample_state = (uint8_t)imu_sample;
@@ -284,7 +290,7 @@ int main(void)
 #endif
             );
             line_follow_update_heading_sample(&follow, observation, counts, now_ms,
-                               (float)interval / 1000.0f, start_pending,
+                               dt_s, start_pending,
                                heading_sample, imu_heading_rad);
             /* 接受 START 的这一轮会做一次路线/位姿初始化，耗时高于稳态；只清空
              * 耗时统计，不做“首周期豁免”，避免掩盖真正失控的周期。 */

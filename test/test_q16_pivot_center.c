@@ -61,10 +61,10 @@ static void setup(Fixture *f, float d)
     route_init(&f->p, route, route_count, NULL, NULL);
     route_start(&f->p, 0, 0);
     CHECK(f->p.valid && Q22_ROW + 1 <= route_count);
-    CHECK(route[Q16_ROW].segment_length_cm == 45 && route[Q16_ROW].angle_deg == -90);
+    CHECK(route[Q16_ROW].segment_length_cm == (ROUTE_SCHEME_SELECT == 4 ? 38 : 45) && route[Q16_ROW].angle_deg == -90);
     CHECK(!route[Q16_ROW].corner_arc_enabled && route[Q16_ROW].short_link_cm == 0);
     CHECK(route[Q16_ROW - 1].segment_length_cm == 65);
-    CHECK(route[Q22_ROW].segment_length_cm == 245);
+    CHECK(route[Q22_ROW].segment_length_cm == (ROUTE_SCHEME_SELECT == 4 ? 235 : 245));
     CHECK(Q22_ROW == Q16_ROW + 1);
     gray_sensor_init(&f->gray);
     route_set_speed(&f->p, 16, 16);
@@ -112,14 +112,13 @@ static void pivot(Fixture *f)
  * Authorization may happen anywhere before that point; it must not move it. */
 static void pivot_center(float confirm_before_cm)
 {
+    const float corner = route[Q16_ROW].segment_length_cm + ROUTE_WAYPOINT_MARGIN_CM;
     Fixture f;
-    setup(&f, 50.0f - confirm_before_cm - 3.0f);
-    to_d(&f, 50.0f - confirm_before_cm);
+    setup(&f, corner - confirm_before_cm - 3.0f);
+    to_d(&f, corner - confirm_before_cm);
     confirm_node(&f);
     CHECK(f.p.index == Q16_ROW && f.p.state == ROUTE_EXECUTING);
     CHECK(f.p.turn_approaching && !f.p.passing_junction);
-
-    const float corner = 50.0f; /* origin(0) + 45 + ROUTE_WAYPOINT_MARGIN_CM(5) */
     /* 45 cm 短三极管行：仍用几何“角点前半个轮距”；只有 >=200 cm 的长行
      * 才用“确认点 + 16.85 cm”（见 route.c 注释）。 */
     float pivot_at = corner - WHEEL_TRACK_CM * .5f;
@@ -164,7 +163,7 @@ static void pivot_center(float confirm_before_cm)
     /* Q22's own corner is 250 cm from this row's origin; the pivot for it is
      * placed the same way by its own row (covered by run_q22_turn_origin). */
     NEAR(f.p.origin_cm + route[Q22_ROW].segment_length_cm + ROUTE_WAYPOINT_MARGIN_CM,
-         corner + 250.0f, 12.0f);
+         corner + (ROUTE_SCHEME_SELECT == 4 ? 240.0f : 250.0f), 12.0f);
     printf("scheme=%d polarity=%d confirm_before=%.1f pivot=%.2f origin=%.2f "
            "corner=%.2f offset=%+.2f cm half_span=%.2f\n",
            ROUTE_SCHEME_SELECT, GRAY_INVERT_ENABLED, (double)confirm_before_cm,

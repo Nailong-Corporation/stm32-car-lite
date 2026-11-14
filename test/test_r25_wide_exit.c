@@ -28,11 +28,19 @@ static size_t wide_row(void)
     return row;
 }
 
+static size_t r23_row(void)
+{
+    size_t row = route_count;
+    for (size_t i = 0; i + 1 < route_count; ++i)
+        if (route[i + 1].segment_length_cm == 65.0f && route[i].short_link_cm > 0.0f)
+            row = i;
+    return row;
+}
+
 typedef struct { RoutePlanner p; GraySensor g; float d; uint32_t ms; } Fixture;
 
-static void setup(Fixture *f)
+static void setup_row(Fixture *f, size_t row)
 {
-    size_t row = wide_row();
     memset(f, 0, sizeof(*f));
     route_init(&f->p, route, route_count, NULL, NULL);
     route_start(&f->p, 0, 0);
@@ -50,6 +58,11 @@ static void setup(Fixture *f)
     f->ms = 1000;
     f->p.capture_line_ms = f->ms;
     f->p.last_sample_ms = f->ms;
+}
+
+static void setup(Fixture *f)
+{
+    setup_row(f, wide_row());
 }
 
 static void feed(Fixture *f, uint8_t mask, float heading)
@@ -75,6 +88,16 @@ int main(void)
     for (unsigned i = 0; i < 6; ++i) feed(&f, 0x7f, axis + 0.6f);
     CHECK(f.p.failure == ROUTE_FAILURE_NONE);
     CHECK(f.p.state == ROUTE_EXECUTING && f.p.turn_exit_search);
+
+    /* R23（y40 东行 65 cm 入口，空心电阻 0xc7/0xe3 压在出口杆下）：航向对齐 → 交棒。 */
+    size_t r23 = r23_row();
+    if (r23 < route_count) {
+        setup_row(&f, r23);
+        float r23_axis = f.p.entry_heading + route_turn_target_rad(&f.p);
+        for (unsigned i = 0; i < 6; ++i) feed(&f, 0xc7, r23_axis);
+        CHECK(f.p.failure == ROUTE_FAILURE_NONE);
+        CHECK(f.p.state == ROUTE_CLEARING && !f.p.turn_exit_search);
+    }
 
     printf("PASS R25 wide exit row=%zu checks=%u\n", wide_row(), checks);
     return 0;

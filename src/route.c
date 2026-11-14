@@ -582,10 +582,17 @@ static void begin_turn_exit_search(RoutePlanner *p,float d,uint32_t now)
     p->turn_ended_on_line=false;p->turn_rewind_active=p->turn_rewind_pending=false;
     p->component_recovery_active=false;
 }
+static bool exit_component_row(const RoutePlanner *p)
+{
+    if(p->index+1>=p->count) return false;
+    float next_len=p->steps[p->index+1].segment_length_cm;
+    return next_len==145.0f ||
+           (p->steps[p->index].short_link_cm>0.0f && next_len==65.0f);
+}
 static void update_turn_exit_search(RoutePlanner *p,GrayObservation o,float d,float h,
                                     uint32_t now,bool adjacent)
 {
-    /* 宽线（空心电阻 R25/极板等）是可穿越图形，不是出口丢失：图形压在杆下时
+    /* 宽线（空心电阻 R25/R23/极板等）是可穿越图形，不是出口丢失：图形压在杆下时
      * 把出口搜索的时/距**上限**加一段（只加一次，其它故障保护不变）。
      * 2026-11-12 教训：不能去改 capture_line_ms/cm 本身（那会让 now < 基准，
      * 无符号相减溢出成“已超时”，一看到电阻就立刻停车）。 */
@@ -593,7 +600,7 @@ static void update_turn_exit_search(RoutePlanner *p,GrayObservation o,float d,fl
     float limit_cm=JUNCTION_EXIT_SEARCH_MAX_CM;
 #if EXIT_COMPONENT_EXTEND_ENABLED
     if(gray_is_component_pattern(o) && !p->exit_component_extension_used &&
-       p->index+1<p->count && p->steps[p->index+1].segment_length_cm==145.0f) {
+       exit_component_row(p)) {
         p->exit_component_extension_used=true;
     }
     if(p->exit_component_extension_used) {
@@ -633,7 +640,7 @@ static void update_turn_exit_search(RoutePlanner *p,GrayObservation o,float d,fl
      * 是可穿越图形：航向已与出口轴对齐就按“出口已过”交棒，由离口/巡线的
      * 元件穿越窗口继续走，而不是 12 cm 搜索耗尽后 EXIT_RECAPTURE 停车。 */
     bool component_exit=adjacent && gray_is_component_pattern(o) &&
-        p->index+1<p->count && p->steps[p->index+1].segment_length_cm==145.0f &&
+        exit_component_row(p) &&
         fabsf(h-(p->entry_heading+route_turn_target_rad(p)))<=SHORT_LINK_MAX_HEADING_RAD;
     if(component_exit) {
         confirmed=true;

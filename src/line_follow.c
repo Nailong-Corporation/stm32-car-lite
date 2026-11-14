@@ -930,15 +930,15 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             f->state=LINE_TRACKING;
             outer_targets(f,base,correction,dt);
         } else {
-            /* 灰度不可用：按位姿线段方向保持，并用横偏把车拉回该线段
-             * （印刷图形遮线、窄线丢线的有界窗口内）。 */
-            float cross=f->route.pose_cross_cm;
-            float desired=f->route.pose_seg_heading_rad+atan2f(-cross,POSE_PURSUIT_LOOKAHEAD_CM);
-            float corr=HEADING_KP_CM_S_PER_RAD*atan2f(sinf(desired-f->odometry.heading_rad),
-                                                      cosf(desired-f->odometry.heading_rad));
-            /* 滚动转弯刚交出时差速仍在回落，按实测横摆角速度押制漂移。 */
-            if(f->route.arc_just_exited || f->route.state==ROUTE_CLEARING)
-                corr-=CORNER_ARC_EXIT_DAMPING*f->turn_yaw_rate_rad_s;
+            /* 灰度不可用：按本段航向保持直行（不用全局 waypoint 链的 pose_cross_cm，
+             * 避免长距离累积/门禁校准偏移在过电阻或短丢线时把车拉偏主线）。 */
+            float corr=HEADING_KP_CM_S_PER_RAD*atan2f(
+                sinf(f->route.pose_seg_heading_rad-f->odometry.heading_rad),
+                cosf(f->route.pose_seg_heading_rad-f->odometry.heading_rad));
+            /* 滚动转弯刚交出时差速仍在回落，按实测横摆角速度抑制漂移。 */
+            corr-=(f->route.arc_just_exited || f->route.state==ROUTE_CLEARING)
+                ?CORNER_ARC_EXIT_DAMPING*f->turn_yaw_rate_rad_s
+                :STRAIGHT_YAW_DAMPING*f->turn_yaw_rate_rad_s;
             float cap=.5f*fmaxf(base_speed,1.0f);
             corr=fmaxf(-cap,fminf(cap,corr));
             f->state=LINE_GAP_HOLD;
