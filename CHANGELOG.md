@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-11-14
+
+### 解锁转弯轮速限制：路径表 `turn_speed` 与滚动转弯速度直接生效（Issue #20）
+- 根因：原固件在入口速度门禁（`entry_speed_limit_at`）、全排横线保持（`route_bar_hold_active`）、`ROUTE_EXECUTING` 单轮枢轴外轮目标、环岛（`hexagon_update`）及已证明出口的新图形确认段中均套用了 `fminf(..., JUNCTION_SETTLE_SPEED_CM_S=28)`，滚动圆弧又写死为 `CORNER_ARC_SPEED_CM_S=45`，导致修改 `src/route_table.c` 中的 `turn_speed`（如快速方案 5/7 的 `64.0f` 或上调任意行转弯速度）被 28/45 cm/s 钳死而无效。
+- 改动：移除上述转弯执行、入口门禁、弯前包络、横线保持、转前直走、滚动圆弧与环岛枢轴路径中的 `JUNCTION_SETTLE_SPEED_CM_S` / `CORNER_ARC_SPEED_CM_S` / `HEXAGON_SPEED_CM_S` 封顶，统一按本行 `fminf(step.turn_speed, WHEEL_TARGET_MAX_CM_S)` 执行；`include/motion_config.h` 中 `JUNCTION_SETTLE_SPEED_CM_S` 保留同名兼容并升至 `WHEEL_TARGET_MAX_CM_S(500)`。
+- 边界：未改动 `src/route_table.c` 现有表值与 `corner_arc_enabled`（仍全部 `false`，方案 1/2/4/6/8/9/10 的 `28`、方案 3 的 `18`、方案 0 的 `20` 行为完全不变，方案 5/7 的 `64` 及后续手工修改立即生效）；非圆弧枢轴出弯 `ROUTE_CLEARING` / `post_turn_slow` 仍保留 `min(turn_speed, JUNCTION_EXIT_SPEED_CM_S=20)`，出口搜索仍保留 `min(turn_speed, JUNCTION_EXIT_SEARCH_SPEED_CM_S=16)`。
+- 验证：新增 `test/run_turn_speed_unlock_tests.sh`（接入 `test/run_host_tests.sh`）覆盖 `invert=0/1 × imu=0/1 × pose=0/1` 共 8 组 ASan/UBSan 配置（34,016 项断言全 PASS）；定向跑 `run_transverse_bar_hold_tests.sh`（44/44）、`run_dashed_hold_tests.sh`（10/10）、`run_short_link_exit_capture_tests.sh`（12/12）、`run_r25_wide_exit_tests.sh`、`run_pose_turn_distance_tests.sh`、`run_pose_exit_search_tests.sh`（16/16）、`run_encoder_heading_scale_tests.sh`、`test_hexagon.c` 全 PASS；`sh test/run_host_tests.sh` 跑完前序套件后按既有状态停在 `run_scheme9_q4_approach_tests.sh`（方案 9 首行注释导致 `route_count==16`）；`pio run` SUCCESS（Flash 58152 B / RAM 11268 B）。未烧录、未实车验证。
+
+---
+
 ## 2026-11-13
 
 ### 方案 1 起跑锚点误用环岛测试锚点：第 10 行 HEXAGON `EXIT_LOST`

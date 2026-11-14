@@ -75,7 +75,7 @@
 
 - **不要为了修一行去改全局常数**：三极管行统一提前曾让 Q18 提前转；把出口投影扣进普通行原点曾让 R19 被拉进窗口。
 - 枢轴中心对齐的是**出弯轴**：单轮枢轴的旋转中心在轮距中点，所以 90° 行在角点前 `track/2`(7 cm) 起转。
-- 滚动圆弧：`CORNER_ARC_RADIUS_CM=13`、`CORNER_ARC_SPEED_CM_S=45`；表内圆弧开关目前**全部 false**。
+- 滚动圆弧：`CORNER_ARC_RADIUS_CM=13`、圆弧轴速直接取本行 `turn_speed`（旧 `CORNER_ARC_SPEED_CM_S=45` 仅保留缺省回退）；表内圆弧开关目前**全部 false**。
   δ 的起转误差会让出弯线与真实线**平行**偏移 δ，此时只能改该行段距，不能改阈值（阈值会自洽回圆上）。
 - 出口搜索 `turn_exit_search`：普通 ±90° 枢轴转满角仍无出口时进入，冻结灰度 PID、按出口航向直行、
   双轮 ≤`min(turn_speed, 16)`；`JUNCTION_EXIT_SEARCH_TIMEOUT_MS/CM = 1200 ms / 12 cm` 先到即停车。
@@ -103,9 +103,9 @@
 | 长段 | 表内 `cruise_speed`（方案 4 = 80/120/160） |
 | 弯前包络 | `base ≤ sqrt(v_entry² + 2·a_safe·d)`，末 `BRAKING_ENVELOPE_MARGIN_CM = 4` 硬压到入口速度 |
 | `a_safe` | `BRAKING_SAFE_DECEL_CM_S2 = 115`（9 组滑行标定取 0.8×min） |
-| 入口速度上限 | `min(turn_speed, JUNCTION_SETTLE_SPEED_CM_S=28)`；实测轮速超限 → `ROUTE_BRAKING`（双轮 0） |
+| 入口速度上限 / 转弯外轮 / 横线保持 / 环岛枢轴 | 表内 `turn_speed`（≤ `WHEEL_TARGET_MAX_CM_S`，已解除 28 cm/s 钳制）；实测轮速超限 → `ROUTE_BRAKING`（双轮 0） |
 | 入口 BRAKING 界限 | `2000 ms` / `24 cm` / 航向变化超限 → 转 `RECOVERING`（**不是**无线起转） |
-| 出弯 CLEARING | `JUNCTION_EXIT_SPEED_CM_S = 20`，完成离口去重才恢复下一段 |
+| 出弯 CLEARING | 非圆弧 `min(turn_speed, JUNCTION_EXIT_SPEED_CM_S = 20)`（滚动圆弧保持 `turn_speed`），完成离口去重才恢复下一段 |
 | 通过型节点 | `COMPONENT_RECOVERY_SPEED_CM_S = 60` |
 | 满速 / 前馈 | `VEHICLE_MAX_SPEED_CM_S = 190`，`SPEED_FEEDFORWARD = 255/190` |
 | 单轮天花板 | `WHEEL_TARGET_MAX_CM_S = 500`（表值不得超过） |
@@ -280,7 +280,7 @@ git diff --check               # 空白检查
   `run_pose_node_authorization_tests.sh`、`run_pose_exit_search_tests.sh`、`run_pose_clear_anchor_tests.sh`（红）、
   `run_encoder_heading_scale_tests.sh`、`run_straight_gray_steer_tests.sh`、`run_route_capacity_tests.sh`、
   `run_ring_test_start_pose_tests.sh`、`run_parallel_lines_tests.sh`、`run_smooth_center_branch_tests.sh`、
-  `run_imu_sample_stability_tests.sh`、`run_status_led_tests.sh`、`run_timing_guard_tests.sh`。
+  `run_imu_sample_stability_tests.sh`、`run_turn_speed_unlock_tests.sh`、`run_status_led_tests.sh`、`run_timing_guard_tests.sh`。
 - 未接入聚合入口（需显式开关）：`ROUTE_NEW_ALGO_TESTS=1`、`ROUTE_GENERATOR_CHECK=1`、
   `ROUTE_OLD_ENCODER_TESTS=1`、`test/run_pending_rewrite_tests.sh`（已知过期夹具）。
 - 仿真器（工作区外 `/Users/zhendong/Documents/stm32car_simulator`）**不在本仓库**：

@@ -21,6 +21,8 @@ sh "$project_dir/test/run_status_led_tests.sh"
 # issue #9: “无新样本”不是 IMU 失效。DATA_RDY 单帧缺失/单次 I2C 失败保持 IMU；
 # 连续 N 帧 I2C 失败才降级，数据非法仍立即降级且不自动恢复。
 sh "$project_dir/test/run_imu_sample_stability_tests.sh"
+# issue #20: 解锁 JUNCTION_SETTLE_SPEED_CM_S=28 钳制，表内 turn_speed 与滚动转弯直接生效。
+sh "$project_dir/test/run_turn_speed_unlock_tests.sh"
 # Whole dashed-row fixed heading and the configurable Q4 approach, both polarities.
 sh "$project_dir/test/run_dashed_hold_tests.sh"
 sh "$project_dir/test/run_scheme9_q4_approach_tests.sh"

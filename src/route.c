@@ -212,7 +212,10 @@ static void reset_evidence(RoutePlanner *p, uint32_t now)
     p->arc_active=false;p->arc_roll_cm=0.0f;p->arc_progress_rad=0.0f;
     p->arc_radius_err_cm=0.0f;p->arc_diff_slew_cm_s=0.0f;
     p->arc_desired_heading_rad=p->entry_heading;
-    p->arc_outer_cm_s=CORNER_ARC_SPEED_CM_S;p->arc_diff_cm_s=0.0f;
+    p->arc_outer_cm_s=p->steps && p->index<p->count
+        ? fminf(p->steps[p->index].turn_speed,WHEEL_TARGET_MAX_CM_S)
+        : CORNER_ARC_SPEED_CM_S;
+    p->arc_diff_cm_s=0.0f;
     p->arc_lateral_cm=0.0f;p->arc_along_cm=0.0f;p->arc_across_cm=0.0f;
     p->arc_heading_err_rad=0.0f;p->arc_yaw_rate_rad_s=0.0f;
     p->arc_last_heading=p->entry_heading;p->arc_exit_lead_rad=0.0f;
@@ -459,7 +462,8 @@ static void begin_action(RoutePlanner *p,float d,float h,uint32_t now)
     if(p->steps[p->index].action==HEXAGON && !p->passing_junction) {
         p->hexagon=(HexagonNavigation){.state=HEXAGON_ENTERING,
             .phase_ms=now,.action_ms=now,.line_ms=now,.phase_cm=d,.line_cm=d,.branch_cm=d,
-            .hold_heading=h};
+            .hold_heading=h,
+            .speed_cm_s=fminf(p->steps[p->index].turn_speed,WHEEL_TARGET_MAX_CM_S)};
         /* 环岛锚点不在这里算：入环直行阶段还无法保证位姿已落到线上，锚点
          * 在 ENTERING→FOLLOWING 的枢轴点用当时的位姿定义（见 hexagon_update）。
          * 只平移不旋转，之后所有顶点都相对这个锚点。 */
@@ -467,15 +471,8 @@ static void begin_action(RoutePlanner *p,float d,float h,uint32_t now)
 }
 static float entry_speed_limit_at(const RoutePlanner *p,size_t index,bool active_action)
 {
-    Action a=p->steps[index].action;
-    bool turn=a==LEFT || a==RIGHT || a==CUSTOM_TURN || a==HEXAGON ||
-        (a==STOP && ((active_action && p->lap_boundary) || another_lap(p)) && p->repeat_action!=STRAIGHT);
-    float limit=p->steps[index].turn_speed;
-    if(a==HEXAGON) limit=fminf(limit,HEXAGON_SPEED_CM_S);
-    /* 滚动转弯不刹内轮，入弯门槛用圆弧轴速而不是枢轴 settle 速度。 */
-    if(turn && corner_arc_row(&p->steps[index], index+1<p->count ? &p->steps[index+1] : NULL))
-        return CORNER_ARC_SPEED_CM_S;
-    return turn?fminf(limit,JUNCTION_SETTLE_SPEED_CM_S):limit;
+    (void)active_action;
+    return fminf(p->steps[index].turn_speed,WHEEL_TARGET_MAX_CM_S);
 }
 float route_entry_speed_limit(const RoutePlanner *p)
 { return entry_speed_limit_at(p,p->index,true); }
@@ -811,11 +808,10 @@ static void hexagon_update(RoutePlanner *p,GrayObservation o,float d,float h,
     /* 环岛速度计划（2026-11-09）：顶点仍是固定枢轴，直边按 HEXAGON_LEG_SPEED
      * 行驶，并用 a_safe 向下一顶点做减速包络，保证枢轴仍从切点起步。 */
     {
-        float pivot=fminf(fminf(HEXAGON_SPEED_CM_S,JUNCTION_SETTLE_SPEED_CM_S),
-                          p->steps[p->index].turn_speed);
+        float pivot=fminf(p->steps[p->index].turn_speed,WHEEL_TARGET_MAX_CM_S);
         float ring_speed=pivot;
         if(x->state==HEXAGON_FOLLOWING && !x->turning) {
-            float leg=fminf(HEXAGON_LEG_SPEED_CM_S,route_cruise_speed(p));
+            float leg=fminf(fmaxf(HEXAGON_LEG_SPEED_CM_S,pivot),route_cruise_speed(p));
             float gap=hypotf(x->vertex_x_cm-axle_x,x->vertex_y_cm-axle_y)-
                 HEXAGON_PIVOT_LEAD_CM;
             ring_speed=fminf(leg,sqrtf(pivot*pivot+2.0f*BRAKING_SAFE_DECEL_CM_S2*
@@ -1093,7 +1089,7 @@ static void corner_arc_update(RoutePlanner *p,float h,float px,float py,float dt
     p->arc_desired_heading_rad=p->arc_active
         ? alpha+dir*(float)M_PI*.5f+(float)M_PI*.5f
         : seg_heading;
-    float v=CORNER_ARC_SPEED_CM_S;
+    float v=fminf(p->steps[p->index].turn_speed,WHEEL_TARGET_MAX_CM_S);
     p->arc_outer_cm_s=p->arc_active?v*(1.0f+track/(2.0f*R)):v;
     float diff_target=p->arc_active?(v*track)/(2.0f*R):0.0f;
     float step=CORNER_ARC_DIFF_SLEW_CM_S2*dt;

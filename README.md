@@ -64,7 +64,7 @@ git diff --check               # 空白检查
   `sh test/run_host_tests.sh` 退出 1，停在 `run_q22_turn_origin_tests.sh`（`RESULT Q22 origin PASS=4 FAIL=2`）。
   单独跑 `run_pose_clear_anchor_tests.sh` = `RESULT PASS=14 FAIL=2`（`test_controller_row6`）；
   单独跑 `run_hexagon_entry_tests.sh` = abort（`test_hexagon_entry.c:49`）。
-- 定向脚本按改动选择（已接入聚合入口）：`run_dashed_hold_tests.sh`、
+- 定向脚本按改动选择（已接入聚合入口）：`run_turn_speed_unlock_tests.sh`、`run_dashed_hold_tests.sh`、
   `run_scheme9_q4_approach_tests.sh`、`run_r17_turn_origin_tests.sh`、`run_close_resistor_corner_tests.sh`、
   `run_transistor_corner_origin_tests.sh`、`run_q16_pivot_center_tests.sh`、`run_r25_wide_exit_tests.sh`、
   `run_transverse_bar_hold_tests.sh`、`run_passing_corner_handoff_tests.sh`、`run_bottom_right_turn_tests.sh`、
@@ -202,7 +202,7 @@ right_pwm = base_pwm - correction_pwm
 - 门禁未达的节点**只计数、直行通过**；`segment_length_cm == 0` 的行按 `junction_count` 授权且禁止位姿交棒；
   `junction_count == 0` 只看距离；两者同时 0 → 表非法。
 - 距离达到即置 `search_pending`，速度封到入口上限直到路口出现（不停车，但可能长距离低速爬行）。
-- 授权后仍要过**实测入口轮速门禁**（≤`min(turn_speed, 28)`）才起枢轴；超速进 `ROUTE_BRAKING`（双轮 0）。
+- 授权后仍要过**实测入口轮速门禁**（≤ 表内 `turn_speed`，受 `WHEEL_TARGET_MAX_CM_S` 保护）才起枢轴；超速进 `ROUTE_BRAKING`（双轮 0）。
 
 ### 7.2 节点证据
 
@@ -249,8 +249,8 @@ right_pwm = base_pwm - correction_pwm
 | 短段（`≤100 cm`） | `ROUTE_SHORT_SPEED_CM_S = 60` |
 | 长段 | 表内 `cruise_speed`（方案 4：80 / 120 / 160） |
 | 弯前包络 | `base ≤ sqrt(v_entry² + 2·115·d)`，末 4 cm 硬压到入口速度 |
-| 入弯上限 | `min(turn_speed, 28)` |
-| 出弯 CLEARING | `JUNCTION_EXIT_SPEED_CM_S = 20` |
+| 入弯上限 / 转弯外轮 / 滚动圆弧 / 环岛枢轴 | 表内 `turn_speed`（已解除 28/45 cm/s 固定钳制，受 `WHEEL_TARGET_MAX_CM_S` 保护） |
+| 出弯 CLEARING | 非圆弧 `min(turn_speed, JUNCTION_EXIT_SPEED_CM_S = 20)`；滚动圆弧保持 `turn_speed` |
 | 通过型节点 | `COMPONENT_RECOVERY_SPEED_CM_S = 60` |
 | 满速 / 前馈 | 190 cm/s、`255/190` |
 | 单轮天花板 | 500 cm/s |

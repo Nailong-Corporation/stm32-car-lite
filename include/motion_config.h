@@ -433,11 +433,8 @@
 #define CORNER_ARC_RADIUS_CM        13.0f
 #endif
 #ifndef CORNER_ARC_SPEED_CM_S
-/* 2026-11-08 标定：滑行减速度实测 a≈144–168 cm/s²（a≈119+0.34v）。
- * 滚弯要求内轮在 ~8 cm 内让出 v·track/(2R)=0.538v 的速度差，
- * 由此 v_arc ≤ sqrt(8·a/0.538) ≈ sqrt(14.9·a) ≈ 46 cm/s（a=144）。
- * 70 cm/s 需要 a≥330，滑行做不到；取 45（仿真：45/50/55 能完赛，40 反而卡在
- * 计数/时序边界上，60 第一弯就丢线）。要回到 70 必须先做主动制动。 */
+/* 2026-11-08 原型遗留初值（保留同名常量供仿真/夹具对照）；
+ * 实际滚动圆弧轴速与入弯门禁现直接读取路径表本行的 turn_speed。 */
 #define CORNER_ARC_SPEED_CM_S       45.0f
 #endif
 #ifndef CORNER_ARC_HEADING_KP
@@ -490,7 +487,9 @@
 #define JUNCTION_SETTLE_BAND_RAD       0.60f /* 临近目标角时切换到收敛航向增益。 */
 #define JUNCTION_PASS_ALIGNED_RAD      0.10f /* 连续中心且回正至出口轴约5.7°后，释放临时过口航向。 */
 #define JUNCTION_PASS_SETTLED_YAW_RAD_S 0.15f /* 稳定中心且低角速度也可释放，避免累积角误差保留旧轴。 */
-#define JUNCTION_SETTLE_SPEED_CM_S    28.0f /* 非直行转弯从动作开始的外轮目标上限；待实车标定。 */
+#ifndef JUNCTION_SETTLE_SPEED_CM_S
+#define JUNCTION_SETTLE_SPEED_CM_S    WHEEL_TARGET_MAX_CM_S /* 已解锁：转弯入弯门禁与动作外轮目标直接按表内 turn_speed 执行；保留常量供旧夹具/仿真同名对照。 */
+#endif
 #define JUNCTION_SETTLE_HEADING_KP    24.0f /* 近角度半差比例，受外轮上限约束。 */
 /* 2026-11-10 现场：枢轴最后 1–2° 时比例项趋零，turn_targets 的混速器把两轮都放到
  * 外轮速度（mean=outer-|corr|），车变成“边直行边慢慢拧”，最后几度要跑十几厘米，
@@ -563,7 +562,7 @@
  * 因为 6 条 35 cm 直边原本只跑 24 cm/s、占环岛时间 ~70%（约 13.4 s 中的 9 s）。
  * 直边用 a_safe 向下一顶点做减速包络，枢轴仍从切点起步；顶点目标角精度靠
  * HEXAGON_TURN_KP/DAMPING（40 / 2.0，原 24 / 2.5 在高速时 settle 太慢）。 */
-#define HEXAGON_SPEED_CM_S             28.0f
+#define HEXAGON_SPEED_CM_S             28.0f /* 历史环岛枢轴参考值；实际入环与顶点枢轴速度直接读取本行 turn_speed。 */
 #define HEXAGON_LEG_SPEED_CM_S         45.0f
 #define HEXAGON_PIVOT_LEAD_CM           4.0f /* 顶点切点提前量：track/2·tan(30°)≈4 cm */
 #define HEXAGON_TURN_KP                40.0f

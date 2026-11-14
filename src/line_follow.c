@@ -812,7 +812,8 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
      * a rolling corner keeps its arc speed instead. */
     if(f->route.state==ROUTE_CLEARING && route_current_action(&f->route)!=STRAIGHT)
         base_speed=fminf(base_speed,(route_uses_corner_arc(&f->route)||f->route.arc_just_exited)
-            ? CORNER_ARC_SPEED_CM_S : fminf(step.turn_speed,JUNCTION_EXIT_SPEED_CM_S));
+            ? fminf(step.turn_speed,WHEEL_TARGET_MAX_CM_S)
+            : fminf(step.turn_speed,JUNCTION_EXIT_SPEED_CM_S));
     if (f->route.state==ROUTE_CANDIDATE &&
         route_target_ready(&f->route,f->odometry.distance_cm,true))
         base_speed=fminf(base_speed,entry_speed_limit);
@@ -862,7 +863,9 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         if(!f->abnormal) {
             f->abnormal=true;f->abnormal_origin_cm=f->odometry.distance_cm;
         }
-        float cap=fminf(base_speed,fminf(step.turn_speed,JUNCTION_SETTLE_SPEED_CM_S));
+        float cap=f->route.state==ROUTE_EXECUTING
+            ? fminf(step.turn_speed,WHEEL_TARGET_MAX_CM_S)
+            : fminf(base_speed,step.turn_speed);
         float correction=HEADING_KP_CM_S_PER_RAD*
             (f->route.bar_hold_heading_rad-f->odometry.heading_rad)-
             JUNCTION_YAW_DAMPING*f->turn_yaw_rate_rad_s;
@@ -994,7 +997,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         /* 环岛速度由 route.c 的速度计划给出：顶点枢轴速度、直边速度（含到下一
          * 顶点的减速包络）。计划未写入时退回旧的固定 24/28 cm/s 上限。 */
         float outer=x->speed_cm_s>0.0f?x->speed_cm_s:
-            fminf(step.turn_speed,fminf(HEXAGON_SPEED_CM_S,JUNCTION_SETTLE_SPEED_CM_S));
+            fminf(step.turn_speed,WHEEL_TARGET_MAX_CM_S);
         float correction;
         if(f->route.turn_approaching) {
             pid_reset(&f->pid);
@@ -1058,12 +1061,9 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         float target=route_turn_target_rad(&f->route);
         float turn=direction*(f->odometry.heading_rad-f->route.entry_heading);
 
-        /* The front sensor can cross the exit line in a few control periods.
-         * Request the capture speed from the start of the turn: capping only
-         * after the first edge leaves the outer wheel moving too fast to
-         * follow the line when it reaches center. No reverse brake assumed. */
-        float outer=route_current_action(&f->route)==STRAIGHT ? step.turn_speed :
-            fminf(step.turn_speed,JUNCTION_SETTLE_SPEED_CM_S);
+        /* 外轮目标直接按路径表 turn_speed 执行（受 WHEEL_TARGET_MAX_CM_S 天花板保护），
+         * 不再用固定 settle 常量把高速转弯表值钳死。 */
+        float outer=fminf(step.turn_speed,WHEEL_TARGET_MAX_CM_S);
         float remaining=fabsf(target)-turn;
         float band=fminf(JUNCTION_SETTLE_BAND_RAD,.4f*fabsf(target));
         bool settling=route_current_action(&f->route)!=STRAIGHT && band>0 && remaining<=band;
@@ -1085,7 +1085,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                  * 对切线航向的误差做反馈（目标航向由圆弧几何给出，
                  * 所以是真正的路径跟随）。内轮不刹到 0。 */
                 pid_reset(&f->pid);
-                float axle=CORNER_ARC_SPEED_CM_S;
+                float axle=fminf(step.turn_speed,WHEEL_TARGET_MAX_CM_S);
                 float err=atan2f(sinf(f->route.arc_desired_heading_rad-f->odometry.heading_rad),
                                  cosf(f->route.arc_desired_heading_rad-f->odometry.heading_rad));
                 float differential=direction*f->route.arc_diff_cm_s+CORNER_ARC_HEADING_KP*err;
@@ -1151,7 +1151,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         /* Bounded new-graphic confirmation after a proven turn exit: freeze
          * position steering instead of starting the generic ambiguity timer. */
         f->state=LINE_JUNCTION;f->abnormal=false;pid_reset(&f->pid);
-        outer_targets(f,fminf(base_speed,JUNCTION_SETTLE_SPEED_CM_S),
+        outer_targets(f,fminf(base_speed,step.turn_speed),
             HEADING_KP_CM_S_PER_RAD*(f->route.line_exit_heading_rad-f->odometry.heading_rad),dt);
     } else if (f->route.state==ROUTE_CLEARING && route_current_action(&f->route)==STRAIGHT) {
         f->state=LINE_JUNCTION;
