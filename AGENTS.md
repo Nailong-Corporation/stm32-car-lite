@@ -75,7 +75,7 @@
 
 - **不要为了修一行去改全局常数**：三极管行统一提前曾让 Q18 提前转；把出口投影扣进普通行原点曾让 R19 被拉进窗口。
 - 枢轴中心对齐的是**出弯轴**：单轮枢轴的旋转中心在轮距中点，所以 90° 行在角点前 `track/2`(7 cm) 起转。
-- 滚动圆弧：`CORNER_ARC_RADIUS_CM=13`、`CORNER_ARC_SPEED_CM_S=45`；表内圆弧开关目前**全部 false**。
+- 滚动圆弧：`CORNER_ARC_RADIUS_CM=13`、圆弧轴速直接取本行 `turn_speed`（旧 `CORNER_ARC_SPEED_CM_S=45` 仅保留缺省回退）；表内圆弧开关目前**全部 false**。
   δ 的起转误差会让出弯线与真实线**平行**偏移 δ，此时只能改该行段距，不能改阈值（阈值会自洽回圆上）。
 - 出口搜索 `turn_exit_search`：普通 ±90° 枢轴转满角仍无出口时进入，冻结灰度 PID、按出口航向直行、
   双轮 ≤`min(turn_speed, 16)`；`JUNCTION_EXIT_SEARCH_TIMEOUT_MS/CM = 1200 ms / 12 cm` 先到即停车。
@@ -103,9 +103,9 @@
 | 长段 | 表内 `cruise_speed`（方案 4 = 80/120/160） |
 | 弯前包络 | `base ≤ sqrt(v_entry² + 2·a_safe·d)`，末 `BRAKING_ENVELOPE_MARGIN_CM = 4` 硬压到入口速度 |
 | `a_safe` | `BRAKING_SAFE_DECEL_CM_S2 = 115`（9 组滑行标定取 0.8×min） |
-| 入口速度上限 | `min(turn_speed, JUNCTION_SETTLE_SPEED_CM_S=28)`；实测轮速超限 → `ROUTE_BRAKING`（双轮 0） |
+| 入口速度上限 / 转弯外轮 / 横线保持 / 环岛枢轴 | 表内 `turn_speed`（≤ `WHEEL_TARGET_MAX_CM_S`，已解除 28 cm/s 钳制）；实测轮速超限 → `ROUTE_BRAKING`（双轮 0） |
 | 入口 BRAKING 界限 | `2000 ms` / `24 cm` / 航向变化超限 → 转 `RECOVERING`（**不是**无线起转） |
-| 出弯 CLEARING | `JUNCTION_EXIT_SPEED_CM_S = 20`，完成离口去重才恢复下一段 |
+| 出弯 CLEARING | 非圆弧 `min(turn_speed, JUNCTION_EXIT_SPEED_CM_S = 20)`（滚动圆弧保持 `turn_speed`），完成离口去重才恢复下一段 |
 | 通过型节点 | `COMPONENT_RECOVERY_SPEED_CM_S = 60` |
 | 满速 / 前馈 | `VEHICLE_MAX_SPEED_CM_S = 190`，`SPEED_FEEDFORWARD = 255/190` |
 | 单轮天花板 | `WHEEL_TARGET_MAX_CM_S = 500`（表值不得超过） |
@@ -210,15 +210,25 @@
   | 7 | 3 的快速版 5 步（260/64） |
   | 8 | 环岛单独测试（23 步手工表），锚点 `(345,110)` 朝南 |
   | 9 | 方案 4 的 `index 12…28` 后缀 17 步，锚点 `(375,220)` 朝北，末 STOP 在 P（不闭环） |
-- 起点锚点 `route_scenario_start_pose()`：方案 1/8 = `(345,110)` 朝南；方案 9 = `(375,220)` 朝北；
-  其余 = `P(0,110)` 朝北。**照别人的方案换表时必须同时核对起点与航向**，否则 waypoint 链整体错位。
+  | 10 | 环岛单独测试 2 步（`HEXAGON 360°` + `STOP`），锚点 `(345,110)` 朝南 |
+- 起点锚点 `route_scenario_start_pose()`：方案 8/10 = `(345,110)` 朝南；方案 9 = `(375,220)` 朝北；
+  其余（生产 1–7、调试 0）= `P(0,110)` 朝北。**方案 1 是生产整圈（第 0 行“P 北上”），
+  不得与 8/10 的环岛测试锚点混用**；照别人的方案换表时必须同时核对起点与航向，否则 waypoint 链整体错位。
 - 表行上限 `ROUTE_MAX_STEPS = 64`，超限在 `route_init` 直接判 `ROUTE_FAILED/INVALID`。
 - 手改单行段距会**平移其后所有 waypoint**（链式累加），弯前包络/圆弧/环岛校验都读这条链。
+- **HEXAGON 入环不依赖绝对 V0**（2026-11-13，方案 1 整圈 vs 方案 10 单独环岛）：
+  入环直行按本行 `segment_length_cm + 5 − (d − origin)` 的剩余段距到点（门禁已保证
+  授权时剩余 ≤32.85 cm）；`ENTERING→FOLLOWING` 枢轴点用“当前轴位姿 + `entry_lead`”
+  把固定六边形平移过来（只平移不旋转），枢轴目标相对本行计划航向；`segment_length_cm==0`
+  的旧表才退回固定 V0 的位姿距离。整圈 1000+ cm 的位姿误差由锚点吸收，
+  不要再把方案 1 的环岛失败归因于全局环岛几何。
 
 ### 表内实车标定值（改前先看注释）
 
 - `TURN_RIGHT_ANGLE_STRAIGHT_CM = 9.0`、`TURN_TRANSISTOR_STRAIGHT_CM = 14.0`、
-  `TURN_Q4_STRAIGHT_CM = TURN_TRANSISTOR_STRAIGHT_CM + 1.0 = 15`（方案 4/9 共用，用户给定 17 提前 2 cm）。
+  `TURN_Q4_STRAIGHT_CM = TURN_TRANSISTOR_STRAIGHT_CM + 4.0 = 18`（方案 1/4/8/9 的 Q4 行共用；
+  2026-11-13 现场：15 cm 仍偏早、右转后丢线，按用户要求再延后 3 cm）。
+  方案 5/6（快速版）的同一 Q4 几何行仍用裸 `TURN_TRANSISTOR_STRAIGHT_CM`，属故意不同。
 - 方案 4 索引 7（底边东行）`segment_length_cm = 265`（几何 280−5 = 275 曾被实车门禁证明晚 7.5 cm）。
 - 方案 0 调试行 `234`（几何 239−5）。
 
@@ -255,9 +265,11 @@ pio run                        # 交叉构建（唯一环境）
 git diff --check               # 空白检查
 ```
 
-- 主机套件当前**先停在 `run_q22_turn_origin_tests.sh`**（`RESULT Q22 origin PASS=4 FAIL=2`），后面还有
-  `run_pose_clear_anchor_tests.sh` 与 `run_hexagon_entry_tests.sh` 两个既有红测；**不能宣称全绿**。
-  报结果时给出中断点与已完成项。
+- 主机套件当前**先停在 `run_scheme9_q4_approach_tests.sh`**（`FAIL setup:42: route_count==17`）：
+  方案 9 首行（215 cm）在当前表里被注释掉，`route_count=16`，夹具按 17 项写死。
+  恢复该行后该脚本与 `run_scheme9_start_tests.sh` 均 PASS（已验证）。
+  之后还有 `run_q22_turn_origin_tests.sh`、`run_pose_clear_anchor_tests.sh`、`run_hexagon_entry_tests.sh`
+  三个既有红测；**不能宣称全绿**。报结果时给出中断点与已完成项。
 - 定向脚本（按改动选择，均已接入 `run_host_tests.sh`，除注明外）：
   `run_dashed_hold_tests.sh`、`run_scheme9_q4_approach_tests.sh`、`run_scheme9_start_tests.sh`、
   `run_r17_turn_origin_tests.sh`、`run_close_resistor_corner_tests.sh`、
@@ -268,7 +280,7 @@ git diff --check               # 空白检查
   `run_pose_node_authorization_tests.sh`、`run_pose_exit_search_tests.sh`、`run_pose_clear_anchor_tests.sh`（红）、
   `run_encoder_heading_scale_tests.sh`、`run_straight_gray_steer_tests.sh`、`run_route_capacity_tests.sh`、
   `run_ring_test_start_pose_tests.sh`、`run_parallel_lines_tests.sh`、`run_smooth_center_branch_tests.sh`、
-  `run_imu_sample_stability_tests.sh`、`run_status_led_tests.sh`、`run_timing_guard_tests.sh`。
+  `run_imu_sample_stability_tests.sh`、`run_turn_speed_unlock_tests.sh`、`run_status_led_tests.sh`、`run_timing_guard_tests.sh`。
 - 未接入聚合入口（需显式开关）：`ROUTE_NEW_ALGO_TESTS=1`、`ROUTE_GENERATOR_CHECK=1`、
   `ROUTE_OLD_ENCODER_TESTS=1`、`test/run_pending_rewrite_tests.sh`（已知过期夹具）。
 - 仿真器（工作区外 `/Users/zhendong/Documents/stm32car_simulator`）**不在本仓库**：

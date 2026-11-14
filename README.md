@@ -15,13 +15,17 @@ STM32F103C8T6 + TB6612FNG + 八路 GPIO 数字灰度，C / STM32Cube HAL，HSI/2
 
 ## 1. 当前状态与边界
 
-**2026-11-12 最新一轮（虚线 + Q4 + 三极管枢轴）**
+**2026-11-13 最新一轮（Q4 起转再延后 3 cm）**
+
+- **Q4 起转距离**：方案 1/4/8/9 共用 `TURN_Q4_STRAIGHT_CM = TURN_TRANSISTOR_STRAIGHT_CM + 4 = 18 cm`
+  （2026-11-13 现场：15 cm 仍偏早、从正面确认三极管后转完丢线，按实测再延后 3 cm）。
+  **只动这一行**：段距门禁、其它行第九列、三极管角点枢轴规则均未改。
+
+**2026-11-12（虚线 + 三极管枢轴）**
 
 - **虚线整行固定航向**：进入虚线的转弯确认出口后即保持出口轴；虚线行 `FOLLOW`、候选、非目标过口离口
   全部沿本行固定方向，位置 PID 冻结。短划位置、空白和位姿横偏都不改变航向。末端横杠要求
   ≥`DASHED_NODE_MIN_WHITE`(6) 路，仍须连续帧、前进位移与段距门禁；**持续空白仍停车**。
-- **Q4 起转距离**：方案 1/4/8/9 共用 `TURN_Q4_STRAIGHT_CM = TURN_TRANSISTOR_STRAIGHT_CM + 4 = 18 cm`
-  （2026-11-13 现场：15 cm 仍偏早、转完丢线，按实测再延后 3 cm）。只改这一处即同时影响这几张表。
 - **三极管角点（Q16/Q18/Q22）枢轴按“确认点”定位**：
   `min(corner − track/2, d_confirm + 16.85 − TRANSISTOR_PIVOT_LEAD_CM)`，累积里程只作上限。
   不要改成“统一提前几厘米”——那会让上一行的角点提前转。
@@ -38,7 +42,7 @@ STM32F103C8T6 + TB6612FNG + 八路 GPIO 数字灰度，C / STM32Cube HAL，HSI/2
 | `run_pose_clear_anchor_tests.sh`（`controller_row6`） | 既有红测，两极性失败 |
 | `run_q22_turn_origin_tests.sh` | 既有红测，4/6（夹具按旧枢轴点标定） |
 | `run_hexagon_entry_tests.sh` | 既有红测 |
-| 环岛（`HEXAGON`） | 方案 4 不进环岛；方案 1/5/6 含环岛但未实车跑完 |
+| 环岛（`HEXAGON`） | 方案 10（单独环岛）用户现场反馈通过；方案 4 不进环岛；方案 1/5/6 的整圈环岛待实车确认（方案 1 入口已改为段距 + 位姿锚点） |
 | IMU 运行期自恢复 | **未实现**：头文件声明了 `mpu6050_recovery_probe()`，`src/` 无实现 |
 | 反向制动 | 默认关闭（硬件未确认），`motor_stop()` 是 STBY 待机不是短刹 |
 | 滚动圆弧（`corner_arc_enabled`） | 代码在，表内目前全部 `false` |
@@ -60,7 +64,7 @@ git diff --check               # 空白检查
   `sh test/run_host_tests.sh` 退出 1，停在 `run_q22_turn_origin_tests.sh`（`RESULT Q22 origin PASS=4 FAIL=2`）。
   单独跑 `run_pose_clear_anchor_tests.sh` = `RESULT PASS=14 FAIL=2`（`test_controller_row6`）；
   单独跑 `run_hexagon_entry_tests.sh` = abort（`test_hexagon_entry.c:49`）。
-- 定向脚本按改动选择（已接入聚合入口）：`run_dashed_hold_tests.sh`、
+- 定向脚本按改动选择（已接入聚合入口）：`run_turn_speed_unlock_tests.sh`、`run_dashed_hold_tests.sh`、
   `run_scheme9_q4_approach_tests.sh`、`run_r17_turn_origin_tests.sh`、`run_close_resistor_corner_tests.sh`、
   `run_transistor_corner_origin_tests.sh`、`run_q16_pivot_center_tests.sh`、`run_r25_wide_exit_tests.sh`、
   `run_transverse_bar_hold_tests.sh`、`run_passing_corner_handoff_tests.sh`、`run_bottom_right_turn_tests.sh`、
@@ -198,7 +202,7 @@ right_pwm = base_pwm - correction_pwm
 - 门禁未达的节点**只计数、直行通过**；`segment_length_cm == 0` 的行按 `junction_count` 授权且禁止位姿交棒；
   `junction_count == 0` 只看距离；两者同时 0 → 表非法。
 - 距离达到即置 `search_pending`，速度封到入口上限直到路口出现（不停车，但可能长距离低速爬行）。
-- 授权后仍要过**实测入口轮速门禁**（≤`min(turn_speed, 28)`）才起枢轴；超速进 `ROUTE_BRAKING`（双轮 0）。
+- 授权后仍要过**实测入口轮速门禁**（≤ 表内 `turn_speed`，受 `WHEEL_TARGET_MAX_CM_S` 保护）才起枢轴；超速进 `ROUTE_BRAKING`（双轮 0）。
 
 ### 7.2 节点证据
 
@@ -245,8 +249,8 @@ right_pwm = base_pwm - correction_pwm
 | 短段（`≤100 cm`） | `ROUTE_SHORT_SPEED_CM_S = 60` |
 | 长段 | 表内 `cruise_speed`（方案 4：80 / 120 / 160） |
 | 弯前包络 | `base ≤ sqrt(v_entry² + 2·115·d)`，末 4 cm 硬压到入口速度 |
-| 入弯上限 | `min(turn_speed, 28)` |
-| 出弯 CLEARING | `JUNCTION_EXIT_SPEED_CM_S = 20` |
+| 入弯上限 / 转弯外轮 / 滚动圆弧 / 环岛枢轴 | 表内 `turn_speed`（已解除 28/45 cm/s 固定钳制，受 `WHEEL_TARGET_MAX_CM_S` 保护） |
+| 出弯 CLEARING | 非圆弧 `min(turn_speed, JUNCTION_EXIT_SPEED_CM_S = 20)`；滚动圆弧保持 `turn_speed` |
 | 通过型节点 | `COMPONENT_RECOVERY_SPEED_CM_S = 60` |
 | 满速 / 前馈 | 190 cm/s、`255/190` |
 | 单轮天花板 | 500 cm/s |
@@ -317,11 +321,17 @@ SysTick 只做 1 ms 计数 + 置标志，判定与相位在控制循环 `status_
 | 7 | 3 的快速版 5 步（260/64） |
 | 8 | 环岛单独测试 23 步，锚点 `(345,110)` 朝南 |
 | 9 | 方案 4 的 `index 12…28` 后缀 17 步，锚点 `(375,220)` 朝北 |
+| 10 | 环岛单独测试 2 步（`HEXAGON 360°` + `STOP`），锚点 `(345,110)` 朝南 |
 
-**起点锚点必须与表一起核对**：方案 1/8 = `(345,110)` 朝南；方案 9 = `(375,220)` 朝北；
-其余 = `P(0,110)` 朝北。方案 9 不闭环，`ROUTE_REPEAT_COUNT=1`，跑完需重新摆车再 START。
+**起点锚点必须与表一起核对**：方案 8/10 = `(345,110)` 朝南；方案 9 = `(375,220)` 朝北；
+其余（含生产整圈方案 1）= `P(0,110)` 朝北。方案 1 的第 0 行是“P 北上”，不能套用环岛测试锚点。方案 9 不闭环，`ROUTE_REPEAT_COUNT=1`，跑完需重新摆车再 START。
 
 手改单行段距会**平移其后所有 waypoint**（链式累加），弯前包络 / 圆弧 / 环岛校验都读这条链。
+
+**HEXAGON 入环**：直行段按本行剩余段距 `segment_length_cm + 5 − (d − origin)` 到点（授权门禁已保证
+剩余 ≤32.85 cm）；`ENTERING→FOLLOWING` 枢轴点再用“当前轴位姿 + `entry_lead`”把固定六边形平移过来
+（只平移不旋转），枢轴目标相对本行计划航向。整圈累计的几十 cm 位姿误差由这个锚点吸收，
+不再要求绝对 V0；`segment_length_cm == 0` 的旧表才退回固定 V0 的位姿距离。
 
 ---
 

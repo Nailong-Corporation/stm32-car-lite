@@ -6,6 +6,54 @@
 
 ---
 
+## 2026-11-14
+
+### 解锁转弯轮速限制：路径表 `turn_speed` 与滚动转弯速度直接生效（Issue #20）
+- 根因：原固件在入口速度门禁（`entry_speed_limit_at`）、全排横线保持（`route_bar_hold_active`）、`ROUTE_EXECUTING` 单轮枢轴外轮目标、环岛（`hexagon_update`）及已证明出口的新图形确认段中均套用了 `fminf(..., JUNCTION_SETTLE_SPEED_CM_S=28)`，滚动圆弧又写死为 `CORNER_ARC_SPEED_CM_S=45`，导致修改 `src/route_table.c` 中的 `turn_speed`（如快速方案 5/7 的 `64.0f` 或上调任意行转弯速度）被 28/45 cm/s 钳死而无效。
+- 改动：移除上述转弯执行、入口门禁、弯前包络、横线保持、转前直走、滚动圆弧与环岛枢轴路径中的 `JUNCTION_SETTLE_SPEED_CM_S` / `CORNER_ARC_SPEED_CM_S` / `HEXAGON_SPEED_CM_S` 封顶，统一按本行 `fminf(step.turn_speed, WHEEL_TARGET_MAX_CM_S)` 执行；`include/motion_config.h` 中 `JUNCTION_SETTLE_SPEED_CM_S` 保留同名兼容并升至 `WHEEL_TARGET_MAX_CM_S(500)`。
+- 边界：未改动 `src/route_table.c` 现有表值与 `corner_arc_enabled`（仍全部 `false`，方案 1/2/4/6/8/9/10 的 `28`、方案 3 的 `18`、方案 0 的 `20` 行为完全不变，方案 5/7 的 `64` 及后续手工修改立即生效）；非圆弧枢轴出弯 `ROUTE_CLEARING` / `post_turn_slow` 仍保留 `min(turn_speed, JUNCTION_EXIT_SPEED_CM_S=20)`，出口搜索仍保留 `min(turn_speed, JUNCTION_EXIT_SEARCH_SPEED_CM_S=16)`。
+- 验证：新增 `test/run_turn_speed_unlock_tests.sh`（接入 `test/run_host_tests.sh`）覆盖 `invert=0/1 × imu=0/1 × pose=0/1` 共 8 组 ASan/UBSan 配置（34,016 项断言全 PASS）；定向跑 `run_transverse_bar_hold_tests.sh`（44/44）、`run_dashed_hold_tests.sh`（10/10）、`run_short_link_exit_capture_tests.sh`（12/12）、`run_r25_wide_exit_tests.sh`、`run_pose_turn_distance_tests.sh`、`run_pose_exit_search_tests.sh`（16/16）、`run_encoder_heading_scale_tests.sh`、`test_hexagon.c` 全 PASS；`sh test/run_host_tests.sh` 跑完前序套件后按既有状态停在 `run_scheme9_q4_approach_tests.sh`（方案 9 首行注释导致 `route_count==16`）；`pio run` SUCCESS（Flash 58152 B / RAM 11268 B）。未烧录、未实车验证。
+
+---
+
+## 2026-11-13
+
+### 方案 1 起跑锚点误用环岛测试锚点：第 10 行 HEXAGON `EXIT_LOST`
+- 现场：方案 1（`ROUTE_SCHEME_SELECT 1`）跑到第 10 行（`HEXAGON`）停车。只读 DAP（halt→读→resume→detach）：
+  `route_index=10/30`、`ROUTE_FAILED/ROUTE_FAILURE_EXIT_LOST`、`distance≈1196.4 cm`、
+  `entry_cm=1149.2`、`origin=1118.76`、段进度 77.6 cm、`junctions_seen=2`；
+  最后 640 ms 轨迹全为 `RECOVERING`、`line_mask=0`、`raw_mask=0xFF`。
+  链式反推：`entry_cm + HEXAGON_ENTRY_APPROACH_MAX_CM(35) + 恢复 12 cm = 1196.2 cm`，
+  与停车里程 1196.4 吻合——入环阶段没看见位姿到达 V0，`ENTRY_SPEED` 后恢复超限转 `EXIT_LOST`。
+- 根因：`src/route_table.c` 的环岛测试锚点分支把**方案 1**也写进去了（`bbc125f` 起，
+  `04e93b2` 又加入方案 10），方案 1 因此从生产起点 `P(0,110)` 朝北变成 `(345,110)` 朝南，
+  位姿与真实赛道整体旋转 180°。前 10 行靠灰度照走，到第 10 行 `HEXAGON` 时位姿距固定环岛几何
+  （右顶点 `(345,165)`、中心 `(310,165)`）数百 cm。方案 1 = 方案 4 表 + 第 10 行 `HEXAGON`，
+  方案 4 已从 P 完赛，方案 1 必须同样锚在 P。
+- 改动：锚点分支只保留方案 8/10；方案 1/2/3/4/5/6/7/0 走 `ROUTE_START_*`
+  （`P(0,110)` 朝北）。未改环岛几何/门限/速度。
+- 验证：`test_ring_test_start_pose.c` 以 `-DROUTE_SCHEME_SELECT=1` 单独编译运行 PASS（8 checks，
+  `start_x/y/heading` 恢复为 `0/110/-π/2`）；`pio run` SUCCESS（方案 1：Flash 57744 B / RAM 11260 B）。
+  `run_ring_test_start_pose_tests.sh` 仍在**方案 8 分支**失败：方案 8 当前提交表把 `HEXAGON` 行注释掉，
+  夹具仍断言 `route[0].action==HEXAGON`/`route_count==2`——既有过期夹具，本轮未改。
+- 边界：只读现场的解释依赖读取时 ELF；本轮读完后本地已用修复版重建，故未保留“片上与本地一致”的
+  sha256 结论。片上 `start_x/y/heading=(345,110,π/2)` 与 `steps[9..12]`（含 `HEXAGON`）解码与方案 1 源码一致，
+  结构体布局未因本次常量改动变化，现场结论按读取时布局解释。未烧录、未实车复测。
+
+### Q4 起转再延后 3 cm（方案 1/4/8/9）
+- 现场：方案 4 运行到 Q4（x95 南下、右转）时起转偏早，转完丢线（用户描述 + 轨迹图，本节未读 DAP）。
+- 改动：`src/route_table.c` 的 `TURN_Q4_STRAIGHT_CM` 由 `TURN_TRANSISTOR_STRAIGHT_CM + 1`（15 cm）改为 `+ 4`（18 cm）；
+  方案 1 的 Q4 行从裸 `TURN_TRANSISTOR_STRAIGHT_CM` 改为引用该宏，方案 4/8/9 原本已引用。
+  **只动这一行**：段距、其它行第九列、三极管角点枢轴规则、阈值全部未改。
+- 边界：15→18 使 Q4 枢轴（轮目标切换点）后移 3 cm；方案 9 的同一行同宏。方案 5/6 不动。
+- 验证：`run_scheme9_q4_approach_tests.sh` 两极性 `checks=13292` PASS（含 15→18 前后差 3 cm 的对照），
+  `run_scheme9_start_tests.sh` 需 scheme 9 首行有效（当前工作树把该行注释掉，故 18/20），
+  `run_dashed_hold_tests.sh`、`short_link_edge/exit_capture/two_turn`、`passing_corner_handoff`、
+  `transverse_bar_hold`、`bottom_right_turn`、`pose_*` 全 PASS；`pio run` SUCCESS（Flash 57616 B / RAM 11260 B）。
+  未烧录、未实车复测。
+
+---
+
 ## 2026-11-12
 
 ### 虚线整行固定航向 + Q4 起转参数共用

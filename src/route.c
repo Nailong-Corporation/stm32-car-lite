@@ -212,7 +212,10 @@ static void reset_evidence(RoutePlanner *p, uint32_t now)
     p->arc_active=false;p->arc_roll_cm=0.0f;p->arc_progress_rad=0.0f;
     p->arc_radius_err_cm=0.0f;p->arc_diff_slew_cm_s=0.0f;
     p->arc_desired_heading_rad=p->entry_heading;
-    p->arc_outer_cm_s=CORNER_ARC_SPEED_CM_S;p->arc_diff_cm_s=0.0f;
+    p->arc_outer_cm_s=p->steps && p->index<p->count
+        ? fminf(p->steps[p->index].turn_speed,WHEEL_TARGET_MAX_CM_S)
+        : CORNER_ARC_SPEED_CM_S;
+    p->arc_diff_cm_s=0.0f;
     p->arc_lateral_cm=0.0f;p->arc_along_cm=0.0f;p->arc_across_cm=0.0f;
     p->arc_heading_err_rad=0.0f;p->arc_yaw_rate_rad_s=0.0f;
     p->arc_last_heading=p->entry_heading;p->arc_exit_lead_rad=0.0f;
@@ -459,20 +462,17 @@ static void begin_action(RoutePlanner *p,float d,float h,uint32_t now)
     if(p->steps[p->index].action==HEXAGON && !p->passing_junction) {
         p->hexagon=(HexagonNavigation){.state=HEXAGON_ENTERING,
             .phase_ms=now,.action_ms=now,.line_ms=now,.phase_cm=d,.line_cm=d,.branch_cm=d,
-            .hold_heading=h};
+            .hold_heading=h,
+            .speed_cm_s=fminf(p->steps[p->index].turn_speed,WHEEL_TARGET_MAX_CM_S)};
+        /* 环岛锚点不在这里算：入环直行阶段还无法保证位姿已落到线上，锚点
+         * 在 ENTERING→FOLLOWING 的枢轴点用当时的位姿定义（见 hexagon_update）。
+         * 只平移不旋转，之后所有顶点都相对这个锚点。 */
     }
 }
 static float entry_speed_limit_at(const RoutePlanner *p,size_t index,bool active_action)
 {
-    Action a=p->steps[index].action;
-    bool turn=a==LEFT || a==RIGHT || a==CUSTOM_TURN || a==HEXAGON ||
-        (a==STOP && ((active_action && p->lap_boundary) || another_lap(p)) && p->repeat_action!=STRAIGHT);
-    float limit=p->steps[index].turn_speed;
-    if(a==HEXAGON) limit=fminf(limit,HEXAGON_SPEED_CM_S);
-    /* 滚动转弯不刹内轮，入弯门槛用圆弧轴速而不是枢轴 settle 速度。 */
-    if(turn && corner_arc_row(&p->steps[index], index+1<p->count ? &p->steps[index+1] : NULL))
-        return CORNER_ARC_SPEED_CM_S;
-    return turn?fminf(limit,JUNCTION_SETTLE_SPEED_CM_S):limit;
+    (void)active_action;
+    return fminf(p->steps[index].turn_speed,WHEEL_TARGET_MAX_CM_S);
 }
 float route_entry_speed_limit(const RoutePlanner *p)
 { return entry_speed_limit_at(p,p->index,true); }
@@ -516,7 +516,7 @@ static void start_pivot_tracking(RoutePlanner *p,float d,float h,uint32_t now)
         p->steps[p->index+1].short_link_cm>0 && ordinary_right_angle(p->steps[p->index]);
     p->close_corner_tracking=p->pose_mode && !p->passing_junction &&
         p->index+1<p->count && close_corner_row(&p->steps[p->index+1]) &&
-        ordinary_right_angle(p->steps[p->index]);
+        (ordinary_right_angle(p->steps[p->index]) || close_corner_row(&p->steps[p->index]));
     if(!p->short_link_tracking && !p->close_corner_tracking) return;
     p->short_link_heading=p->entry_heading+route_turn_target_rad(p);
     p->short_link_forward_cm=p->short_link_lateral_cm=0;
@@ -543,7 +543,9 @@ static void enter_clear(RoutePlanner *p,float d,uint32_t now)
              * 短连接转弯再提前 SHORT_LINK_TURN_EARLY_CM，让出弯探头落在电阻之前。
              * 其它短连接（Q13 25/30、Q22 链）保持原“半个轮距”几何。 */
             float early=0.0f;
-            if(p->index+1<p->count && p->steps[p->index+1].segment_length_cm==145.0f)
+            if(p->index+1<p->count &&
+               (p->steps[p->index+1].segment_length_cm==145.0f ||
+                p->steps[p->index+1].segment_length_cm==142.0f))
                 early=SHORT_LINK_TURN_EARLY_CM;
             p->short_link_pivot_lead_cm=fmaxf(WHEEL_TRACK_CM*.5f-early,
                                               fabsf(p->short_link_lateral_cm));
@@ -582,10 +584,17 @@ static void begin_turn_exit_search(RoutePlanner *p,float d,uint32_t now)
     p->turn_ended_on_line=false;p->turn_rewind_active=p->turn_rewind_pending=false;
     p->component_recovery_active=false;
 }
+static bool exit_component_row(const RoutePlanner *p)
+{
+    if(p->index+1>=p->count) return false;
+    float next_len=p->steps[p->index+1].segment_length_cm;
+    return next_len==145.0f || next_len==142.0f ||
+           (p->steps[p->index].short_link_cm>0.0f && next_len==65.0f);
+}
 static void update_turn_exit_search(RoutePlanner *p,GrayObservation o,float d,float h,
                                     uint32_t now,bool adjacent)
 {
-    /* 宽线（空心电阻 R25/极板等）是可穿越图形，不是出口丢失：图形压在杆下时
+    /* 宽线（空心电阻 R25/R23/极板等）是可穿越图形，不是出口丢失：图形压在杆下时
      * 把出口搜索的时/距**上限**加一段（只加一次，其它故障保护不变）。
      * 2026-11-12 教训：不能去改 capture_line_ms/cm 本身（那会让 now < 基准，
      * 无符号相减溢出成“已超时”，一看到电阻就立刻停车）。 */
@@ -593,7 +602,7 @@ static void update_turn_exit_search(RoutePlanner *p,GrayObservation o,float d,fl
     float limit_cm=JUNCTION_EXIT_SEARCH_MAX_CM;
 #if EXIT_COMPONENT_EXTEND_ENABLED
     if(gray_is_component_pattern(o) && !p->exit_component_extension_used &&
-       p->index+1<p->count && p->steps[p->index+1].segment_length_cm==145.0f) {
+       exit_component_row(p)) {
         p->exit_component_extension_used=true;
     }
     if(p->exit_component_extension_used) {
@@ -633,7 +642,7 @@ static void update_turn_exit_search(RoutePlanner *p,GrayObservation o,float d,fl
      * 是可穿越图形：航向已与出口轴对齐就按“出口已过”交棒，由离口/巡线的
      * 元件穿越窗口继续走，而不是 12 cm 搜索耗尽后 EXIT_RECAPTURE 停车。 */
     bool component_exit=adjacent && gray_is_component_pattern(o) &&
-        p->index+1<p->count && p->steps[p->index+1].segment_length_cm==145.0f &&
+        exit_component_row(p) &&
         fabsf(h-(p->entry_heading+route_turn_target_rad(p)))<=SHORT_LINK_MAX_HEADING_RAD;
     if(component_exit) {
         confirmed=true;
@@ -794,6 +803,12 @@ static void hexagon_update(RoutePlanner *p,GrayObservation o,float d,float h,
     HexagonNavigation *x=&p->hexagon;
     int dir=route_turn_target_rad(p)>=0.0f?1:-1;
     float h0=p->entry_heading;
+    /* 环岛顶点方向是赛道固定几何：枢轴目标应相对“本行计划航向”，而不是
+     * 动作开始瞬间的实测车头。整圈多个枢轴的残差会让入口实测航向偏 20~30°，
+     * 若直接拿它当 30/60° 的基准，整个六边形会跟着转偏。净转角保护仍用 h0
+     * （实测入口航向），避免把既有残差误判成反向。 */
+    float hbase=h0;
+    if(p->pose_cross_valid) hbase=h0+wrap_rad(p->pose_seg_heading_rad-h0);
     const float turn_angles[7]={HEXAGON_ENTRY_TURN_RAD,HEXAGON_TURN_RAD,HEXAGON_TURN_RAD,
         HEXAGON_TURN_RAD,HEXAGON_TURN_RAD,HEXAGON_TURN_RAD,HEXAGON_ENTRY_TURN_RAD};
     float cumulative[7];
@@ -802,15 +817,18 @@ static void hexagon_update(RoutePlanner *p,GrayObservation o,float d,float h,
     /* 环岛速度计划（2026-11-09）：顶点仍是固定枢轴，直边按 HEXAGON_LEG_SPEED
      * 行驶，并用 a_safe 向下一顶点做减速包络，保证枢轴仍从切点起步。 */
     {
-        float pivot=fminf(fminf(HEXAGON_SPEED_CM_S,JUNCTION_SETTLE_SPEED_CM_S),
-                          p->steps[p->index].turn_speed);
+        float pivot=fminf(p->steps[p->index].turn_speed,WHEEL_TARGET_MAX_CM_S);
         float ring_speed=pivot;
         if(x->state==HEXAGON_FOLLOWING && !x->turning) {
-            float leg=fminf(HEXAGON_LEG_SPEED_CM_S,route_cruise_speed(p));
+            float leg=fminf(fmaxf(HEXAGON_LEG_SPEED_CM_S,pivot),route_cruise_speed(p));
             float gap=hypotf(x->vertex_x_cm-axle_x,x->vertex_y_cm-axle_y)-
                 HEXAGON_PIVOT_LEAD_CM;
             ring_speed=fminf(leg,sqrtf(pivot*pivot+2.0f*BRAKING_SAFE_DECEL_CM_S2*
                 fmaxf(0.0f,gap)));
+        } else if(x->state==HEXAGON_EXITING) {
+            /* 出环按离口速度收线：现场（方案 10，2026-11-13）出环时线已在
+             * 探头最外侧（position≈+7），28 cm/s 交棒后 STOP 行没来得及回中。 */
+            ring_speed=fminf(ring_speed,JUNCTION_EXIT_SPEED_CM_S);
         }
         x->speed_cm_s=ring_speed;
     }
@@ -822,6 +840,11 @@ static void hexagon_update(RoutePlanner *p,GrayObservation o,float d,float h,
      * EXECUTING checks, so it must not lose them). */
     {
         float target_rad=fabsf(route_turn_target_rad(p));
+        /* 基准必须用 h0（实测入口航向），不能换成 hbase：净转角是“相对车
+         * 进入环岛时的车头”转了多少。若用计划航向作基准，入口残留偏差本身
+         * 就成了净转角——残差方向与环岛转向相反时（例如顺时针环岛但车头
+         * 偏左 20~30°），动作第一帧就会净转角 ≈ −0.4 rad 而被误判 WRONG_WAY。
+         * 用 h0 时残差在起步帧相互抵消，枢轴修正到计划航向的行程仍记为正。 */
         float net=(h-h0)*(float)dir;
         if(net<-JUNCTION_WRONG_WAY_RAD) {fail(p,ROUTE_FAILURE_WRONG_WAY);return;}
         if(net>target_rad+HEXAGON_OVERANGLE_RAD) {
@@ -834,23 +857,47 @@ static void hexagon_update(RoutePlanner *p,GrayObservation o,float d,float h,
      * R14 symbol and the vertex joins keep some channel lit. */
     if(o.line_mask!=0 && adjacent) {x->line_ms=now;x->line_cm=d;}
     if(x->state==HEXAGON_ENTERING) {
-        /* The action starts when the look-ahead bar reaches V0; drive straight
-         * until the axle is one turn-lead short of the vertex. */
-        float vx=ring_vertex_x(dir,0,0.0f),vy=ring_vertex_y(dir,0,0.0f);
-        float raw_gap=hypotf(axle_x-vx,axle_y-vy);
+        /* 入环直行长度按“本行段距剩余”判定：动作授权时门禁已保证剩余
+         * ≤ 段距+5−27.85 = 32.85 cm。整圈累计的位姿平移/航向残差（方案 1
+         * 现场）会让绝对 V0 偏出 entry lead，而最后 ~31 cm 只有轮轴里程，
+         * 比绝对位姿可靠。无段距（仅计数授权）的旧表仍按固定 V0 的位姿距离。 */
         float entry_lead=WHEEL_TRACK_CM*0.5f*tanf(0.5f*turn_angles[0]);
-        if(raw_gap>entry_lead+0.6f) {
+        bool reached;
+        if(p->steps[p->index].segment_length_cm>0.0f) {
+            float remaining=(p->steps[p->index].segment_length_cm+
+                ROUTE_WAYPOINT_MARGIN_CM)-(d-p->origin_cm);
+            reached=remaining<=entry_lead+0.6f;
+        } else {
+            float vx=ring_vertex_x(dir,0,0.0f)+x->anchor_dx_cm;
+            float vy=ring_vertex_y(dir,0,0.0f)+x->anchor_dy_cm;
+            reached=hypotf(axle_x-vx,axle_y-vy)<=entry_lead+0.6f;
+        }
+        if(!reached) {
             x->turning=false;
             x->use_line=narrow && centered;
-            x->target_heading=h0;
+            x->target_heading=hbase;
             if((uint32_t)(now-x->action_ms)>=HEXAGON_ACTION_TIMEOUT_MS ||
                fabsf(d-p->entry_cm)>=HEXAGON_ENTRY_APPROACH_MAX_CM)
                 fail(p,ROUTE_FAILURE_ENTRY_SPEED);
             return;
         }
+        /* 2026-11-13（方案 1 整圈）：环岛几何固定为右顶点 (345,165)，整圈
+         * 1000+ cm 后位姿误差可达几十 cm，直接用绝对 V0 永远进不了 lead
+         * （方案 10 从环岛起步、误差≈0，所以单独走环岛能过）。枢轴点按
+         * 当前位姿把六边形平移过来：锚定 V0 = 当前轴 + entry_lead，方向取
+         * 本周期实测航向——位姿积分就是沿这个方向走的；若用计划航向，
+         * 航向残差 r 会让估算轴与锚定 V0 横向差 r*lead，进不了窗口。
+         * 只平移不旋转；后续顶点都用这个锚点，位姿残差整环一致。 */
+        float wh=h+p->start_heading_rad;
+        x->anchor_dx_cm=(axle_x+entry_lead*cosf(wh))-
+            (HEXAGON_CENTER_X_CM+HEXAGON_SIDE_CM);
+        x->anchor_dy_cm=(axle_y+entry_lead*sinf(wh))-HEXAGON_CENTER_Y_CM;
+        float vx=ring_vertex_x(dir,0,0.0f)+x->anchor_dx_cm;
+        float vy=ring_vertex_y(dir,0,0.0f)+x->anchor_dy_cm;
         x->turning=true;x->turn_index=0;
-        x->target_heading=h0+(float)dir*turn_angles[0];
-        x->vertex_x_cm=ring_vertex_x(dir,1,0.0f);x->vertex_y_cm=ring_vertex_y(dir,1,0.0f);
+        x->target_heading=hbase+(float)dir*turn_angles[0];
+        x->vertex_x_cm=ring_vertex_x(dir,1,0.0f)+x->anchor_dx_cm;
+        x->vertex_y_cm=ring_vertex_y(dir,1,0.0f)+x->anchor_dy_cm;
         x->leg_from_x_cm=vx;x->leg_from_y_cm=vy;
         x->state=HEXAGON_FOLLOWING;
         return;
@@ -863,27 +910,39 @@ static void hexagon_update(RoutePlanner *p,GrayObservation o,float d,float h,
                 x->turning=false;x->leg_start_cm=d;
                 x->line_seen=true;x->line_ms=now;x->line_cm=d;
                 if((int)x->turn_index>=6) {
-                    /* Pose-mode exit: the axle is at V0 and already turned onto
-                     * the external line, hand over directly. */
-                    x->state=HEXAGON_DONE;x->use_line=false;
-                    p->line_exit_confirmed=true;p->line_exit_heading_rad=h;
-                    enter_clear(p,d,now);return;
+                    /* 出环不能用位姿直接交棒：环岛固定几何靠里程链推算 V0，
+                     * 六个顶点后累计几厘米误差，实车（方案 10，2026-11-13）出环时
+                     * 线已在探头最右侧（position≈+7），随后 STOP 行的节点
+                     * 被判成“通过型”而直行、最终丢线。改为进入已定义但此前未使用
+                     * 的 HEXAGON_EXITING：用真实出口线回中并确认（连续帧/时距），
+                     * 确认后才 enter_clear，下一行的段距原点也随之落到真实出环点。 */
+                    x->state=HEXAGON_EXITING;
+                    x->phase_ms=now;x->phase_cm=d;
+                    x->center_samples=0;x->center_pending=false;
+                    x->cross_cm=0.0f;x->use_line=false;
+                    return;
                 }
-                x->leg_from_x_cm=ring_vertex_x(dir,(int)x->turn_index,0.0f);
-                x->leg_from_y_cm=ring_vertex_y(dir,(int)x->turn_index,0.0f);
-                x->vertex_x_cm=ring_vertex_x(dir,(int)x->turn_index+1,0.0f);
-                x->vertex_y_cm=ring_vertex_y(dir,(int)x->turn_index+1,0.0f);
+                x->leg_from_x_cm=ring_vertex_x(dir,(int)x->turn_index,0.0f)+x->anchor_dx_cm;
+                x->leg_from_y_cm=ring_vertex_y(dir,(int)x->turn_index,0.0f)+x->anchor_dy_cm;
+                x->vertex_x_cm=ring_vertex_x(dir,(int)x->turn_index+1,0.0f)+x->anchor_dx_cm;
+                x->vertex_y_cm=ring_vertex_y(dir,(int)x->turn_index+1,0.0f)+x->anchor_dy_cm;
             }
             return;
         }
         {
             float next_angle=fabsf(turn_angles[(int)x->turn_index+1]);
             float lead=WHEEL_TRACK_CM*0.5f*tanf(0.5f*next_angle);
+            /* 顶点枢轴仍按“位姿到锚定顶点的间隙”触发（方案 10 实车验证过的
+             * 时序）。2026-11-13 曾按边里程改成 HEXAGON_SIDE-prev_lead-lead，
+             * 公式少了上一枢轴在出边方向上的投影 prev_lead*cos(theta)，每边
+             * 提前约 6 cm 起转，方案 10 也跟着回归（环岛走形、出环丢线）。
+             * 锚点只做整环平移，位姿残差在环内一致，间隙时序不受绝对误差影响。 */
             float gap=hypotf(x->vertex_x_cm-axle_x,x->vertex_y_cm-axle_y);
-            if(gap<=lead+(p->pose_valid?0.6f:0.0f)) {
+            bool reached=gap<=lead+(p->pose_valid?0.6f:0.0f);
+            if(reached) {
                 ++x->turn_index;
                 x->turning=true;
-                x->target_heading=h0+(float)dir*cumulative[(int)x->turn_index];
+                x->target_heading=hbase+(float)dir*cumulative[(int)x->turn_index];
                 x->use_line=false;
                 return;
             }
@@ -904,7 +963,9 @@ static void hexagon_update(RoutePlanner *p,GrayObservation o,float d,float h,
         }
     }
     if(x->state==HEXAGON_EXITING) {
-        x->use_line=centered;
+        /* 线只要还是单区域窄线就交给位置 PID 回中（贴边也算），
+         * 确认仍要求居中；只看 centered 会让偏边的出口永远无法回中。 */
+        x->use_line=narrow;
         if((uint32_t)(now-x->phase_ms)>=HEXAGON_EXIT_TIMEOUT_MS ||
            fabsf(d-x->phase_cm)>=HEXAGON_EXIT_MAX_CM) {
             fail(p,ROUTE_FAILURE_EXIT_LOST);return;
@@ -920,6 +981,13 @@ static void hexagon_update(RoutePlanner *p,GrayObservation o,float d,float h,
             x->state=HEXAGON_DONE;
             p->line_exit_confirmed=true;p->line_exit_heading_rad=h;
             enter_clear(p,d,now);
+            /* 下一行段距的原点回填到“真实出环顶点”（最终枢轴完成的里程），
+             * 不把出环后的回中行程算进段距：否则短段（如 STOP 50 cm）的节点
+             * 会被段距门禁判成“通过型”而直行（2026-11-13 现场）。clear_cm 仍
+             * 用当前里程，避免回中较长时触发 20 cm 的离口超时。 */
+            if(p->state==ROUTE_CLEARING && !p->passing_junction &&
+               p->next_segment_origin_valid)
+                p->next_segment_origin_cm=x->phase_cm;
         }
         return;
     }
@@ -1030,7 +1098,7 @@ static void corner_arc_update(RoutePlanner *p,float h,float px,float py,float dt
     p->arc_desired_heading_rad=p->arc_active
         ? alpha+dir*(float)M_PI*.5f+(float)M_PI*.5f
         : seg_heading;
-    float v=CORNER_ARC_SPEED_CM_S;
+    float v=fminf(p->steps[p->index].turn_speed,WHEEL_TARGET_MAX_CM_S);
     p->arc_outer_cm_s=p->arc_active?v*(1.0f+track/(2.0f*R)):v;
     float diff_target=p->arc_active?(v*track)/(2.0f*R):0.0f;
     float step=CORNER_ARC_DIFF_SLEW_CM_S2*dt;
@@ -1199,6 +1267,13 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
              (uint32_t)(now-p->approach_center_ms)<JUNCTION_CENTER_MEMORY_MS &&
              d>=p->approach_center_cm && d-p->approach_center_cm<=JUNCTION_CENTER_MEMORY_CM;
         bool history=(p->state==ROUTE_CANDIDATE && d>=p->entry_cm) || recent_center;
+        /* 整排横杠是横向结构，不会像窄线那样向边缘横移，可以独立作为节点证据；
+         * 仍受同一距离门禁、计数和离口去重约束。2026-11-13（方案 1 实车）：
+         * 环岛出口后车体略偏，接近段没有满足 |position|<=2 的中心记忆，
+         * 到 (345,220) 的整排横杠时被 JUNCTION_REJECT_HISTORY 拒绝，直行出赛道
+         * （读取快照 index=11、route=FOLLOW、rejection=HISTORY）。 */
+        if(o.line_mask==0xffU && (!close_corner_row(&p->steps[p->index]) || d-p->clear_cm>4.0f))
+            history=true;
         uint8_t sides;
         JunctionEvidence kind=junction_shape(o,&sides);
         /* A dashed row may stay blank right up to its end bar: recent narrow
@@ -1208,6 +1283,16 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
             if(o.white_count<DASHED_NODE_MIN_WHITE) {
                 kind=JUNCTION_EVIDENCE_NONE;sides=0;
             } else if(kind!=JUNCTION_EVIDENCE_NONE) history=true;
+        }
+        /* R17 紧接 (275,0) 的 T 形路口：穿越空心电阻期间灰度 PID 冻结，出电阻后至
+         * (275,0) 车体微偏（|position|>2）即无 3 帧中心记忆且可能锁存 smooth_edge_sides；
+         * 而 (275,0) 是顶边向下的单侧左支 T 口（0x0e/0x0f/0x1f/0x3f），已计过 R17 且达
+         * 段距门禁后，直接放行历史并清除横移锁存。 */
+        if(close_corner_row(&p->steps[p->index]) && p->junctions_seen>=1 &&
+           route_target_ready(p,d,true) &&
+           kind!=JUNCTION_EVIDENCE_NONE && (sides&1U)!=0 && o.line_mask!=0xffU) {
+            history=true;
+            p->smooth_edge_sides=0;
         }
         /* The three-channel drift is a single sliding line, but a real branch
          * adds at least a fourth channel before it can reach center. Keep the
@@ -1518,11 +1603,12 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
          * 只要求 0.3 cm 就交回正常候选流程；角点仍须自己完成连续帧/位移确认，
          * 段距门禁、计数和解口去重其它行均不变。 */
         bool close_row=close_corner_row(&p->steps[p->index]);
-        float clear_distance=close_row?JUNCTION_ADJACENT_EXIT_CM:ROUTE_CLEAR_POSE_CM;
-        if(d-p->clear_cm<clear_distance || (branch && !history)) return;
+        float clear_distance=close_row && history?JUNCTION_ADJACENT_EXIT_CM:ROUTE_CLEAR_POSE_CM;
+        if(d-p->clear_cm<clear_distance || ((!route_is_narrow_line(o) || branch) && !history)) return;
         uint32_t center_ms=p->approach_center_ms;float center_cm=p->approach_center_cm;
-        if(history && p->bar_hold_state==ROUTE_BAR_HOLD_PASS &&
-           (branch || route_target_ready(p,d,false))) p->bar_hold_state=ROUTE_BAR_HOLD_NONE;
+        if(p->bar_hold_state==ROUTE_BAR_HOLD_PASS &&
+           (close_row || (history && (branch || route_target_ready(p,d,false)))))
+            p->bar_hold_state=ROUTE_BAR_HOLD_NONE;
         if(!complete_clear(p,d,now) || !history) return;
         p->have_approach_center=true;p->approach_center_count=LINE_CONFIRM_SAMPLES;
         p->approach_center_ms=center_ms;p->approach_center_cm=center_cm;

@@ -80,6 +80,12 @@ typedef struct {
     /* 2026-11-09 环岛速度计划：顶点枢轴速度 / 直边速度（含到下一顶点的减速包络），
      * 由 hexagon_update 每周期写入，line_follow 直接采用。 */
     float speed_cm_s;
+    /* 2026-11-13 整圈现场的环岛位姿锚点：入环直行按本行段距剩余推进，
+     * 在 ENTERING→FOLLOWING 的枢轴点用“当前轴 + entry_lead”把固定六边形
+     * 平移到该位姿。整圈 1000+ cm 的里程/航向误差可达几十 cm，固定几何的
+     * 绝对位姿入口会永远到不了 V0；只平移、不旋转，保持车与环岛的相对关系
+     * （方案 10 从环岛起步时该偏移≈0）。 */
+    float anchor_dx_cm, anchor_dy_cm;
 } HexagonNavigation;
 typedef enum {
     ROUTE_BAR_HOLD_NONE, ROUTE_BAR_HOLD_PENDING, ROUTE_BAR_HOLD_PASS, ROUTE_BAR_HOLD_TARGET,

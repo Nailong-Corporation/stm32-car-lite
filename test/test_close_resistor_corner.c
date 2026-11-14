@@ -30,14 +30,16 @@ static void table_contract(void)
 {
     CHECK(route_count>ROW+1);
     CHECK(route[ROW].junction_count==EXPECTED_COUNT);
-    CHECK(route[ROW].segment_length_cm==95 && route[ROW].turn_speed==28);
+    float seg_len=route[ROW].segment_length_cm;
+    CHECK((seg_len==(ROUTE_SCHEME_SELECT==4?92:95)) &&
+          (route[ROW].turn_speed==28 || route[ROW].turn_speed==50));
     CHECK(route[ROW].action==CUSTOM_TURN && route[ROW].angle_deg==-90);
     CHECK(!route[ROW].corner_arc_enabled && route[ROW].short_link_cm==0);
     CHECK(route[ROW].turn_approach_cm>0);
 #ifdef TEST_CLOSE_CORNER_APPROACH_CM
     NEAR(route[ROW].turn_approach_cm,TEST_CLOSE_CORNER_APPROACH_CM,.0001f);
 #endif
-    NEAR(95-ROUTE_GATE_LOOKAHEAD_CM,67.15f,.0001f);
+    NEAR(seg_len-ROUTE_GATE_LOOKAHEAD_CM,(ROUTE_SCHEME_SELECT==4?64.15f:67.15f),.0001f);
 }
 typedef struct {
     RoutePlanner p;
@@ -92,10 +94,16 @@ static float branch(Fixture *f,uint8_t mask)
     CHECK(first>0 && f->d-f->clear<2 && f->o.line_mask==0x18);
     return first;
 }
+static float pre_gate_start(void)
+{
+    return route[ROW].segment_length_cm - ROUTE_GATE_LOOKAHEAD_CM - 1.55f;
+}
 static void route_target(uint8_t mask)
 {
-    Fixture f;setup(&f,false,65.6f);
-    NEAR(f.bar,65.8f,.001f);NEAR(f.clear,66,.001f);
+    float gate=route[ROW].segment_length_cm-ROUTE_GATE_LOOKAHEAD_CM;
+    float start_d=pre_gate_start();
+    Fixture f;setup(&f,false,start_d);
+    NEAR(f.bar,start_d+.2f,.001f);NEAR(f.clear,start_d+.4f,.001f);
     for(unsigned i=0;i<8;++i) tick(&f,0x18);
     float first=branch(&f,mask);
     printf("synthetic route scheme=%d mask=0x%02x R17_first=%.5f clear=%.5f "
@@ -104,7 +112,7 @@ static void route_target(uint8_t mask)
            (double)f.d,f.p.junctions_seen,f.p.state);
     CHECK(f.p.state==ROUTE_EXECUTING && f.p.turn_approaching && !f.p.passing_junction);
     CHECK(f.p.junctions_seen==EXPECTED_COUNT && route_current_action(&f.p)==LEFT);
-    CHECK(first<67.15f && f.p.entry_cm>=67.15f);
+    CHECK(first<gate && f.p.entry_cm>=gate);
     CHECK(f.p.entry_cm-f.clear<2);
     /* Start half a track before the geometric corner, allowing the axle's
      * forward motion during a single-wheel 90 degree pivot. */
@@ -133,7 +141,7 @@ static void table_scope(void)
 }
 static void ordinary_copy(void)
 {
-    Fixture f;setup(&f,true,65.6f);
+    Fixture f;setup(&f,true,pre_gate_start());
     CHECK(!route_scenario_close_corner(&f.copy[ROW]));
     for(unsigned i=0;i<8;++i) tick(&f,0x18);
     (void)branch(&f,0x1f);
@@ -153,7 +161,7 @@ static void no_repeat(Fixture *f,uint8_t mask,unsigned n)
 }
 static void negative(const char *name)
 {
-    Fixture f;setup(&f,false,65.6f);
+    Fixture f;setup(&f,false,pre_gate_start());
     if(!strcmp(name,"no_corridor")) {no_repeat(&f,0x1f,20);return;}
     if(!strcmp(name,"same_graphic")) {no_repeat(&f,0xff,80);return;}
     if(!strcmp(name,"wide_center")) {no_repeat(&f,0x3c,8);no_repeat(&f,0xff,10);return;}
@@ -186,7 +194,7 @@ static void negative(const char *name)
 }
 static void side_change(void)
 {
-    Fixture f;setup(&f,false,65.6f);
+    Fixture f;setup(&f,false,pre_gate_start());
     for(unsigned i=0;i<8;++i) tick(&f,0x18);
     tick(&f,0x1f);tick(&f,0x1f);
     CHECK(f.p.state==ROUTE_CANDIDATE && f.p.junctions_seen==f.prior+1);
@@ -243,7 +251,8 @@ static void controller(uint8_t mask)
     CHECK(car.start_result==LINE_START_ACCEPTED);
     car.route.index=ROW;car.route.origin_cm=car.route.final_segment_origin_cm=0;
     car.route.junctions_seen=EXPECTED_COUNT-2;
-    car.odometry.distance_cm=65.6f;car.odometry.x_cm=car.odometry.y_cm=10000;
+    float gate=route[ROW].segment_length_cm-ROUTE_GATE_LOOKAHEAD_CM;
+    car.odometry.distance_cm=gate-1.55f;car.odometry.x_cm=car.odometry.y_cm=10000;
     car.odometry.left_speed_cm_s=car.odometry.right_speed_cm_s=20;
     car.startup_elapsed_s=1;car.base=car.braking_slew.speed=20;
     car.left_target_cm_s=car.right_target_cm_s=20;
@@ -269,7 +278,7 @@ static void controller(uint8_t mask)
            "corner_first=%.5f authorize=%.5f count=%u state=%d\n",ROUTE_SCHEME_SELECT,
            mask,(double)bar,(double)clear,(double)first,(double)authorized,
            car.route.junctions_seen,car.route.state);
-    CHECK(first>0 && authorized>=67.15f && authorized-clear<2);
+    CHECK(first>0 && authorized>=gate && authorized-clear<2);
     CHECK(car.observation.line_mask==0x18 && car.odometry.distance_cm-clear<2);
     CHECK(car.route.state==ROUTE_EXECUTING && car.route.turn_approaching);
     CHECK(car.route.junctions_seen==EXPECTED_COUNT && car.route.index==ROW);

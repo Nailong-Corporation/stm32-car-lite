@@ -812,7 +812,8 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
      * a rolling corner keeps its arc speed instead. */
     if(f->route.state==ROUTE_CLEARING && route_current_action(&f->route)!=STRAIGHT)
         base_speed=fminf(base_speed,(route_uses_corner_arc(&f->route)||f->route.arc_just_exited)
-            ? CORNER_ARC_SPEED_CM_S : fminf(step.turn_speed,JUNCTION_EXIT_SPEED_CM_S));
+            ? fminf(step.turn_speed,WHEEL_TARGET_MAX_CM_S)
+            : fminf(step.turn_speed,JUNCTION_EXIT_SPEED_CM_S));
     if (f->route.state==ROUTE_CANDIDATE &&
         route_target_ready(&f->route,f->odometry.distance_cm,true))
         base_speed=fminf(base_speed,entry_speed_limit);
@@ -862,7 +863,9 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         if(!f->abnormal) {
             f->abnormal=true;f->abnormal_origin_cm=f->odometry.distance_cm;
         }
-        float cap=fminf(base_speed,fminf(step.turn_speed,JUNCTION_SETTLE_SPEED_CM_S));
+        float cap=f->route.state==ROUTE_EXECUTING
+            ? fminf(step.turn_speed,WHEEL_TARGET_MAX_CM_S)
+            : fminf(base_speed,step.turn_speed);
         float correction=HEADING_KP_CM_S_PER_RAD*
             (f->route.bar_hold_heading_rad-f->odometry.heading_rad)-
             JUNCTION_YAW_DAMPING*f->turn_yaw_rate_rad_s;
@@ -927,15 +930,15 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             f->state=LINE_TRACKING;
             outer_targets(f,base,correction,dt);
         } else {
-            /* 灰度不可用：按位姿线段方向保持，并用横偏把车拉回该线段
-             * （印刷图形遮线、窄线丢线的有界窗口内）。 */
-            float cross=f->route.pose_cross_cm;
-            float desired=f->route.pose_seg_heading_rad+atan2f(-cross,POSE_PURSUIT_LOOKAHEAD_CM);
-            float corr=HEADING_KP_CM_S_PER_RAD*atan2f(sinf(desired-f->odometry.heading_rad),
-                                                      cosf(desired-f->odometry.heading_rad));
-            /* 滚动转弯刚交出时差速仍在回落，按实测横摆角速度押制漂移。 */
-            if(f->route.arc_just_exited || f->route.state==ROUTE_CLEARING)
-                corr-=CORNER_ARC_EXIT_DAMPING*f->turn_yaw_rate_rad_s;
+            /* 灰度不可用：按本段航向保持直行（不用全局 waypoint 链的 pose_cross_cm，
+             * 避免长距离累积/门禁校准偏移在过电阻或短丢线时把车拉偏主线）。 */
+            float corr=HEADING_KP_CM_S_PER_RAD*atan2f(
+                sinf(f->route.pose_seg_heading_rad-f->odometry.heading_rad),
+                cosf(f->route.pose_seg_heading_rad-f->odometry.heading_rad));
+            /* 滚动转弯刚交出时差速仍在回落，按实测横摆角速度抑制漂移。 */
+            corr-=(f->route.arc_just_exited || f->route.state==ROUTE_CLEARING)
+                ?CORNER_ARC_EXIT_DAMPING*f->turn_yaw_rate_rad_s
+                :STRAIGHT_YAW_DAMPING*f->turn_yaw_rate_rad_s;
             float cap=.5f*fmaxf(base_speed,1.0f);
             corr=fmaxf(-cap,fminf(cap,corr));
             f->state=LINE_GAP_HOLD;
@@ -994,7 +997,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         /* 环岛速度由 route.c 的速度计划给出：顶点枢轴速度、直边速度（含到下一
          * 顶点的减速包络）。计划未写入时退回旧的固定 24/28 cm/s 上限。 */
         float outer=x->speed_cm_s>0.0f?x->speed_cm_s:
-            fminf(step.turn_speed,fminf(HEXAGON_SPEED_CM_S,JUNCTION_SETTLE_SPEED_CM_S));
+            fminf(step.turn_speed,WHEEL_TARGET_MAX_CM_S);
         float correction;
         if(f->route.turn_approaching) {
             pid_reset(&f->pid);
@@ -1021,9 +1024,26 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             outer_targets(f,outer,correction,dt);
         } else {
             pid_reset(&f->pid);
-            correction=HEADING_KP_CM_S_PER_RAD*(x->target_heading-f->odometry.heading_rad)-
-                JUNCTION_YAW_DAMPING*f->turn_yaw_rate_rad_s;
-            if(f->route.pose_mode) {
+            /* 2026-11-13（方案 1 实车）：出环最后 30° 枢轴以 0.06 rad 门限结束时
+             * 仍有约 0.2 rad/s 横摆；EXITING 若沿用 HEADING_KP(12)/阻尼 2.5，
+             * 车头会继续转到 π+0.28 rad（现场 3.418），24 cm 前伸杆横偏约 7 cm
+             * 离开主线，30 cm 内找不到出口线报 EXIT_LOST。出环保持段沿用环内
+             * 40/2.0 的枢轴增益先把横摆压住。 */
+            bool exiting=x->state==HEXAGON_EXITING;
+            float kp=exiting?HEXAGON_TURN_KP:HEADING_KP_CM_S_PER_RAD;
+            float kd=exiting?HEXAGON_TURN_DAMPING:JUNCTION_YAW_DAMPING;
+            correction=kp*(x->target_heading-f->odometry.heading_rad)-
+                kd*f->turn_yaw_rate_rad_s;
+            if(exiting && f->route.pose_valid) {
+                /* 出环横偏以“锚定 V0 + 出口航向”定义的主线量取，不能再用
+                 * pose_cross_cm：那是 waypoint 链（表内段距含手工门禁标定，
+                 * 环岛处比真实主线偏西约 15 cm），会把车进一步带离主线。 */
+                float wh=x->target_heading+f->route.start_heading_rad;
+                float dx=f->route.pose_axle_x_cm-x->vertex_x_cm;
+                float dy=f->route.pose_axle_y_cm-x->vertex_y_cm;
+                float cross=-dx*sinf(wh)+dy*cosf(wh);
+                correction-=JUNCTION_CROSS_KP*cross;
+            } else if(f->route.pose_mode) {
                 /* Inside-ring legs use the leg cross-track; the entry approach
                  * uses the incoming segment cross-track so a drifted approach
                  * lands on V0 instead of beside it. */
@@ -1041,12 +1061,9 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         float target=route_turn_target_rad(&f->route);
         float turn=direction*(f->odometry.heading_rad-f->route.entry_heading);
 
-        /* The front sensor can cross the exit line in a few control periods.
-         * Request the capture speed from the start of the turn: capping only
-         * after the first edge leaves the outer wheel moving too fast to
-         * follow the line when it reaches center. No reverse brake assumed. */
-        float outer=route_current_action(&f->route)==STRAIGHT ? step.turn_speed :
-            fminf(step.turn_speed,JUNCTION_SETTLE_SPEED_CM_S);
+        /* 外轮目标直接按路径表 turn_speed 执行（受 WHEEL_TARGET_MAX_CM_S 天花板保护），
+         * 不再用固定 settle 常量把高速转弯表值钳死。 */
+        float outer=fminf(step.turn_speed,WHEEL_TARGET_MAX_CM_S);
         float remaining=fabsf(target)-turn;
         float band=fminf(JUNCTION_SETTLE_BAND_RAD,.4f*fabsf(target));
         bool settling=route_current_action(&f->route)!=STRAIGHT && band>0 && remaining<=band;
@@ -1068,7 +1085,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                  * 对切线航向的误差做反馈（目标航向由圆弧几何给出，
                  * 所以是真正的路径跟随）。内轮不刹到 0。 */
                 pid_reset(&f->pid);
-                float axle=CORNER_ARC_SPEED_CM_S;
+                float axle=fminf(step.turn_speed,WHEEL_TARGET_MAX_CM_S);
                 float err=atan2f(sinf(f->route.arc_desired_heading_rad-f->odometry.heading_rad),
                                  cosf(f->route.arc_desired_heading_rad-f->odometry.heading_rad));
                 float differential=direction*f->route.arc_diff_cm_s+CORNER_ARC_HEADING_KP*err;
@@ -1134,7 +1151,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         /* Bounded new-graphic confirmation after a proven turn exit: freeze
          * position steering instead of starting the generic ambiguity timer. */
         f->state=LINE_JUNCTION;f->abnormal=false;pid_reset(&f->pid);
-        outer_targets(f,fminf(base_speed,JUNCTION_SETTLE_SPEED_CM_S),
+        outer_targets(f,fminf(base_speed,step.turn_speed),
             HEADING_KP_CM_S_PER_RAD*(f->route.line_exit_heading_rad-f->odometry.heading_rad),dt);
     } else if (f->route.state==ROUTE_CLEARING && route_current_action(&f->route)==STRAIGHT) {
         f->state=LINE_JUNCTION;

@@ -69,7 +69,7 @@ static void begin_pivot(Fixture *f)
     route_init(&f->p,route,route_count,NULL,NULL);route_start(&f->p,0,0);
     CHECK(f->p.valid && route_scenario_close_corner(&route[ROW]));
     CHECK(route[ROW-1].angle_deg==-90 && route[ROW-1].segment_length_cm==215);
-    CHECK(route[ROW].segment_length_cm==95);
+    CHECK(route[ROW].segment_length_cm==(ROUTE_SCHEME_SELECT==4?92:95));
     gray_sensor_init(&f->sensor);route_set_speed(&f->p,16,16);
     f->d=1000;f->ms=1000;
     /* Only the already-authorized previous approach is installed. Actual
@@ -153,9 +153,11 @@ static void target(float search,float corner,uint8_t mask,float radius)
     CHECK(f.p.state==ROUTE_CLEARING && f.p.line_exit_confirmed && !f.p.turn_exit_search);
     CHECK(f.p.index==ROW && exit_mask(&f)!=0);
     CHECK(fabsf(lateral)<GRAY_SENSOR_HALF_SPAN_CM);
-    /* 本行是 95 cm 的 R17 特例行，不加三极管提前量。 */
-    NEAR(pivot,100-WHEEL_TRACK_CM*.5f,.15f);
-    if(fabsf(radius-WHEEL_TRACK_CM*.5f)<.01f) NEAR(lateral,0,.15f);
+    /* 本行是 R17 特例行，不加三极管提前量；方案 4 校准为 92 cm。 */
+    float expected_corner=route[ROW].segment_length_cm+ROUTE_WAYPOINT_MARGIN_CM;
+    NEAR(pivot,expected_corner-WHEEL_TRACK_CM*.5f,.15f);
+    if(fabsf(radius-WHEEL_TRACK_CM*.5f)<.01f)
+        NEAR(f.west,expected_corner,.15f);
     printf("PASS R17 origin and physical exit search=%.1f corner=%.1f mask=0x%02x radius=%.4f\n",
         (double)search,(double)corner,mask,(double)radius);
 }

@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory(prefix='close_resistor_corner_') as temp:
         r'^#(?:if|elif)\s*\(ROUTE_SCHEME_SELECT\s*==\s*(\d+)\)', text, re.MULTILINE))
     schemes = (1, 4, 9) if '9' in table_schemes else (1, 4)
     expected_rows = len(table_schemes.intersection({'1', '4', '5', '8', '9'}))
-    pattern = (r'(^    \{[^\n]*,\s*95\.0f,\s*0\.0f,\s*)[^}\n]+'
+    pattern = (r'(^    \{[^\n]*,\s*(?:95\.0f|92\.0f),\s*0\.0f,\s*)[^}\n]+'
                r'(\}, /\* \d+: 顶边西至 \(275,0\)[^\n]*)')
     for approach in (9, 14, 19):
         modified, count = re.subn(pattern, lambda m: m[1] + str(approach) + '.0f' + m[2],

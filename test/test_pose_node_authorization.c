@@ -86,6 +86,21 @@ static void zero_distance_uses_count(void)
     clear_node(&p);node(&p);
     CHECK(p.state==ROUTE_EXECUTING && p.junctions_seen==2);
 }
+static void full_bar_without_center_history(void)
+{
+    /* 2026-11-13（方案 1 实车）：环岛出口后车体略偏，接近段只有偏边窄线，
+     * |position|<=2 的中心记忆始终没建立；段末整排横杠必须仍能授权本行动作，
+     * 否则会像现场一样直行出赛道（rejection=HISTORY）。 */
+    RouteStep s[]={{1,20,CUSTOM_TURN,50,-90,false,50,0,9},
+                   {1,20,STOP,50,0,false,40,0}};
+    RoutePlanner p;setup(&p,s);
+    for(unsigned i=0;i<120;++i) feed(&p,0x06,.2f); /* 偏边窄线 position=-4 */
+    CHECK(p.state==ROUTE_FOLLOW && p.junctions_seen==0);
+    CHECK(distance>=50.0f-ROUTE_GATE_LOOKAHEAD_CM);
+    for(unsigned i=0;i<4;++i) feed(&p,0xff,.06f);
+    CHECK(p.state==ROUTE_EXECUTING);
+    CHECK(!p.passing_junction && p.junctions_seen==1);
+}
 static void entry_speed_gate(void)
 {
     RouteStep s[]={{2,20,CUSTOM_TURN,50,90,false,50,0},
@@ -112,6 +127,7 @@ int main(void)
         distance_then_node(STRAIGHT,false);
         distance_then_node(STOP,false);
         zero_distance_uses_count();entry_speed_gate();
+        full_bar_without_center_history();
     }
     printf("PASS: distance AND confirmed grey node, pose and grey-only (%u checks)\n",checks);
     return 0;
