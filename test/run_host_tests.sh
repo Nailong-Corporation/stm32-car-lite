@@ -23,6 +23,8 @@ sh "$project_dir/test/run_status_led_tests.sh"
 # issue #9: “无新样本”不是 IMU 失效。DATA_RDY 单帧缺失/单次 I2C 失败保持 IMU；
 # 连续 N 帧 I2C 失败才降级，数据非法仍立即降级且不自动恢复。
 sh "$project_dir/test/run_imu_sample_stability_tests.sh"
+# 2026-11-15: INS circular-arc HEXAGON roundabout refactoring (R=32.5 cm, gray PID paused).
+sh "$project_dir/test/run_ins_hexagon_tests.sh"
 # issue #20: 解锁 JUNCTION_SETTLE_SPEED_CM_S=28 钳制，表内 turn_speed 与滚动转弯直接生效。
 sh "$project_dir/test/run_turn_speed_unlock_tests.sh"
 # Whole dashed-row fixed heading and the configurable Q4 approach, both polarities.
@@ -101,8 +103,8 @@ else
     echo "SKIP (strict-exit test_left_fail.c)"
 fi
 
-# HEXAGON is a pose-driven polygon now, so this block builds with pose navigation
-# ON (the other blocks stay on the legacy grey-only contract).
+# HEXAGON uses the INS R=32.5 cm constant-speed circular arc with gray PID paused, so
+# this block builds with pose navigation ON (other blocks keep their own flags).
 for invert in 0 1; do
     for imu in 0 1; do
         "${CC:-cc}" -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=1 \

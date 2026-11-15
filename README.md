@@ -15,6 +15,15 @@ STM32F103C8T6 + TB6612FNG + 八路 GPIO 数字灰度，C / STM32Cube HAL，HSI/2
 
 ## 1. 当前状态与边界
 
+**2026-11-15（`feat/INS-hexagon`：HEXAGON 惯导 `R = 32.5 cm` 匀速圆弧重构）**
+
+- **圆弧控制替代六边形折线**：入环确认后直行 `HEXAGON_ARC_APPROACH_CM = 30.0 cm`（表内第 9 列）到 `V0(345,165)` 切点，
+  按本行 `turn_speed` 匀速画半径 `HEXAGON_ARC_RADIUS_CM = 32.5 cm` 圆弧（方案 1/5/10 顺时针 `+360°`，
+  方案 2/6 逆时针 `-360°`），圆心以入口轮轴位姿与计划切线动态锚定（吸收前序累积漂移），
+  使用 INS（里程计 + IMU 航向，`HEADING_ENCODER` 降级按 `ODOMETRY_HEADING_SCALE` 匹配前馈与差速增益）。
+- **灰度策略**：`HEXAGON` 期间与 `pose_mode` 离口期暂停位置 PID 并由 `route_owns_gray_loss()` 接管，
+  无线（`0x00`）、全杠（`0xFF`）或分支/多区不触发丢线或歧义停车；出环下一行启用 `after_hexagon` 扩展丢线边界并放行 `>=4` 路目标确认。
+
 **2026-11-13 最新一轮（Q4 起转再延后 3 cm）**
 
 - **Q4 起转距离**：方案 1/4/8/9 共用 `TURN_Q4_STRAIGHT_CM = TURN_TRANSISTOR_STRAIGHT_CM + 4 = 18 cm`
@@ -42,7 +51,7 @@ STM32F103C8T6 + TB6612FNG + 八路 GPIO 数字灰度，C / STM32Cube HAL，HSI/2
 | `run_pose_clear_anchor_tests.sh`（`controller_row6`） | 既有红测，两极性失败 |
 | `run_q22_turn_origin_tests.sh` | 既有红测，4/6（夹具按旧枢轴点标定） |
 | `run_hexagon_entry_tests.sh` | 既有红测 |
-| 环岛（`HEXAGON`） | 方案 10（单独环岛）用户现场反馈通过；方案 4 不进环岛；方案 1/5/6 的整圈环岛待实车确认（方案 1 入口已改为段距 + 位姿锚点） |
+| 环岛（`HEXAGON`） | `feat/INS-hexagon` 已重构为 INS `R = 32.5 cm` 匀速圆弧方案（方案 1/2/5/6/10 主机回归通过；方案 4 不进环岛；实车待验证） |
 | IMU 运行期自恢复 | **未实现**：头文件声明了 `mpu6050_recovery_probe()`，`src/` 无实现 |
 | 反向制动 | 默认关闭（硬件未确认），`motor_stop()` 是 STBY 待机不是短刹 |
 | 滚动圆弧（`corner_arc_enabled`） | 代码在，表内目前全部 `false` |
@@ -59,12 +68,13 @@ git diff --check               # 空白检查
 ```
 
 - 主机套件使用 C11、`-Werror`、ASan/UBSan，覆盖两极性、三种控制模式、HAL 假件、真实 IMU 驱动与故障注入。
-  它**当前会在上表三个红测处中断**，不能宣称全绿；报告时给出中断点与已完成项。
-- 本轮实测：`pio run` SUCCESS（Flash 57616 B / RAM 11260 B）；
-  `sh test/run_host_tests.sh` 退出 1，停在 `run_q22_turn_origin_tests.sh`（`RESULT Q22 origin PASS=4 FAIL=2`）。
-  单独跑 `run_pose_clear_anchor_tests.sh` = `RESULT PASS=14 FAIL=2`（`test_controller_row6`）；
-  单独跑 `run_hexagon_entry_tests.sh` = abort（`test_hexagon_entry.c:49`）。
-- 定向脚本按改动选择（已接入聚合入口）：`run_turn_speed_unlock_tests.sh`、`run_dashed_hold_tests.sh`、
+  它**当前会在既有红测处中断**，不能宣称全绿；报告时给出中断点与已完成项。
+- 本轮实测（`feat/INS-hexagon`）：`pio run` SUCCESS（Flash 58000 B / RAM 11288 B）；
+  `sh test/run_ins_hexagon_tests.sh` 12 组全 PASS（`invert=0/1 × imu=0/1 × {test_hexagon(0.748), test_hexagon(1.0), test_ins_hexagon_schemes}`）；
+  `sh test/run_host_tests.sh` 跑过 `run_timing_guard_tests.sh`、`run_control_schedule_tests.sh`、
+  `run_status_led_tests.sh`、`run_imu_sample_stability_tests.sh` 与 `run_ins_hexagon_tests.sh` 后，
+  退出 1 并停在既有红测 `run_turn_speed_unlock_tests.sh`（`FAIL test_planner_entry_speed_limits:143`）。
+- 定向脚本按改动选择（已接入聚合入口）：`run_ins_hexagon_tests.sh`、`run_turn_speed_unlock_tests.sh`、`run_dashed_hold_tests.sh`、
   `run_scheme9_q4_approach_tests.sh`、`run_r17_turn_origin_tests.sh`、`run_close_resistor_corner_tests.sh`、
   `run_transistor_corner_origin_tests.sh`、`run_q16_pivot_center_tests.sh`、`run_r25_wide_exit_tests.sh`、
   `run_transverse_bar_hold_tests.sh`、`run_passing_corner_handoff_tests.sh`、`run_bottom_right_turn_tests.sh`、
@@ -249,7 +259,7 @@ right_pwm = base_pwm - correction_pwm
 | 短段（`≤100 cm`） | `ROUTE_SHORT_SPEED_CM_S = 60` |
 | 长段 | 表内 `cruise_speed`（方案 4：80 / 120 / 160） |
 | 弯前包络 | `base ≤ sqrt(v_entry² + 2·115·d)`，末 4 cm 硬压到入口速度 |
-| 入弯上限 / 转弯外轮 / 滚动圆弧 / 环岛枢轴 | 表内 `turn_speed`（已解除 28/45 cm/s 固定钳制，受 `WHEEL_TARGET_MAX_CM_S` 保护） |
+| 入弯上限 / 转弯外轮 / 滚动圆弧 / 环岛圆弧轴速 | 表内 `turn_speed`（已解除 28/45 cm/s 固定钳制，受 `WHEEL_TARGET_MAX_CM_S` 保护） |
 | 出弯 CLEARING | 非圆弧 `min(turn_speed, JUNCTION_EXIT_SPEED_CM_S = 20)`；滚动圆弧保持 `turn_speed` |
 | 通过型节点 | `COMPONENT_RECOVERY_SPEED_CM_S = 60` |
 | 满速 / 前馈 | 190 cm/s、`255/190` |
@@ -328,10 +338,11 @@ SysTick 只做 1 ms 计数 + 置标志，判定与相位在控制循环 `status_
 
 手改单行段距会**平移其后所有 waypoint**（链式累加），弯前包络 / 圆弧 / 环岛校验都读这条链。
 
-**HEXAGON 入环**：直行段按本行剩余段距 `segment_length_cm + 5 − (d − origin)` 到点（授权门禁已保证
-剩余 ≤32.85 cm）；`ENTERING→FOLLOWING` 枢轴点再用“当前轴位姿 + `entry_lead`”把固定六边形平移过来
-（只平移不旋转），枢轴目标相对本行计划航向。整圈累计的几十 cm 位姿误差由这个锚点吸收，
-不再要求绝对 V0；`segment_length_cm == 0` 的旧表才退回固定 V0 的位姿距离。
+**HEXAGON INS 匀速圆弧**：确认入环口并过实测轮速门禁后，在 `HEXAGON_ENTERING` 按本行 `turn_approach_cm`
+（`HEXAGON_ARC_APPROACH_CM = 30.0 cm`；旧无距离旧表才退回固定 `V0` 位姿距离）直走到 `V0` 切点；
+`ENTERING→FOLLOWING` 用当前轮轴位姿与本行计划航向动态锚定 `R = 32.5 cm` 圆心（吸收整圈累积漂移），
+按 `turn_speed` 匀速走完 `±360°` 圆弧并交棒 `ROUTE_CLEARING`；期间暂停灰度位置 PID 并免疫无线/歧义/分支，
+紧随其后的下一行扩展 `after_hexagon` 失线窗口。详见 [`docs/hexagon.md`](docs/hexagon.md)。
 
 ---
 
@@ -340,7 +351,7 @@ SysTick 只做 1 ms 计数 + 置标志，判定与相位在控制循环 `status_
 | 位置 | 常量 / 字段 | 漏改后果 |
 |---|---|---|
 | `motion_config.h` | `ROUTE_START_X_CM/Y_CM/HEADING_RAD` | 原点/首段朝向错，整链平移或旋转 |
-| 同上 | `HEXAGON_CENTER_X/Y_CM`、`HEXAGON_SIDE_CM`、`HEXAGON_ENTRY/TURN_RAD` | 环岛写死正六边形与固定进出口顶点 |
+| 同上 | `HEXAGON_ARC_RADIUS_CM`、`HEXAGON_ARC_APPROACH_CM`、`HEXAGON_CENTER_X/Y_CM`、`HEXAGON_SIDE_CM` | 环岛圆弧半径/入环接近距或参考几何与赛道不符 |
 | 同上 | `CORNER_ARC_RADIUS_CM` | 所有 90° 弯共用同一滚动半径 |
 | 同上 | `ROUTE_MAX_STEPS` | 超限直接判表非法 |
 | 同上 | `WHEEL_TRACK_CM` / `COUNTS_PER_WHEEL_REV` / `ODOMETRY_*` | 里程、速度、转角、枢轴中心全偏 |

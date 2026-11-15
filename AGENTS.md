@@ -103,7 +103,7 @@
 | 长段 | 表内 `cruise_speed`（方案 4 = 80/120/160） |
 | 弯前包络 | `base ≤ sqrt(v_entry² + 2·a_safe·d)`，末 `BRAKING_ENVELOPE_MARGIN_CM = 4` 硬压到入口速度 |
 | `a_safe` | `BRAKING_SAFE_DECEL_CM_S2 = 115`（9 组滑行标定取 0.8×min） |
-| 入口速度上限 / 转弯外轮 / 横线保持 / 环岛枢轴 | 表内 `turn_speed`（≤ `WHEEL_TARGET_MAX_CM_S`，已解除 28 cm/s 钳制）；实测轮速超限 → `ROUTE_BRAKING`（双轮 0） |
+| 入口速度上限 / 转弯外轮 / 横线保持 / 环岛圆弧轴速 | 表内 `turn_speed`（≤ `WHEEL_TARGET_MAX_CM_S`，已解除 28 cm/s 钳制）；实测轮速超限 → `ROUTE_BRAKING`（双轮 0） |
 | 入口 BRAKING 界限 | `2000 ms` / `24 cm` / 航向变化超限 → 转 `RECOVERING`（**不是**无线起转） |
 | 出弯 CLEARING | 非圆弧 `min(turn_speed, JUNCTION_EXIT_SPEED_CM_S = 20)`（滚动圆弧保持 `turn_speed`），完成离口去重才恢复下一段 |
 | 通过型节点 | `COMPONENT_RECOVERY_SPEED_CM_S = 60` |
@@ -216,12 +216,15 @@
   不得与 8/10 的环岛测试锚点混用**；照别人的方案换表时必须同时核对起点与航向，否则 waypoint 链整体错位。
 - 表行上限 `ROUTE_MAX_STEPS = 64`，超限在 `route_init` 直接判 `ROUTE_FAILED/INVALID`。
 - 手改单行段距会**平移其后所有 waypoint**（链式累加），弯前包络/圆弧/环岛校验都读这条链。
-- **HEXAGON 入环不依赖绝对 V0**（2026-11-13，方案 1 整圈 vs 方案 10 单独环岛）：
-  入环直行按本行 `segment_length_cm + 5 − (d − origin)` 的剩余段距到点（门禁已保证
-  授权时剩余 ≤32.85 cm）；`ENTERING→FOLLOWING` 枢轴点用“当前轴位姿 + `entry_lead`”
-  把固定六边形平移过来（只平移不旋转），枢轴目标相对本行计划航向；`segment_length_cm==0`
-  的旧表才退回固定 V0 的位姿距离。整圈 1000+ cm 的位姿误差由锚点吸收，
-  不要再把方案 1 的环岛失败归因于全局环岛几何。
+- **HEXAGON 采用 `R = 32.5 cm` INS 匀速圆弧绕环（2026-11-15）**：
+  入口节点确认并过实测轮速门禁后，在 `HEXAGON_ENTERING` 按本行 `turn_approach_cm`
+  （`HEXAGON_ARC_APPROACH_CM = 30.0 cm`；仅 `segment_length_cm==0 && turn_approach_cm==0`
+  的旧表退回固定 `V0` 位姿距离）直行到 `V0` 切点；`ENTERING→FOLLOWING` 用当前轮轴位姿与
+  相对 `entry_heading` 解缠绕的计划航向 `hbase` 动态锚定圆心（吸收整圈累积漂移），
+  按 `turn_speed` 匀速执行 `R = 32.5 cm` 顺/逆时针圆弧（方案 1/5/10 `+360°`、方案 2/6 `-360°`）
+  至满足转角/弧长/圆心角条件，交棒 `ROUTE_CLEARING`（仅 `!pose_mode` 旧夹具保留 `HEXAGON_EXITING`）。
+  `HEXAGON` 期间与 `pose_mode` 离口期暂停灰度位置 PID，`route_owns_gray_loss()` 免疫无线/全杠/分支；
+  紧随其后的下一行启用 `after_hexagon` 扩展失线边界并允许 `>=4` 路目标在达段距后放行中心历史。
 
 ### 表内实车标定值（改前先看注释）
 
@@ -237,7 +240,7 @@
 | 位置 | 常量/字段 | 漏改后果 |
 |---|---|---|
 | `motion_config.h` | `ROUTE_START_X_CM/Y_CM/HEADING_RAD` | 原点/首段朝向写死，整链平移或旋转 |
-| 同上 | `HEXAGON_CENTER_X/Y_CM`、`HEXAGON_SIDE_CM`、`HEXAGON_ENTRY/TURN_RAD` | 环岛是固定正六边形、固定进出口顶点 |
+| 同上 | `HEXAGON_ARC_RADIUS_CM`、`HEXAGON_ARC_APPROACH_CM`、`HEXAGON_CENTER_X/Y_CM`、`HEXAGON_SIDE_CM` | 环岛圆弧半径/入环接近距或参考几何与赛道不符 |
 | 同上 | `CORNER_ARC_RADIUS_CM` | 所有 90° 弯共用同一滚动半径 |
 | 同上 | `ROUTE_MAX_STEPS` | 超限直接判表非法（已改为显式报错） |
 | `route_table.c` | `junction_count` / `segment_length_cm` / `turn_approach_cm` | 转早/转晚；`-5 cm` 约定下几何 ≤5 会写成 0、退化成“只按计数” |
@@ -265,13 +268,11 @@ pio run                        # 交叉构建（唯一环境）
 git diff --check               # 空白检查
 ```
 
-- 主机套件当前**先停在 `run_scheme9_q4_approach_tests.sh`**（`FAIL setup:42: route_count==17`）：
-  方案 9 首行（215 cm）在当前表里被注释掉，`route_count=16`，夹具按 17 项写死。
-  恢复该行后该脚本与 `run_scheme9_start_tests.sh` 均 PASS（已验证）。
-  之后还有 `run_q22_turn_origin_tests.sh`、`run_pose_clear_anchor_tests.sh`、`run_hexagon_entry_tests.sh`
-  三个既有红测；**不能宣称全绿**。报结果时给出中断点与已完成项。
+- 主机套件当前**先停在 `run_turn_speed_unlock_tests.sh`**（`FAIL test_planner_entry_speed_limits:143`；
+  之后尚有 `run_scheme9_q4_approach_tests.sh`、`run_q22_turn_origin_tests.sh`、`run_pose_clear_anchor_tests.sh`、
+  `run_hexagon_entry_tests.sh` 等既有红测）；**不能宣称全绿**。报结果时给出中断点与已完成项。
 - 定向脚本（按改动选择，均已接入 `run_host_tests.sh`，除注明外）：
-  `run_dashed_hold_tests.sh`、`run_scheme9_q4_approach_tests.sh`、`run_scheme9_start_tests.sh`、
+  `run_ins_hexagon_tests.sh`、`run_dashed_hold_tests.sh`、`run_scheme9_q4_approach_tests.sh`、`run_scheme9_start_tests.sh`、
   `run_r17_turn_origin_tests.sh`、`run_close_resistor_corner_tests.sh`、
   `run_transistor_corner_origin_tests.sh`、`run_q16_pivot_center_tests.sh`、`run_q22_turn_origin_tests.sh`（红）、
   `run_r25_wide_exit_tests.sh`、`run_transverse_bar_hold_tests.sh`、`run_passing_corner_handoff_tests.sh`、

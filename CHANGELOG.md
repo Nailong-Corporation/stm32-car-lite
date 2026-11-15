@@ -6,6 +6,35 @@
 
 ---
 
+## 2026-11-15
+
+### INS `R = 32.5 cm` 匀速圆弧重构 `HEXAGON` 环岛通行（`feat/INS-hexagon`）
+- 目标与几何：将 `HEXAGON` 由六边形多边折线+沿环灰度巡线重构为基于惯导（里程计 + IMU 航向，兼容编码器降级）的
+  `HEXAGON_ARC_RADIUS_CM = 32.5f` 匀速圆弧方案；从北向南（方案 1/5/10，`Q13(345,110) -> V0(345,165)`）
+  及逆时针镜像（方案 2/6，`+360°` CW / `-360°` CCW）入环切点起绕圆一周回到 `x = 345` 出环切线。
+- 固件改动：
+  - [`include/motion_config.h`](include/motion_config.h)：新增 `HEXAGON_ARC_RADIUS_CM (32.5f)`、`HEXAGON_ARC_APPROACH_CM (30.0f)`、
+    `HEXAGON_ARC_HEADING_KP (24.0f)`、`HEXAGON_ARC_RADIAL_KP (0.04f)`、`HEXAGON_ARC_RADIAL_MAX_RAD (0.25f)`、
+    `HEXAGON_ARC_YAW_DAMPING (1.5f)`、`HEXAGON_ARC_EXIT_TOL_RAD (0.05f)`、`HEXAGON_ARC_MIN_PROGRESS_RATIO (0.75f)`。
+  - [`include/route.h`](include/route.h) 与 [`src/route.c`](src/route.c)：扩展 `HexagonNavigation` 圆心与圆心角跟踪字段；
+    `hexagon_update()` 在 `ENTERING` 直行 `turn_approach_cm` 到 `V0` 后，以实测轮轴位姿及相对 `entry_heading` 解缠绕的
+    计划切线 `hbase` 动态锚定圆心，执行径向闭环修正直至转角/弧长/圆心角全部达标后进入 `ROUTE_CLEARING`
+    （保留 `!pose_mode` `HEXAGON_EXITING` 兼容）；前段枢轴交接补充 `adjacent_close_or_hexagon()`，
+    出环后一行在达段距门禁后放行 `>=4` 路目标历史并清除横移锁存。
+  - [`src/line_follow.c`](src/line_follow.c)：`HEXAGON` 与 `pose_mode` 离口期间复位/暂停灰度位置 PID 并通过
+    `route_owns_gray_loss()` 免疫无线（`0x00`）/多区全杠（`0xFF`/`0x66`/`0x99`）/分支伪交叉（`R14`、`~287°`）；
+    对称混合 `left/right = axle ± diff`（`axle` 跟踪 `turn_speed`），`HEADING_ENCODER` 降级按 `ODOMETRY_HEADING_SCALE`
+    缩放前馈与纠偏增益以匹配 [`src/odometry.c`](src/odometry.c)；紧跟 `HEXAGON` 的下一行扩展 `after_hexagon` 有界失线窗口。
+  - [`src/route_table.c`](src/route_table.c)：更新方案 1/2/5/6/10 的 `HEXAGON` 行第 9 列 `turn_approach_cm = HEXAGON_ARC_APPROACH_CM` 与注释，未改其它行、其它方案或生成脚本。
+- 文档与验证：重写 [`docs/hexagon.md`](docs/hexagon.md) 并同步 `README.md` / `AGENTS.md`；
+  新增 [`test/test_hexagon.c`](test/test_hexagon.c)、[`test/test_ins_hexagon_schemes.c`](test/test_ins_hexagon_schemes.c)
+  与 [`test/run_ins_hexagon_tests.sh`](test/run_ins_hexagon_tests.sh)（已接入 `test/run_host_tests.sh`）。
+  `sh test/run_ins_hexagon_tests.sh` 12 组 ASan/UBSan 全 PASS，`pio run` SUCCESS（Flash 58000 B / RAM 11288 B）；
+  `sh test/run_host_tests.sh` 跑过前 5 项（含 `run_ins_hexagon_tests.sh`）后停在既有红测 `run_turn_speed_unlock_tests.sh:143`；
+  无任何硬件烧录、DAP 操作或电机实车测试。
+
+---
+
 ## 2026-11-14
 
 ### 解锁转弯轮速限制：路径表 `turn_speed` 与滚动转弯速度直接生效（Issue #20）

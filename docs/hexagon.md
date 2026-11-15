@@ -1,103 +1,116 @@
-# HEXAGON 六边形环岛
+# HEXAGON 六边形环岛（INS 匀速圆弧方案）
 
-2026-11-03：源码与主机逻辑实现完成，未烧录、未读取或操作硬件。当前实际路径表保留。
-那一次的进度与验证流水已并入 [`CHANGELOG.md`](../CHANGELOG.md)（2026-11-03 条目），原 `hexagon-progress.md`
-与两份旧构建日志已删除（内存数字属当时的构建，不代表现在）。
+> **本文件描述当前（2026-11-15，`feat/INS-hexagon`）已实现的惯导圆弧绕环方案，参数以源码为准。**
+> 历史多边形折线/灰度沿环实现已归档至 [`CHANGELOG.md`](../CHANGELOG.md)；当前全工程生效规则见 [`AGENTS.md`](../AGENTS.md)。
 
-> **本文件是 HEXAGON 的设计说明，数值以源码为准。** 2026-11-04 的两条引用已随证据归档删除，
-> 结论归档在 [`CHANGELOG.md`](../CHANGELOG.md)。当前生效规则见 [`AGENTS.md`](../AGENTS.md)。
->
-> 注意：`RouteStep` 现在是 **9 列**（末列 `turn_approach_cm`，HEXAGON 不用它，填 0）。
-> 下方示例表仍是 7 列旧写法，仅作字段语义对照，**不能直接编译进当前固件**。
+---
 
-## 路径调用
+## 1. 路径调用与路径表配置
 
-> 2026-11-11：HEXAGON 的环岛几何是绝对坐标（中心 (310,165)、右顶点 (345,165)），位姿原点必须与物理位置一致。
-> 方案 8（环岛单独测试）已通过 `route_scenario_start_pose()` 把起跑锚点改为 **(345,110) 朝南**；烧录后须把车放在
-> 环岛北侧 x=345、y≈110 再 START。若仍用生产起点 P(0,110) 朝北，车与右顶点相距约 380 cm，入环直行 35 cm 后
-> 必然 `ENTRY_SPEED`，表现为“不进入环岛”。详见 `evidence/2026-11-11-ring-scheme8-entry/`。
+`RouteStep` 为 9 列，仅在 `ENCODER_CONTROL_ENABLED=1` 与 `PRESET_ROUTE_ENABLED=1` 下执行：
 
-字段为 `{路口数, 转弯速度, 动作, 巡航速度, 角度, 圆弧开关, 总段长度, 短连接, 转弯直走}`；HEXAGON 不用后两列，均填 0。
-仅在 `ENCODER_CONTROL_ENABLED=1` 和 `PRESET_ROUTE_ENABLED=1` 下执行。
+```c
+{junction_count, turn_speed, action, cruise_speed, angle_deg,
+ corner_arc_enabled, segment_length_cm, short_link_cm, turn_approach_cm}
+```
 
-| 顺序 | RouteStep 字段 | 示例值与含义 |
+| 顺序 | RouteStep 字段 | 说明（INS 匀速圆弧模式） |
 | --- | --- | --- |
-| 1 | `junction_count` | `1`：离口后第一个确认路口入环 |
-| 2 | `turn_speed` | `12.0f`：入口及动作轮速表内上限，cm/s |
+| 1 | `junction_count` | `1`：上一段离口后在入环前确认的第一个目标节点（如方案 1/5/10 的 `V0(345,165)` 分岔口） |
+| 2 | `turn_speed` | 圆弧期望轴速与入环上限（cm/s，直接受 `WHEEL_TARGET_MAX_CM_S` 保护，如方案 10 为 `28.0f`、方案 1 为 `50.0f`、方案 5 为 `64.0f`） |
 | 3 | `action` | `HEXAGON` |
-| 4 | `cruise_speed` | `40`：路段巡航目标，cm/s |
-| 5 | `angle_deg` | `-300.0f`：左绕最小净航向变化，度 |
-| 6 | `corner_arc_enabled` | `false`：HEXAGON 不使用普通90°圆弧 |
-| 7 | `segment_length_cm` | `0.0f`：未知总段长度，不启用距离规划 |
+| 4 | `cruise_speed` | 入环直行接近段的巡航上限（cm/s，须 ≥ `turn_speed`） |
+| 5 | `angle_deg` | 绕环净转角（度，右正左负，合法绝对值 `60~720`，不做取模；顺时针整圈为 `+360.0f`，逆时针为 `-360.0f`） |
+| 6 | `corner_arc_enabled` | 必须为 `false`（HEXAGON 使用独立 INS 圆弧控制器，禁止复用 90° `corner_arc`） |
+| 7 | `segment_length_cm` | 入环起点/上一角点到入环确认点的总段长 − 5 cm（如 `Q13(345,110) -> V0(345,165)` 几何 55 cm，表写 `50.0f`；`0.0f` 仅兼容旧位姿触发） |
+| 8 | `short_link_cm` | `0.0f`（HEXAGON 不走 `short_link` 投影分支） |
+| 9 | `turn_approach_cm` | 确认入环节点后直走到 `V0` 圆弧切点的轮轴推进距离（cm）；表内统一填 `HEXAGON_ARC_APPROACH_CM`（`30.0f` = 24 cm 探头前伸 + 约 6 cm 分岔前导） |
+
+典型调用示例（方案 10 单独环岛测试，锚点 `(345,110)` 朝南）：
 
 ```c
 #include "route.h"
-/* 示例，按实际赛道选择；没有替换 src/route_table.c 中的用户表。
- * 9 列写法：HEXAGON 不用 short_link_cm / turn_approach_cm，均填 0。 */
+
 const RouteStep example[] = {
-    {1, 12.0f, HEXAGON, 40, -300.0f, false, 0.0f, 0.0f, 0.0f},
-    {1, 12.0f, STOP,    40,    0.0f, false, 0.0f, 0.0f, 0.0f},
+    {1, 28.0f, HEXAGON, 160,  360.0f, false, 50.0f, 0.0f, HEXAGON_ARC_APPROACH_CM},
+    {1, 28.0f, STOP,    160,    0.0f, false, 50.0f, 0.0f, 0.0f},
 };
-/* 顺时针绕行：把 -300.0f 改成 +300.0f。 */
 ```
 
-`junction_count=1` 表示上次动作离口后确认的第一个真实路口为入环口；入环前经过的非目标路口仍只计一次并直行。环内分支不增加路径路口计数。正常出环并完成公共离口去重后，才推进到下一项。
+当前 [`src/route_table.c`](../src/route_table.c) 中的 `HEXAGON` 行：
+- **顺时针（北→南经过 `V0(345,165)`）**：方案 1（`turn_speed = 50.0f`, `+360°`）、方案 5（`64.0f`, `+360°`）、方案 10（`28.0f`, `+360°`）。
+- **逆时针（南→北经过 `V0(345,165)`）**：方案 2（`28.0f`, `-360°`）、方案 6（`28.0f`, `-360°`）。
+- **相邻段交接**：前一行角点（方案 1/5 第 9 行、方案 2/6 第 17 行）在 `pose_mode` 下通过 `adjacent_close_or_hexagon()` 把下一段 `HEXAGON` 的原点回退到前一转弯的几何出口轴基准；`route_init()` 仍要求 `turn_speed <= cruise_speed`、`!corner_arc_enabled` 与末项 `STOP`。
 
-`angle_deg` 为动作真正开始（必要的入口降速之后）起，沿配置方向的**最小净累计航向变化**，右正左负，合法绝对值 60～720°。它包含入环引导的转角，不是六边形顶点数，不是必须精确转到的目标终点，不做 ±180°/360°取模，也不累计左右抖动的绝对值。例子 -300° 只解锁左绕净转角达到300°之后的新出口检测；不保证该角度就是实际赛道正确出口。HEXAGON 必须 `corner_arc_enabled=false`。总段长度0禁用距离规划；非零仍需要现有实测制动标定门禁。最后一项仍必须STOP；当前 `ROUTE_REPEAT_COUNT=0` 的循环语义保持。
+---
 
-## 状态与控制
+## 2. 几何模型与动态圆心锚定
 
-外层处于 `ROUTE_EXECUTING`，独立子状态见 `RoutePlanner.hexagon`。
+- 赛道六边形参考边长 `HEXAGON_SIDE_CM = 35.0f`，右顶点 `V0(345, 165)`，小车轮距 `WHEEL_TRACK_CM = 14.0f`，前探头前伸 `GRAY_FORWARD_OFFSET_CM = 24.0f`。
+- 圆弧半径常量 `HEXAGON_ARC_RADIUS_CM = 32.5f`：
+  - 从 `x = 345` 切线进入 `V0(345, 165)` 后向内法线偏移 `R = 32.5 cm`，名义圆心为 `(312.5, 165.0)`，最西端切到 `x = 280.0 cm`，顺时针/逆时针对称闭环回到 `x = 345` 出环切线。
+- **动态锚定（吸收前置整圈累积误差）**：
+  - 进入 `HEXAGON_FOLLOWING` 瞬间，基准切线航向 `hbase` 取相对 `entry_heading` 解缠绕后的本行计划航向 `pose_seg_heading_rad`（`!pose_cross_valid` 时回退到 `entry_heading`），避免上一段枢轴微偏角使整个圆歪斜。
+  - 若 `pose_valid` 成立，以当前实测轮轴位置 `(axle_x, axle_y)` 和入环切线世界角 `wh0 = hbase + start_heading_rad` 的内法线方向 `nx = -dir * sin(wh0)`、`ny = dir * cos(wh0)` 直接锚定圆心 `(center_x_cm, center_y_cm) = (axle_x + R * nx, axle_y + R * ny)`，而非死等全局 `(345,165)` 绝对坐标。
+  - 当旧表 `segment_length_cm <= 0 && turn_approach_cm <= 0 && pose_valid` 时，保留向 `(HEXAGON_CENTER_X_CM + HEXAGON_SIDE_CM, HEXAGON_CENTER_Y_CM)` 到点（`<= 1.0f cm`）的兼容路径。
+
+---
+
+## 3. 状态机与控制律
+
+外层处于 `ROUTE_EXECUTING`，子状态由 [`hexagon_update()`](../src/route.c) 推进：
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ENTERING: 真实目标路口确认且实测速度合格
-    ENTERING --> FOLLOWING: 配置方向转角至少0.35rad且连续3帧窄线
-    FOLLOWING --> FOLLOWING: 可靠单线位置PID及轮速闭环
-    FOLLOWING --> EXIT_CANDIDATE: 到角后的稳定中心走廊加新反侧分支
-    EXIT_CANDIDATE --> FOLLOWING: 分支证据中断
-    EXIT_CANDIDATE --> EXITING: 强3帧0.1cm或弱4帧0.15cm
-    EXITING --> DONE: 到角且中心窄线3帧并持续100ms前进0.5cm
-    DONE --> CLEARING: 公共低速位置巡线与离口去重
-    CLEARING --> NEXT: 连续窄线50ms及2cm等公共门禁
-    ENTERING --> STOPPED: 入环时距或失线超限
-    FOLLOWING --> STOPPED: 总时距或失线超限
-    EXIT_CANDIDATE --> STOPPED: 候选超时或安全故障
-    EXITING --> STOPPED: 出环时距或失线超限
+    [*] --> HEXAGON_ENTERING: 入口节点确认且实测轮速 <= turn_speed
+    HEXAGON_ENTERING --> HEXAGON_FOLLOWING: 推进达到 turn_approach_cm (30 cm) 到达 V0 切点
+    HEXAGON_FOLLOWING --> HEXAGON_DONE: pose_mode 下净转角/弧长/圆心角均达 target_rad (360°)
+    HEXAGON_DONE --> ROUTE_CLEARING: 锁定 line_exit_heading_rad 与 arc_just_exited，按退出切线行驶 ROUTE_CLEAR_POSE_CM (2 cm)
+    HEXAGON_FOLLOWING --> HEXAGON_EXITING: 仅 !pose_mode 旧夹具回退，转角达标后等待连续窄线退出
+    HEXAGON_EXITING --> HEXAGON_DONE: 居中窄线 >= 3 帧且持续 100 ms / 0.5 cm
+    HEXAGON_ENTERING --> ROUTE_FAILED: 接近超过 HEXAGON_ENTRY_APPROACH_MAX_CM (+5 cm) 或总时距超时
+    HEXAGON_FOLLOWING --> ROUTE_FAILED: 总时距/错向/过转超限
 ```
 
-入环/分支选择采用配置方向的低速引导；环上可靠单一区域至多3路目标线使用位置PID，并带当前航向源的角速度阻尼。具体地，`hexagon_update()` 连续3帧窄线设置 `use_line=true`，控制器使用 `pid_update(obs.position,dt,...)`；正常 FOLLOWING 不叠加持续的同向固定转弯量。仅入环，或 FOLLOWING 的非零异常观测且窄线连续证据清零时使用方向引导；完全无线及出口候选采用保持航向，均受时距边界限制。分支歧义时冻结位置PID，不把多区域的平均位置当成有效线；已确认出口分支采用切线航向保持，待连续窄线恢复后由位置PID接管。双轮速度目标非负，动作外轮目标不超过 `min(turn_speed, HEXAGON_SPEED_CM_S, JUNCTION_SETTLE_SPEED_CM_S)`，当前不超过16 cm/s。目标限速不等于实测轮速已达到。
+控制器实现见 [`src/line_follow.c`](../src/line_follow.c)：
 
-出口检测要求到角后先观察到稳定居中窄线，再出现绕行反侧的唯一分支（右绕看左分支，左绕看右分支）。中心历史仍受250 ms/1.5 cm约束。到角前已在视野内的分支不能延续至到角后直接获准。强中心分支3帧/0.1 cm，边缘或分离弱证据4帧/0.15 cm，候选最长100 ms；双侧/三区域、单帧、无前进均不能直接确认出口。到角但持续单线不判成功；出口中心证据中断清零，退出确认期间仍须满足完整配置角度，不使用普通转弯95%豁免。
+1. **匀速轴速**：`axle` 经 `next_base()` 跟踪 `min(WHEEL_TARGET_MAX_CM_S, step.turn_speed)`，左右对称分配为 `left = axle + diff`、`right = axle - diff`（非负且上限受 `WHEEL_TARGET_MAX_CM_S` 保护，`diff` 限幅在 `±0.9 * axle`）。
+2. **航向 + 径向双环导引**：
+   - 前馈角速度 `omega_ref = dir * (axle / R)`，对应轮速半差前馈 `ff = dir * axle * (WHEEL_TRACK_CM / (2 * R))`。
+   - 外环径向修正：`radius_err_cm = r - R`，计算径向航向微调 `radial_trim = clamp(HEXAGON_ARC_RADIAL_KP * radius_err_cm, ±max_trim)`（末段 `target_rad - phi < 0.35 rad` 时上限收紧到 `0.10 rad`，`< 0.25 rad` 时线性衰减归零以平滑对齐出环切线），切线目标角 `target_heading = hbase + dir * (min(target_rad, phi) + radial_trim)`。
+   - 差分混合：`diff = (ff + HEXAGON_ARC_HEADING_KP * err - HEXAGON_ARC_YAW_DAMPING * (turn_yaw_rate_rad_s - omega_ref)) / yaw_scale`，其中 `HEADING_IMU` 时 `yaw_scale = 1.0f`，降级/无 IMU 使用 `HEADING_ENCODER` 时 `yaw_scale = ODOMETRY_HEADING_SCALE`（与 [`odometry_update_with_heading()`](../src/odometry.c) 的编码器航向比例匹配，避免稳态外扩滞后）。
+3. **完成与出环交接（`pose_mode`）**：
+   - 同时满足三项条件：解缠绕航向净进度 `yaw_progress >= target_rad - HEXAGON_ARC_EXIT_TOL_RAD(0.05)`、弧长进度 `s_arc >= HEXAGON_ARC_MIN_PROGRESS_RATIO(0.75) * R * target_rad`、圆心角进度 `arc_progress_rad >= target_rad - 0.35f`。
+   - 完成后立即置 `HEXAGON_DONE`，设 `line_exit_heading_rad = hbase + dir * target_rad`、`arc_just_exited = true` 并进入 `ROUTE_CLEARING`，行驶 `ROUTE_CLEAR_POSE_CM(2.0 cm)` 后按本行期望航向切回下一段 `ROUTE_FOLLOW`。
 
-拓扑假设：入口选择角度符号对应的环支路；环上存在可循迹单线；出口是当前切线的直行延续，并出现绕行反侧分支。用户图中“右侧顶点接上下直线”仅描述全局接线位置，不能据此确认入环方向或出口在探头下的相对分支侧；只有到达右侧出口时外接线满足上述切线延续和反侧分支、且到角后还有中心走廊供建立新出口资格，当前策略才适用。未重新取得或验证赛道图尺寸、连接角与逐帧数据，300°只是调用示例。软件不识别六条边或六边形几何形状。实际出口若不是该拓扑，应调整分支/引导策略。矩形图形可能产生相同证据，主机合成测试不能证明其可区分性。
+---
 
-## 有界保护
+## 4. 灰度传感器策略（全程暂停 PID 且免疫丢线/歧义）
 
-| 范围 | 当前初值 |
+- **`HEXAGON` 期间暂停灰度 PID**：进入 `ROUTE_EXECUTING`（`step.action == HEXAGON` 且非通过型路口）以及 `pose_mode` 下的 `HEXAGON` `ROUTE_CLEARING` 阶段，[`src/line_follow.c`](../src/line_follow.c) 对接管阶段调用 `pid_reset(&f->pid)`，持续置 `have_reliable = true`、`abnormal = false` 并刷新 `last_reliable_ms`。
+- **免疫全黑/无线/歧义/伪交叉**：[`route_owns_gray_loss()`](../src/route.c) 在 `HEXAGON` 执行期与 `pose_mode` `HEXAGON` 离口期返回 `true`，`0x00` 丢线、`0xFF`/`0x66`/`0x99` 多区歧义、`0x01`/`0x80` 边缘扫线、过 `R14` 印刷图形以及约 `287°` 处重新扫过 `x = 345` 主线的伪路口均不会触发 `LINE_STOP_LOST`、不会写入 `junctions_seen`、也不会提前退出圆弧。
+- **出环后衔接保护**：
+  - `HEXAGON` 后紧跟的直行段（如第 11 行到 `(345,220)` 或第 19 行到 `Q13`）启用 `after_hexagon` 有界失线窗口扩展（允许至少覆盖 `row_len + ROUTE_WAYPOINT_MARGIN_CM + 10.0f` cm 与对应时间），防止出环回到直线前在空白区触发普通 30 cm / 2000 ms 位姿失线停车。
+  - 若出环略微偏离主线导致未在下一节点前重新累计 3 帧窄线中心记忆，[`src/route.c`](../src/route.c) 允许紧随 `HEXAGON` 的下一行在达到段距门禁后凭 `white_count >= 4` 的真实目标节点放行历史并清除横移锁存。
+
+---
+
+## 5. 有界保护
+
+| 保护项 | 常量 / 条件 |
 | --- | --- |
-| 入环阶段 | 3000 ms / 30 cm，任一先到停车 |
-| 入环尚未捕线 | 1200 ms / 12 cm，任一先到停车 |
-| 环岛总动作 | 30000 ms / 400 cm，任一先到停车 |
-| 确认出口分支后的出环 | 3000 ms / 30 cm，任一先到停车 |
-| 已捕线后的失线/歧义 | 400 ms / 8 cm，任一先到停车 |
-| 过转 | 超过配置最小角度再120°停车 |
-| 错向 | 相对动作入口的方向归一化净转角低于 -0.35 rad；不是逐帧反向增量门禁 |
+| 入环直线接近上限 | `fmaxf(HEXAGON_ENTRY_APPROACH_MAX_CM(35.0), approach_cm + 5.0)`（旧位姿仅 `35.0 cm`）→ `ROUTE_FAILURE_ENTRY_SPEED` |
+| 环岛动作总上限 | `HEXAGON_ACTION_TIMEOUT_MS = 30000U` / `HEXAGON_ACTION_MAX_CM = 400.0f` → `ROUTE_FAILURE_ACTION_TIMEOUT` |
+| 错向保护 | `(h - h0) * dir < -JUNCTION_WRONG_WAY_RAD` → `ROUTE_FAILURE_WRONG_WAY` |
+| 过转保护 | `(h - h0) * dir > target_rad + HEXAGON_OVERANGLE_RAD(2.0943951 rad / 120°)` → `ROUTE_FAILURE_TURN_LIMIT` |
+| IMU 故障粘性降级 | 连续 I²C 故障或非法数据时切至 `HEADING_ENCODER` 且运行期不自动跳回，圆弧差速按 `ODOMETRY_HEADING_SCALE` 自动匹配 |
+| `!pose_mode` 旧出环超时 | `HEXAGON_EXIT_TIMEOUT_MS = 3000U` / `HEXAGON_EXIT_MAX_CM = 30.0f` → `ROUTE_FAILURE_EXIT_LOST` |
 
-已捕线后图形允许继承单次12 cm/1200 ms低速航向恢复；仅无线不能获得额外预算。恢复期限先于恢复成功，期间分支噪声不能绕过期限或取得出口资格。孤立有效帧不刷新失线时距；连续线恢复才刷新。公共离口1500 ms/20 cm、编码器反馈/反向、俯仰锁存、调度故障与人工停止继续生效。IMU有效时用IMU，首帧失效锁定编码器且连续累计航向，START不解除降级。停车不自动续跑。
+---
 
-## 参考与验证
+## 6. 主机与构建验证
 
-已通过 GitHub API / raw URL 读取指定仓库的 [CircleHandler.c](https://github.com/Rema1nder/Maybach-S680/blob/main/User/CircleHandler.c)。留存目录清单 `hexagon-reference-tree.json` 和只读源文本 `hexagon-reference-CircleHandler.c.txt`。借鉴分阶段入环/沿环/出环、方向分支与出环连续确认的结构。参考实现使用16路ADC、LSM6DSR，当前部分出口按里程/光电触发，且超时调用完成；本工程保持8路GPIO、现有MPU6050/编码器航向，并要求角度加真实出口证据，超限停车。未直接移植其硬件接口或超时成功逻辑。
-
-- `test/test_hexagon.c` 已纳入 `sh test/run_host_tests.sh`（两极性 × IMU 关/开，ASan/UBSan），
-  检查左右镜像、到角持续单线不出环、旧分支不挪用、出口证据中断、非目标计数、入口过速、
-  时距/错向/过转/NaN、图形单次恢复及期限、控制器轮目标、IMU 当帧连续降级和任务故障锁定。
-- **当前主机聚合入口在 `run_pose_clear_anchor_tests.sh` / `run_hexagon_entry_tests.sh` 处中断**，
-  不能宣称 HEXAGON 相关用例全绿；单独跑 `test_hexagon.c` 的构建可通过，但这不等于实车拓扑正确。
-- `pio run` 交叉构建是唯一环境下的验收；内存占用请以当次输出为准（历史数字已作废）。
-  子状态字段会改变 RAM 布局，现场诊断必须保留读取时 ELF。
-
-`pio run` 首次因全局平台锁写权限失败；使用项目内缓存入口 `PLATFORMIO_CORE_DIR="$PWD/.pio/hexagon-core" pio run`，复用本机已安装工具链后成功。历史日志见 `hexagon-host-tests.log`、`hexagon-build.log`（内存数字属那一次构建，不代表现在）。RAM布局因子状态字段而变化，后续诊断必须保留读取时ELF。
-
-余项仅为实际赛道拓扑、角度/距离尺度、轮速跟随、图形区分与控制周期耗时的硬件验证；本轮没有执行硬件操作，不能宣称实车成功。
+- 新增回归脚本 [`test/run_ins_hexagon_tests.sh`](../test/run_ins_hexagon_tests.sh)（已接入 [`test/run_host_tests.sh`](../test/run_host_tests.sh)），在 ASan/UBSan + `-Werror` 下覆盖 `GRAY_INVERT_ENABLED ∈ {0,1} × MPU6050_ENABLED ∈ {0,1}`：
+  - [`test/test_hexagon.c`](../test/test_hexagon.c)（`ODOMETRY_HEADING_SCALE = 0.748f` 与 `1.0f`）：规划器 CW/CCW 与平移/偏航残差入口、28/50/64 cm/s 全速度闭环圆弧、各类灰度异常与 38 cm 后段空白免疫、弧中 IMU 故障切编码器降级、前序转弯爬行锚定与 `!pose_mode` 兼容。
+  - [`test/test_ins_hexagon_schemes.c`](../test/test_ins_hexagon_schemes.c)：直接编译验证 [`src/route_table.c`](../src/route_table.c) 方案 1/2/5/6/10 表不变量及闭环入环→绕环→出环下一段移交。
+- 实车道路验证尚未执行，真车轮径/打滑/实际出环线对中仍须上场实测确认。
