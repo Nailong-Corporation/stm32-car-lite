@@ -85,7 +85,7 @@ const RouteStep route[] = {
     { 2, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,  105.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 8: x375 北上至 (375,110)，过 R12；几何 110 - 5 = 105 cm */
     { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   25.0f, 30.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 9: y110 西至 Q13(345,110)；几何 30 - 5 = 25 cm */
     { 1, 50.0f, HEXAGON    ,  80,   360.0f,false,   50.0f, 0.0f, HEXAGON_ARC_APPROACH_CM}, /* 10: HEXAGON：x345 南下至 V0(345,165) 按 R=32.5 cm 顺时针惯导匀速圆弧一周回 V0；几何 55 - 5 = 50 cm */
-    { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   40.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 11: x345 南下至 (345,220)；实车标定 40 cm（原几何 55 - 5 = 50 cm，HEXAGON 出环 CLEARING 后剩余距不足 50 cm 导致 2026-11-15 DAP 跳过 (345,220)） */
+    { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   40.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM + 5.0f}, /* 11: x345 南下至 (345,220)；实车标定 40 cm + 19 cm 直行接近（与方案 4/8 一致，9 cm 会提前转弯丢线） */
     { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   25.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 12: 底边东至 (375,220)，左转北上；几何 30 - 5 = 25 cm */
     { 5, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,  215.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 13: x375 北上至 (375,0)，过 R12/R15/y110/y50；几何 220 - 5 = 215 cm */
     { 3, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   95.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM - 3.0f}, /* 14: 顶边西至 (275,0)，过 Q16/R17；几何 100 - 5 = 95 cm */

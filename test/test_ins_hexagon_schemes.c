@@ -485,7 +485,7 @@ static void run_cw_scheme_slice(int scheme, const RouteStep *steps, size_t count
             }
         } else if (idx == 11U) {
             if (st == ROUTE_FOLLOW || st == ROUTE_CANDIDATE) {
-                if (rig.axle_y_cm >= 220.0f - 9.0f - pivot_adv - 1.0f) mask = 0xFFU; /* (345,220) end bar */
+                if (rig.axle_y_cm >= 220.0f - steps[11].turn_approach_cm - pivot_adv - 1.0f) mask = 0xFFU; /* (345,220) end bar */
                 else mask = tape_sensor_mask(rig.axle_x_cm, rig.axle_y_cm, rig.body_heading_rad,
                                              345.0f, 165.0f, 345.0f, 220.0f);
             } else if (st == ROUTE_EXECUTING && !rig.follow.route.turn_approaching) {
