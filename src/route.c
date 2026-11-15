@@ -88,6 +88,16 @@ static bool bar_marks_corner(const RoutePlanner *p)
        p->origin_cm+s->segment_length_cm+ROUTE_WAYPOINT_MARGIN_CM) return false;
     return route_target_ready(p,pivot,false);
 }
+bool route_bar_hold_caps_speed(const RoutePlanner *p,float d)
+{
+    if(p->index>=p->count) return true;
+    const RouteStep *s=&p->steps[p->index];
+    if(s->junction_count<ROUTE_FAST_STRAIGHT_MIN_JUNCTIONS) return true;
+    if(p->state==ROUTE_EXECUTING || p->state==ROUTE_BRAKING ||
+       p->bar_hold_state==ROUTE_BAR_HOLD_TARGET) return true;
+    if(bar_marks_corner(p)) return true;
+    return p->bar_hold_state==ROUTE_BAR_HOLD_PENDING && route_target_ready(p,d,true);
+}
 static void update_bar_hold(RoutePlanner *p,GrayObservation o,float d,float h,uint32_t now)
 {
     RouteStep s=p->steps[p->index];
@@ -563,7 +573,10 @@ static void enter_clear(RoutePlanner *p,float d,uint32_t now)
             return;
         }
     }
-    p->state=ROUTE_CLEARING;p->post_turn_slow=p->pose_mode;p->phase_ms=now;p->clear_cm=d;
+    p->state=ROUTE_CLEARING;
+    if(!p->passing_junction || p->steps[p->index].junction_count<ROUTE_FAST_STRAIGHT_MIN_JUNCTIONS)
+        p->post_turn_slow=p->pose_mode;
+    p->phase_ms=now;p->clear_cm=d;
     p->exit_count=0;p->exit_candidate_pending=false;
     p->turn_capturing=false;p->turn_ended_on_line=true;
     if(!p->passing_junction && route_current_action(p)!=STRAIGHT)

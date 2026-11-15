@@ -53,8 +53,19 @@ static void frozen(void)
 {
     alive();CHECK(!car.pid.primed);
     NEAR(car.pid.integral,0,.00001f);NEAR(car.pid.derivative,0,.00001f);
-    /* The existing near-node envelope is 28 cm/s in these fixtures. */
-    CHECK(car.left_target_cm_s<=28.001f && car.right_target_cm_s<=28.001f);
+    /* Target corner / <3-junction rows cap to 28 cm/s; >=3-junction mid-row
+     * pass/side holds freeze steering while keeping segment base_speed. */
+    RouteStep s=rows[active_index];
+    bool corner_bar=s.junction_count<ROUTE_FAST_STRAIGHT_MIN_JUNCTIONS ||
+        car.route.state==ROUTE_EXECUTING || car.route.state==ROUTE_BRAKING ||
+        car.route.bar_hold_state==ROUTE_BAR_HOLD_TARGET ||
+        (car.route.bar_hold_state==ROUTE_BAR_HOLD_PENDING &&
+         (route_target_ready(&car.route,distance(),true) ||
+          (car.route.bar_hold_origin_cm+s.turn_approach_cm+GRAY_FORWARD_OFFSET_CM>=
+           car.route.origin_cm+s.segment_length_cm+ROUTE_WAYPOINT_MARGIN_CM &&
+           route_target_ready(&car.route,car.route.bar_hold_origin_cm+s.turn_approach_cm,false))));
+    float limit=corner_bar?28.001f:(float)s.cruise_speed+.001f;
+    CHECK(car.left_target_cm_s<=limit && car.right_target_cm_s<=limit);
 }
 static void unapproved(void)
 {
@@ -583,7 +594,10 @@ static void test_side_pass(void)
                 mask=reversed;
             }
             tick(mask,.08f,0,false);alive();unapproved();
-            if(distance()-origin>=3) frozen();
+            if(distance()-origin>=3) {
+                frozen();
+                CHECK(car.left_target_cm_s>28.5f && car.right_target_cm_s>28.5f);
+            }
             NEAR(difference(),0,.12f);CHECK(car.route.junctions_seen==1);
         }
         CHECK(car.route.state==ROUTE_FOLLOW && distance()-origin>18.5f);
