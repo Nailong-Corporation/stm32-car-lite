@@ -9,14 +9,11 @@
  * @brief 判断停止原因是否属于必须复位才能解除的任务或编码器故障。
  */
 #if PRESET_ROUTE_ENABLED
-/* Ordinary maneuvers own gray loss until their existing phase bounds abort.
- * HEXAGON retains its independent gray-loss contract. */
+/* ROUTE owns gray loss across active maneuvers (including HEXAGON INS arc) and clearances. */
 static bool route_owns_gray_loss(const RoutePlanner *p)
 {
     return p->state==ROUTE_BRAKING || p->state==ROUTE_RECOVERING ||
-        ((p->state==ROUTE_EXECUTING || p->state==ROUTE_CLEARING) &&
-         ((p->index<p->count && p->steps[p->index].action!=HEXAGON) ||
-          (p->state==ROUTE_EXECUTING && p->turn_approaching)));
+        p->state==ROUTE_EXECUTING || p->state==ROUTE_CLEARING;
 }
 
 /* A front sensor may capture a perpendicular exit while the axle still yaws.
@@ -564,19 +561,19 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
      * 那是虚线本身的结构，不是丢线。虚线行（含进入它的那一弯）按位姿航向
      * 直行，短划和空白都不接管位置 PID，直到末端路口授权转弯。 */
     bool dashed_hold=PRESET_ROUTE_ENABLED && route_dashed_hold(&f->route);
+    bool after_hexagon=PRESET_ROUTE_ENABLED && f->route.pose_mode &&
+        f->route.index>0 && f->route.steps[f->route.index-1].action==HEXAGON &&
+        (f->route.state==ROUTE_FOLLOW || f->route.state==ROUTE_CANDIDATE);
     uint32_t lost_ms=dashed_hold?DASHED_HOLD_LOSS_MS:
         (pose_bounded_loss?POSE_BOUNDED_LOSS_MS:INTERFERENCE_TIMEOUT_MS);
     float lost_cm=dashed_hold?DASHED_HOLD_LOSS_CM:
         (pose_bounded_loss?POSE_BOUNDED_LOSS_CM:INTERFERENCE_MAX_DISTANCE_CM);
-    if(dashed_hold) {
-        /* 用户 2026-11-12：进入虚线后**整行**按位姿直行，短划/空白都不改变丢线计时，
-         * 直到末端整排实线（>=DASHED_NODE_MIN_WHITE 路）确认路口再按表内距离转弯。
-         * 用一个整行长度+余量的距离上限兜底，避免真丢线时一直盲行。 */
+    if(dashed_hold || after_hexagon) {
+        /* 虚线整行或环岛出环直行段允许覆盖本行段距并留有余量，避免未到下一路口即按 30 cm 判丢线。 */
         float row_len=f->route.index<f->route.count
             ?f->route.steps[f->route.index].segment_length_cm:0.0f;
-        lost_cm=fmaxf(lost_cm,row_len+ROUTE_WAYPOINT_MARGIN_CM+DASHED_HOLD_EXTRA_CM);
-        /* 时间上限也按整行算（按 10 cm/s 的最慢车速折算）：现场 3200 ms 会
-         * 在本行末端前 5 cm 就到期，导致没走到路口、一直直行不转弯。 */
+        float extra=dashed_hold?DASHED_HOLD_EXTRA_CM:10.0f;
+        lost_cm=fmaxf(lost_cm,row_len+ROUTE_WAYPOINT_MARGIN_CM+extra);
         uint32_t row_ms=(uint32_t)((lost_cm/10.0f)*1000.0f);
         if(row_ms>lost_ms) lost_ms=row_ms;
     }
@@ -878,7 +875,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             f->correction=.5f*(f->left_target_cm_s-f->right_target_cm_s);
         }
     } else if(f->route.pose_mode && f->route.pose_cross_valid &&
-       f->route.state==ROUTE_FOLLOW && step.action!=HEXAGON) {
+       f->route.state==ROUTE_FOLLOW) {
         /* 2026-11-08 现场修复：直行段的横向纠偏必须由灰度位置 PID 主导。
          * 旧实现把“位姿线段”当成控制对象，灰度仅以 POSE_GRAY_TRIM=25% 的权重
          * 微调横偏——position=3 只能产生约 0.16 cm/s 的轮速半差，等于不纠偏；
@@ -990,69 +987,59 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                 passage_heading(f,f->route.component_recovery_heading):
                 f->route.component_recovery_heading)-f->odometry.heading_rad)-
                 JUNCTION_YAW_DAMPING*f->turn_yaw_rate_rad_s,dt);
-    } else if(f->route.state==ROUTE_EXECUTING && step.action==HEXAGON) {
+    } else if((f->route.state==ROUTE_EXECUTING ||
+               (f->route.state==ROUTE_CLEARING && f->route.pose_mode && !f->route.passing_junction)) &&
+              step.action==HEXAGON && !f->route.passing_junction) {
         HexagonNavigation *x=&f->route.hexagon;
-        f->state=LINE_JUNCTION;f->abnormal=false;f->exit_accelerating=false;
-        if(previous_route!=ROUTE_EXECUTING) pid_reset(&f->pid);
-        /* 环岛速度由 route.c 的速度计划给出：顶点枢轴速度、直边速度（含到下一
-         * 顶点的减速包络）。计划未写入时退回旧的固定 24/28 cm/s 上限。 */
-        float outer=x->speed_cm_s>0.0f?x->speed_cm_s:
+        f->state=LINE_JUNCTION;
+        f->abnormal=false;
+        f->component_cross_latched=false;
+        f->have_reliable=true;
+        f->last_reliable_ms=now_ms;
+        pid_reset(&f->pid);
+        float requested=x->speed_cm_s>0.0f ? x->speed_cm_s :
             fminf(step.turn_speed,WHEEL_TARGET_MAX_CM_S);
-        float correction;
-        if(f->route.turn_approaching) {
-            pid_reset(&f->pid);
-            straight_targets(f,outer,HEADING_KP_CM_S_PER_RAD*
-                (f->route.action_start_heading-f->odometry.heading_rad),dt);
-            /* Fall through to the speed controller below.  Returning here
-             * skipped speed_control_update and kept the previous BRAKING
-             * frame's zero/standby-off command, so the car coasted to a stop
-             * and timed the hexagon entry out before reaching the vertex. */
-        } else if(x->turning) {
-            /* Pose-mode ring pivot to the next 30/60 degree vertex heading. */
-            pid_reset(&f->pid);
+        float axle=next_base(f,fminf(WHEEL_TARGET_MAX_CM_S,requested),target_rise(f),dt);
+        float diff;
+        if(f->route.state==ROUTE_EXECUTING && x->turning) {
+            float dir=route_turn_target_rad(&f->route)>=0.0f?1.0f:-1.0f;
+            float R=HEXAGON_ARC_RADIUS_CM;
+            float yaw_scale=(f->heading_source==HEADING_ENCODER &&
+                             ODOMETRY_HEADING_SCALE>0.1f)
+                ? ODOMETRY_HEADING_SCALE : 1.0f;
+            float ff=dir*axle*(WHEEL_TRACK_CM/(2.0f*R));
+            float omega_ref=dir*(axle/R);
             float err=atan2f(sinf(x->target_heading-f->odometry.heading_rad),
                              cosf(x->target_heading-f->odometry.heading_rad));
-            correction=HEXAGON_TURN_KP*err-
-                HEXAGON_TURN_DAMPING*f->turn_yaw_rate_rad_s;
-            correction=fmaxf(-.5f*outer,fminf(.5f*outer,correction));
-            outer_targets(f,outer,correction,dt);
-        } else if(x->use_line) {
-            if(!pid_update(&f->pid,obs.position,dt,.5f*outer,&correction)) {
+            diff=(ff+HEXAGON_ARC_HEADING_KP*err-
+                  HEXAGON_ARC_YAW_DAMPING*(f->turn_yaw_rate_rad_s-omega_ref))/yaw_scale;
+            diff=fmaxf(-0.9f*axle,fminf(0.9f*axle,diff));
+        } else if(!f->route.pose_mode && f->route.state==ROUTE_EXECUTING && x->use_line) {
+            if(!pid_update(&f->pid,obs.position,dt,0.5f*axle,&diff)) {
                 line_follow_stop(f,LINE_STOP_FAULT);return;
             }
-            correction-=JUNCTION_YAW_DAMPING*f->turn_yaw_rate_rad_s;
-            outer_targets(f,outer,correction,dt);
+            diff-=JUNCTION_YAW_DAMPING*f->turn_yaw_rate_rad_s;
+            diff=fmaxf(-0.5f*axle,fminf(0.5f*axle,diff));
         } else {
-            pid_reset(&f->pid);
-            /* 2026-11-13（方案 1 实车）：出环最后 30° 枢轴以 0.06 rad 门限结束时
-             * 仍有约 0.2 rad/s 横摆；EXITING 若沿用 HEADING_KP(12)/阻尼 2.5，
-             * 车头会继续转到 π+0.28 rad（现场 3.418），24 cm 前伸杆横偏约 7 cm
-             * 离开主线，30 cm 内找不到出口线报 EXIT_LOST。出环保持段沿用环内
-             * 40/2.0 的枢轴增益先把横摆压住。 */
-            bool exiting=x->state==HEXAGON_EXITING;
-            float kp=exiting?HEXAGON_TURN_KP:HEADING_KP_CM_S_PER_RAD;
-            float kd=exiting?HEXAGON_TURN_DAMPING:JUNCTION_YAW_DAMPING;
-            correction=kp*(x->target_heading-f->odometry.heading_rad)-
-                kd*f->turn_yaw_rate_rad_s;
-            if(exiting && f->route.pose_valid) {
-                /* 出环横偏以“锚定 V0 + 出口航向”定义的主线量取，不能再用
-                 * pose_cross_cm：那是 waypoint 链（表内段距含手工门禁标定，
-                 * 环岛处比真实主线偏西约 15 cm），会把车进一步带离主线。 */
-                float wh=x->target_heading+f->route.start_heading_rad;
-                float dx=f->route.pose_axle_x_cm-x->vertex_x_cm;
-                float dy=f->route.pose_axle_y_cm-x->vertex_y_cm;
-                float cross=-dx*sinf(wh)+dy*cosf(wh);
-                correction-=JUNCTION_CROSS_KP*cross;
-            } else if(f->route.pose_mode) {
-                /* Inside-ring legs use the leg cross-track; the entry approach
-                 * uses the incoming segment cross-track so a drifted approach
-                 * lands on V0 instead of beside it. */
-                correction-=JUNCTION_CROSS_KP*(x->cross_cm!=0.0f?x->cross_cm:
-                    f->route.pose_cross_cm);
-            }
-            correction=fmaxf(-.5f*outer,fminf(.5f*outer,correction));
-            outer_targets(f,outer,correction,dt);
+            float ref_h=(f->route.state==ROUTE_CLEARING)
+                ? f->route.line_exit_heading_rad : x->target_heading;
+            float err=atan2f(sinf(ref_h-f->odometry.heading_rad),
+                             cosf(ref_h-f->odometry.heading_rad));
+            diff=HEADING_KP_CM_S_PER_RAD*err-JUNCTION_YAW_DAMPING*f->turn_yaw_rate_rad_s;
+            diff=fmaxf(-0.5f*axle,fminf(0.5f*axle,diff));
         }
+        float left=axle+diff, right=axle-diff;
+        float peak=fmaxf(left,right);
+        if(peak>WHEEL_TARGET_MAX_CM_S) {
+            float sc=WHEEL_TARGET_MAX_CM_S/peak;
+            left*=sc; right*=sc;
+        }
+        f->left_target_cm_s=fmaxf(0.0f,left);
+        f->right_target_cm_s=fmaxf(0.0f,right);
+        f->base=0.5f*(f->left_target_cm_s+f->right_target_cm_s);
+        f->correction=0.5f*(f->left_target_cm_s-f->right_target_cm_s);
+        f->startup_elapsed_s=fminf(STARTUP_RAMP_TIME_S,f->startup_elapsed_s+dt);
+        f->exit_accelerating=(f->route.state==ROUTE_CLEARING);
     } else if (f->route.state == ROUTE_EXECUTING) {
         f->exit_accelerating=false;
         if(previous_route!=ROUTE_EXECUTING) {pid_reset(&f->pid);speed_control_reset(&f->speed);}

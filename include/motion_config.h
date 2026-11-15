@@ -666,7 +666,17 @@
 #define HEXAGON_TURN_RAD 1.047197551f
 #define HEXAGON_ENTRY_TURN_RAD 0.523598776f
 #define HEXAGON_TURN_TOL_RAD 0.06f
-#define HEXAGON_ENTRY_APPROACH_MAX_CM 35.0f
-#define HEXAGON_LEG_CROSS_MAX_CM 10.0f
+#define HEXAGON_ENTRY_APPROACH_MAX_CM  35.0f
+#define HEXAGON_LEG_CROSS_MAX_CM       10.0f
+/* INS circular-arc hexagon traversal (2026-11-15): constant-speed circle of
+ * radius R = 32.5 cm tangent to V0(345,165), gray PID paused throughout. */
+#define HEXAGON_ARC_RADIUS_CM          32.5f
+#define HEXAGON_ARC_APPROACH_CM        (GRAY_FORWARD_OFFSET_CM + 6.0f) /* 30.0 cm: 24 cm sensor offset + ~6 cm 30-deg fork lead to V0 */
+#define HEXAGON_ARC_HEADING_KP         24.0f /* (cm/s)/rad wheel half-diff per rad tangent heading error */
+#define HEXAGON_ARC_RADIAL_KP          0.04f /* rad tangent heading trim per cm of (r - R) radial error */
+#define HEXAGON_ARC_RADIAL_MAX_RAD     0.25f /* max radial heading trim (rad) */
+#define HEXAGON_ARC_YAW_DAMPING         1.5f /* (cm/s)/(rad/s) on yaw-rate error (yaw_rate - omega_ref) */
+#define HEXAGON_ARC_EXIT_TOL_RAD       0.05f /* unwrapped angle completion tolerance (~2.9 deg) */
+#define HEXAGON_ARC_MIN_PROGRESS_RATIO 0.75f /* min axle arc travel ratio before exit can complete */
 
 #endif

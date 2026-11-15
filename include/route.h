@@ -86,6 +86,11 @@ typedef struct {
      * 绝对位姿入口会永远到不了 V0；只平移、不旋转，保持车与环岛的相对关系
      * （方案 10 从环岛起步时该偏移≈0）。 */
     float anchor_dx_cm, anchor_dy_cm;
+    /* 2026-11-15 INS circular-arc state (R = HEXAGON_ARC_RADIUS_CM). */
+    float center_x_cm, center_y_cm;
+    float radius_err_cm;
+    float arc_progress_rad;
+    float last_alpha_rad;
 } HexagonNavigation;
 typedef enum {
     ROUTE_BAR_HOLD_NONE, ROUTE_BAR_HOLD_PENDING, ROUTE_BAR_HOLD_PASS, ROUTE_BAR_HOLD_TARGET,

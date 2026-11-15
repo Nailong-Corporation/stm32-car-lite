@@ -1,248 +1,780 @@
-/* HEXAGON ring: pose-driven polygon FSM (2026-11-07).
- *
- * The ring is a lollipop with one external connection at the right vertex V0
- * (345,165).  The maneuver is driven by the known 35 cm edges / 60 deg vertices
- * with odometry + IMU: entry turn 30 deg, five 60 deg vertices, exit turn
- * 30 deg, then the grey line confirms the outgoing line.  This test feeds the
- * axle pose along that polygon and checks the FSM transitions and the guards.
- * The legacy grey-only entry heuristics were retired with the pose maneuver.
- *
- * 2026-11-13: the entry straight is measured by the row's remaining segment
- * length (the last ~31 cm are odometry-accurate), and at the ENTERING ->
- * FOLLOWING pivot the fixed hexagon is translated onto the current pose
- * (translation only, no rotation).  A full lap accumulates tens of cm of pose
- * error before row 10 while the standalone ring (scheme 10) starts next to V0,
- * so an absolute V0 is unreachable.  The completion test runs twice: exact
- * pose and pose translated by (-25,+18) cm; the translated case must behave
- * identically. */
-#include "route.h"
-#include "motion_config.h"
-#include <assert.h>
+#include "gray_sensor.h"
+#include "line_follow.h"
 #include <math.h>
+#include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
-static unsigned checks;
-#define CHECK(x) do{++checks;assert(x);}while(0)
+#define CHECK(cond)                                                            \
+    do {                                                                       \
+        if (!(cond)) {                                                         \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);    \
+            exit(1);                                                           \
+        }                                                                      \
+    } while (0)
 
-static uint32_t now_ms;
-static float dist_cm;
-static float pose_dx,pose_dy;
-static float yaw_off; /* 入口实测车头相对计划航向的残留偏差（整圈枢轴残差） */
-/* ENTERING→FOLLOWING 当帧的轴位姿（夹具坐标，不含注入平移）。环岛内部按
- * 固定几何走，注入的位姿平移由 feed_pose 统一叠加。 */
-static float ring_axle_x_cm,ring_axle_y_cm;
+#define NEAR_VAL(a, b, tol)                                                    \
+    do {                                                                       \
+        float _va = (a), _vb = (b), _vt = (tol);                               \
+        if (!isfinite(_va) || fabsf(_va - _vb) > _vt) {                        \
+            fprintf(stderr, "FAIL %s:%d: %s=%.6f vs %.6f (tol=%.6f)\n",       \
+                    __FILE__, __LINE__, #a, (double)_va, (double)_vb,          \
+                    (double)_vt);                                              \
+            exit(1);                                                           \
+        }                                                                      \
+    } while (0)
 
-static void feed_pose(RoutePlanner *p,uint8_t m,float h,float x,float y,float ds)
+static const float PI_F = 3.14159265358979323846f;
+static RouteStartPose g_start_pose = {345.0f, 110.0f, 1.570796327f};
+
+const RouteStartPose *route_scenario_start_pose(void)
 {
-    dist_cm+=ds;now_ms+=5;
-    route_update_pose(p,gray_classify(m,true,0),dist_cm,h,now_ms,x+pose_dx,y+pose_dy);
+    return &g_start_pose;
 }
 
-/* Approach along the start line: the plate is 24 cm ahead of the axle, so the
- * ring edge enters the sensor before the axle reaches V0. */
-static void feed_line(RoutePlanner *p,uint8_t m,float h,float ds)
+static float wrap_angle(float rad)
 {
-    float diry=p->start_heading_rad>0.0f?1.0f:-1.0f;
-    feed_pose(p,m,h,p->start_x_cm,p->start_y_cm+diry*(dist_cm+ds),ds);
+    while (rad > PI_F) rad -= 2.0f * PI_F;
+    while (rad < -PI_F) rad += 2.0f * PI_F;
+    return rad;
 }
 
-/* Ring vertex i along the traversal: clockwise (+360) leaves V0 via the
- * bottom-right edge, counter-clockwise (-360) via the top-right edge. */
-static void vertex(int sign,int i,float *x,float *y)
+static uint8_t to_raw_mask(uint8_t line_mask)
 {
-    int k=(sign>0)?(6-(i%6))%6:(i%6);
-    float a=-(float)k*(float)M_PI/3.0f;
-    *x=HEXAGON_CENTER_X_CM+HEXAGON_SIDE_CM*cosf(a);
-    *y=HEXAGON_CENTER_Y_CM+HEXAGON_SIDE_CM*sinf(a);
+    return GRAY_INVERT_ENABLED ? (uint8_t)~line_mask : line_mask;
 }
 
-static void setup_seg(RoutePlanner *p,int sign,float dx,float dy,float yaw,
-                      float seg,float *h0)
+static GrayObservation obs_from_line_mask(GraySensor *sensor, uint8_t line_mask,
+                                          bool have_prev, float prev_pos)
 {
-    static RouteStep s[2];
-    s[0]=(RouteStep){1,16.0f,HEXAGON,60,(float)sign*360.0f,false,seg,0};
-    s[1]=(RouteStep){1,16.0f,STOP,60,0.0f,false,50.0f,0};
-    route_init(p,s,2,NULL,NULL);
-    CHECK(p->valid);
-    /* +360 从 V0 北侧南下入环，-360 从南侧北上入环；起跑点必须与环岛几何
-     * 一致，否则 waypoint 链（以及新的环岛位姿锚点）会整体错位。 */
-    p->start_x_cm=345.0f;
-    p->start_y_cm=sign>0?110.0f:220.0f;
-    p->start_heading_rad=(sign>0?0.5f:-0.5f)*(float)M_PI;
-    p->repeat_count=1;
-    route_start(p,0,0);
-    route_set_speed(p,12.0f,12.0f);
-    dist_cm=0;now_ms=0;
-    pose_dx=dx;pose_dy=dy;
-    yaw_off=yaw;
-    *h0=0.0f; /* planned row heading relative to START (the ring is fixed there) */
-}
-static void setup(RoutePlanner *p,int sign,float dx,float dy,float yaw,float *h0)
-{
-    setup_seg(p,sign,dx,dy,yaw,50.0f,h0);
+    GrayObservation o = {0};
+    for (unsigned i = 0U; i < SENSOR_FILTER_SAMPLES; ++i)
+        o = gray_sensor_update(sensor, to_raw_mask(line_mask), have_prev, prev_pos);
+    return o;
 }
 
-/* Feed the approach until the distance gate is met and the ring entry node is
- * confirmed; the action then hands over to HEXAGON_ENTERING. */
-static void enter_ring(RoutePlanner *p,float h0)
+static OdometryCalibration make_calibration(void)
 {
-    /* 50 cm row: distance gate opens at 50 - 27.85 = 22.15 cm. The measured
-     * vehicle yaw may carry a residual from earlier pivots (yaw_off); the ring
-     * itself must still be anchored on the line, not on that yaw offset. */
-    for(int i=0;i<45;i++) feed_line(p,0x18,yaw_off,0.5f);
-    /* Entry node: central line + an adjacent branch, 3+ frames / 0.10 cm. */
-    for(int i=0;i<8;i++) feed_line(p,0x19,yaw_off,0.05f);
-    CHECK(p->state==ROUTE_EXECUTING);
-    CHECK(p->junctions_seen==1);
-    CHECK(p->hexagon.state==HEXAGON_ENTERING);
-    /* 入环直行按段距剩余推进（不靠绝对 V0）；到枢轴点时用当前位姿定义锚点。 */
-    int guard=0;
-    while(p->hexagon.state==HEXAGON_ENTERING && ++guard<120)
-        feed_line(p,0x18,yaw_off,0.4f);
-    CHECK(p->hexagon.state==HEXAGON_FOLLOWING);
-    ring_axle_x_cm=p->start_x_cm;
-    ring_axle_y_cm=p->start_y_cm+(p->start_heading_rad>0.0f?1.0f:-1.0f)*dist_cm;
-    /* 锚定 V0 = 当前轴 + entry_lead，方向取实测航向；位姿平移/旋转残差都在
-     * 这里被吸收。检查与夹具喂入的位姿一致（含注入的平移和航向残差）。 */
-    float lead=WHEEL_TRACK_CM*0.5f*tanf(0.5f*HEXAGON_ENTRY_TURN_RAD);
-    float wh=yaw_off+p->start_heading_rad;
-    float ex=(ring_axle_x_cm+pose_dx)+lead*cosf(wh);
-    float ey=(ring_axle_y_cm+pose_dy)+lead*sinf(wh);
-    CHECK(fabsf(p->hexagon.anchor_dx_cm-(ex-(HEXAGON_CENTER_X_CM+HEXAGON_SIDE_CM)))<0.05f);
-    CHECK(fabsf(p->hexagon.anchor_dy_cm-(ey-HEXAGON_CENTER_Y_CM))<0.05f);
-    (void)h0;
+    return (OdometryCalibration){
+        .left_diameter_cm = LEFT_WHEEL_DIAMETER_CM,
+        .right_diameter_cm = RIGHT_WHEEL_DIAMETER_CM,
+        .left_counts_per_rev = LEFT_COUNTS_PER_WHEEL_REV,
+        .right_counts_per_rev = RIGHT_COUNTS_PER_WHEEL_REV,
+        .track_cm = WHEEL_TRACK_CM,
+        .left_sign = ENCODER_LEFT_SIGN,
+        .right_sign = ENCODER_RIGHT_SIGN,
+        .confirmed = true
+    };
 }
 
-static float drive_ring(RoutePlanner *p,int sign,float h0)
+typedef struct {
+    LineFollow follow;
+    GraySensor sensor;
+    EncoderCounts counts;
+    uint32_t now_ms;
+    float dt_s;
+    float left_speed_cm_s;
+    float right_speed_cm_s;
+    float left_rem_cm;
+    float right_rem_cm;
+    float cm_per_tick;
+    float body_heading_rad;
+    float axle_x_cm;
+    float axle_y_cm;
+    bool use_imu;
+} SimRig;
+
+static void rig_init(SimRig *rig, const RouteStep *steps, size_t count,
+                     RouteStartPose start, bool use_imu)
 {
-    float cum[7]={0};
-    for(int k=0;k<7;++k) {
-        cum[k]=(k>0?cum[k-1]:0.0f)+
-            (k==0||k==6?HEXAGON_ENTRY_TURN_RAD:HEXAGON_TURN_RAD);
+    memset(rig, 0, sizeof(*rig));
+    g_start_pose = start;
+    rig->use_imu = use_imu;
+    rig->dt_s = (float)CONTROL_PERIOD_MS / 1000.0f;
+    rig->cm_per_tick = (PI_F * LEFT_WHEEL_DIAMETER_CM / LEFT_COUNTS_PER_WHEEL_REV) *
+                       ODOMETRY_DISTANCE_SCALE;
+    rig->body_heading_rad = start.heading_rad;
+    rig->axle_x_cm = start.x_cm;
+    rig->axle_y_cm = start.y_cm;
+    gray_sensor_init(&rig->sensor);
+    line_follow_init(&rig->follow, make_calibration(), steps, count, NULL, NULL);
+
+    /* Prime 3 centered frames before explicit START. */
+    for (unsigned i = 0U; i < LINE_CONFIRM_SAMPLES; ++i) {
+        rig->now_ms += CONTROL_PERIOD_MS;
+        GrayObservation o = gray_sensor_update(&rig->sensor, to_raw_mask(0x18U), false, 0.0f);
+        line_follow_update_heading_sample(&rig->follow, o, rig->counts, rig->now_ms,
+                                          rig->dt_s, false,
+                                          use_imu ? HEADING_SAMPLE_OK : HEADING_SAMPLE_FAULT_DATA,
+                                          rig->body_heading_rad - start.heading_rad);
     }
-    float vx,vy;vertex(sign,0,&vx,&vy);
-    /* 环岛内部按固定几何喂入；注入的位姿平移由 feed_pose 统一叠加，
-     * 与固件“只平移不旋转”的锚点是同一组相对关系。 */
-    float ax=ring_axle_x_cm,ay=ring_axle_y_cm;
-    /* Pivot targets are the fixed ring headings (planned base h0); the measured
-     * yaw starts at yaw_off, so the first pivot also has to remove that residual. */
-    float h=yaw_off;
-    for(int k=0;k<7;++k) {
-        float target=h0+(float)sign*cum[k];
-        int guard=0;
-        while(p->hexagon.turning && ++guard<200) {
-            h=(fabsf(target-h)<0.05f)?target:h+(target-h)*0.5f;
-            feed_pose(p,0x18,h,ax,ay,0.0f);
+    rig->now_ms += CONTROL_PERIOD_MS;
+    GrayObservation o = gray_sensor_update(&rig->sensor, to_raw_mask(0x18U), false, 0.0f);
+    line_follow_update_heading_sample(&rig->follow, o, rig->counts, rig->now_ms,
+                                      rig->dt_s, true,
+                                      use_imu ? HEADING_SAMPLE_OK : HEADING_SAMPLE_FAULT_DATA,
+                                      rig->body_heading_rad - start.heading_rad);
+    CHECK(rig->follow.start_result == LINE_START_ACCEPTED);
+    CHECK(rig->follow.state == LINE_TRACKING);
+    CHECK(rig->follow.route.pose_mode);
+}
+
+static void rig_step(SimRig *rig, uint8_t line_mask, HeadingSample imu_sample)
+{
+    const float tau = 0.025f;
+    float alpha = rig->dt_s / (tau + rig->dt_s);
+    rig->left_speed_cm_s += alpha * (rig->follow.left_target_cm_s - rig->left_speed_cm_s);
+    rig->right_speed_cm_s += alpha * (rig->follow.right_target_cm_s - rig->right_speed_cm_s);
+
+    rig->left_rem_cm += rig->left_speed_cm_s * rig->dt_s;
+    rig->right_rem_cm += rig->right_speed_cm_s * rig->dt_s;
+
+    int32_t dl_ticks = (int32_t)llroundf(rig->left_rem_cm / rig->cm_per_tick);
+    int32_t dr_ticks = (int32_t)llroundf(rig->right_rem_cm / rig->cm_per_tick);
+    float dl_cm = (float)dl_ticks * rig->cm_per_tick;
+    float dr_cm = (float)dr_ticks * rig->cm_per_tick;
+    rig->left_rem_cm -= dl_cm;
+    rig->right_rem_cm -= dr_cm;
+
+    rig->counts.left = (uint16_t)((int32_t)rig->counts.left + ENCODER_LEFT_SIGN * dl_ticks);
+    rig->counts.right = (uint16_t)((int32_t)rig->counts.right + ENCODER_RIGHT_SIGN * dr_ticks);
+
+    bool imu_active = MPU6050_ENABLED && rig->follow.heading_source == HEADING_IMU &&
+                      imu_sample == HEADING_SAMPLE_OK;
+    float yaw_gain = imu_active ? 1.0f : ODOMETRY_HEADING_SCALE;
+    float dtheta = (dl_cm - dr_cm) / WHEEL_TRACK_CM * yaw_gain;
+    float ds = 0.5f * (dl_cm + dr_cm);
+    float mid_h = rig->body_heading_rad + 0.5f * dtheta;
+    rig->axle_x_cm += ds * cosf(mid_h);
+    rig->axle_y_cm += ds * sinf(mid_h);
+    rig->body_heading_rad += dtheta;
+
+    rig->now_ms += CONTROL_PERIOD_MS;
+    GrayObservation obs = gray_sensor_update(&rig->sensor, to_raw_mask(line_mask),
+                                             rig->follow.have_reliable,
+                                             rig->follow.reliable_position);
+    line_follow_update_heading_sample(&rig->follow, obs, rig->counts, rig->now_ms,
+                                      rig->dt_s, false, imu_sample,
+                                      rig->body_heading_rad - rig->follow.route.start_heading_rad);
+}
+
+static uint8_t render_circle_approach_mask(float axle_x, float axle_y, float body_h,
+                                           float target_angle_deg)
+{
+    float sx = axle_x + GRAY_FORWARD_OFFSET_CM * cosf(body_h);
+    float sy = axle_y + GRAY_FORWARD_OFFSET_CM * sinf(body_h);
+    /* Right vertex V0=(345,165); entry line is x=345; fork arm goes diagonally inward. */
+    bool near_v0 = target_angle_deg > 0.0f ? (sy >= 158.0f && sy <= 168.0f)
+                                           : (sy <= 172.0f && sy >= 162.0f);
+    if (near_v0 && fabsf(sx - 345.0f) < 3.0f)
+        return target_angle_deg > 0.0f ? 0x78U : 0x1EU;
+    float dx = sx - 345.0f;
+    if (fabsf(dx) <= 4.0f)
+        return 0x18U;
+    return 0x00U;
+}
+
+static void planner_step_line(RoutePlanner *p, GraySensor *s, uint8_t line_mask,
+                              float *d, float h, uint32_t *t,
+                              float *ax, float *ay, float track_h, float step_cm)
+{
+    *t += CONTROL_PERIOD_MS;
+    *d += step_cm;
+    *ax += step_cm * cosf(track_h);
+    *ay += step_cm * sinf(track_h);
+    GrayObservation o = obs_from_line_mask(s, line_mask, true, 0.0f);
+    route_update_pose(p, o, *d, h, *t, *ax, *ay);
+}
+
+/* ==================== Group 1: Planner CW/CCW & Shifted Pose ==================== */
+
+static void test_planner_cw_and_ccw_and_shifted_pose(void)
+{
+    /* 1a: CW +360 deg from (345,110) heading South (+pi/2), plus translated drift and entry yaw residuals. */
+    const float shifts_x[3] = {0.0f, -25.0f, -25.0f};
+    const float shifts_y[3] = {0.0f, 18.0f, 18.0f};
+    const float yaws[3] = {0.0f, 0.10f, -0.10f};
+    for (unsigned c = 0U; c < 3U; ++c) {
+        RouteStep steps[] = {
+            {1U, 50.0f, HEXAGON, 80, 360.0f, false, 50.0f, 0.0f, HEXAGON_ARC_APPROACH_CM},
+            {1U, 50.0f, STOP,    80,   0.0f, false, 50.0f, 0.0f, 0.0f}
+        };
+        g_start_pose = (RouteStartPose){345.0f, 110.0f, PI_F * 0.5f};
+        RoutePlanner p;
+        GraySensor s;
+        gray_sensor_init(&s);
+        route_init(&p, steps, 2U, NULL, NULL);
+        CHECK(p.valid);
+        route_start(&p, 0.0f, 0U);
+        route_set_speed(&p, 40.0f, 40.0f);
+
+        float d = 0.0f;
+        uint32_t t = 0U;
+        float h = yaws[c];
+        float ax = 345.0f + shifts_x[c];
+        float ay = 110.0f + shifts_y[c];
+        float seg_track_h = PI_F * 0.5f;
+
+        /* Advance past 50 - 27.85 = 22.15 cm distance gate along x = 345 + shift. */
+        while (d < 25.0f)
+            planner_step_line(&p, &s, 0x18U, &d, h, &t, &ax, &ay, seg_track_h, 0.25f);
+        CHECK(p.state == ROUTE_FOLLOW);
+
+        /* Fork confirmation (0x78 center + right branch). */
+        for (unsigned k = 0U; k < 5U && p.state != ROUTE_EXECUTING; ++k)
+            planner_step_line(&p, &s, 0x78U, &d, h, &t, &ax, &ay, seg_track_h, 0.20f);
+        CHECK(p.state == ROUTE_EXECUTING);
+        CHECK(p.hexagon.state == HEXAGON_ENTERING);
+        CHECK(!p.hexagon.turning && !p.hexagon.use_line);
+        NEAR_VAL(p.hexagon.speed_cm_s, 50.0f, 1e-4f);
+
+        /* Straight approach HEXAGON_ARC_APPROACH_CM (30 cm) onto shifted V0 while feeding 0x00 / 0x66. */
+        float entry_d = d;
+        while (d - entry_d < HEXAGON_ARC_APPROACH_CM - 0.3f) {
+            planner_step_line(&p, &s, 0x00U, &d, h, &t, &ax, &ay, seg_track_h, 0.25f);
+            CHECK(p.hexagon.state == HEXAGON_ENTERING);
+            CHECK(!p.hexagon.turning && !p.hexagon.use_line);
         }
-        CHECK(!p->hexagon.turning);
-        if(k==6) break;
-        /* 沿边走线：夹具朝下一顶点收敛（相当于灰度把轴心拉回边线），
-         * 固件的枢轴在“位姿到顶点间隙 ≤ lead”时触发，先于到达顶点。 */
-        vertex(sign,k+1,&vx,&vy);
-        guard=0;
-        while(!p->hexagon.turning && hypotf(vx-ax,vy-ay)>0.6f && ++guard<200) {
-            float dx=vx-ax,dy=vy-ay;
-            float len=hypotf(dx,dy);
-            ax+=dx/len*0.8f;ay+=dy/len*0.8f;
-            feed_pose(p,0x18,h,ax,ay,0.8f);
+        /* Cross HEXAGON_ARC_APPROACH_CM threshold -> transitions to HEXAGON_FOLLOWING. */
+        for (unsigned k = 0U; k < 4U && p.hexagon.state == HEXAGON_ENTERING; ++k)
+            planner_step_line(&p, &s, 0x66U, &d, h, &t, &ax, &ay, seg_track_h, 0.25f);
+        CHECK(p.hexagon.state == HEXAGON_FOLLOWING);
+        CHECK(p.hexagon.turning && !p.hexagon.use_line);
+        float expected_v0x = 345.0f + shifts_x[c];
+        float expected_v0y = 110.0f + shifts_y[c] + d;
+        NEAR_VAL(p.hexagon.center_x_cm, expected_v0x - HEXAGON_ARC_RADIUS_CM, 0.5f);
+        NEAR_VAL(p.hexagon.center_y_cm, expected_v0y, 0.5f);
+
+        /* Walk CW circle of radius R = 32.5 cm from theta=0 to 2*pi, passing blank/multi-region masks. */
+        const unsigned arc_steps = 400U;
+        const float ds = (2.0f * PI_F * HEXAGON_ARC_RADIUS_CM) / (float)arc_steps;
+        const float dphi = (2.0f * PI_F) / (float)arc_steps;
+        float phi = 0.0f;
+        /* When entry yaw had residual, hbase = 0 so target tangent starts aligned with track South (pi/2). */
+        h = 0.0f;
+        for (unsigned k = 0U; k < arc_steps && p.state == ROUTE_EXECUTING; ++k) {
+            t += CONTROL_PERIOD_MS;
+            d += ds;
+            phi += dphi;
+            h = phi;
+            ax = p.hexagon.center_x_cm + HEXAGON_ARC_RADIUS_CM * cosf(phi);
+            ay = p.hexagon.center_y_cm + HEXAGON_ARC_RADIUS_CM * sinf(phi);
+            uint8_t m = (k % 3U == 0U) ? 0x00U : ((k % 3U == 1U) ? 0x99U : 0xFFU);
+            GrayObservation o = obs_from_line_mask(&s, m, false, 0.0f);
+            route_update_pose(&p, o, d, h, t, ax, ay);
+            CHECK(p.state == ROUTE_EXECUTING || p.state == ROUTE_CLEARING);
         }
-        CHECK(p->hexagon.turning);
-        CHECK(p->failure==ROUTE_FAILURE_NONE);
+        CHECK(p.state == ROUTE_CLEARING);
+        CHECK(p.hexagon.state == HEXAGON_DONE);
+        CHECK(p.line_exit_confirmed);
+        CHECK(p.arc_just_exited);
+        NEAR_VAL(p.hexagon.arc_progress_rad, 2.0f * PI_F, 0.15f);
+
+        /* Advance ROUTE_CLEAR_POSE_CM (2.0 cm) -> completes clearing into Row 1 ROUTE_FOLLOW. */
+        for (unsigned k = 0U; k < 15U && p.state == ROUTE_CLEARING; ++k)
+            planner_step_line(&p, &s, 0x00U, &d, h, &t, &ax, &ay, seg_track_h, 0.25f);
+        CHECK(p.state == ROUTE_FOLLOW && p.index == 1U);
     }
-    /* 出环不再由位姿直接交棒，停在 EXITING 等真实出口线确认。 */
-    CHECK(p->hexagon.state==HEXAGON_EXITING);
-    CHECK(p->state==ROUTE_EXECUTING);
-    /* 真实航向是连续的：±360° 环岛结束后车头停在“入口航向 + 6 段枢轴”，
-     * 出口确认帧必须继续给这个航向。若这里回填 h0，通用反向保护会把
-     * (h0 - entry_heading) 当成净转角而误判 WRONG_WAY（测试夹具伪故障）。 */
-    return h;
-}
 
-static void test_ring_completion(void)
-{
-    static const float offsets[2][2]={{0.0f,0.0f},{-25.0f,18.0f}};
-    for(int side=0;side<2;++side) {
-        for(int o=0;o<2;++o) {
-          /* yaw = 入口实测车头相对计划航向的残差：0、与环岛转向同向、
-           * 与环岛转向反向。反向残差是净转角保护最容易误判 WRONG_WAY 的
-           * 情形（顺时针环岛、车头偏左 0.4 rad），必须一并覆盖。 */
-          for(int y=-1;y<=1;++y) {
-            int sign=side?1:-1;
-            float yaw=(float)y*(float)sign*0.4f;
-            RoutePlanner p;float h0;setup(&p,sign,offsets[o][0],offsets[o][1],yaw,&h0);
-            enter_ring(&p,h0);
-            float h_exit=drive_ring(&p,sign,h0);
-            /* 出口线居中确认（连续帧 / 100 ms / 0.5 cm）后才交棒。 */
-            float vx,vy;vertex(sign,0,&vx,&vy);
-            for(int i=0;i<40 && p.hexagon.state==HEXAGON_EXITING;++i)
-                feed_pose(&p,0x18,h_exit,vx,vy,0.5f);
-            CHECK(p.hexagon.state==HEXAGON_DONE);
-            CHECK(p.state==ROUTE_CLEARING);
-            CHECK(p.line_exit_confirmed);
-            /* Pose clearance hands the next row over after 2 cm. */
-            for(int i=0;i<8;i++) feed_pose(&p,0x18,h_exit,vx,vy,0.5f);
-            CHECK(p.index==1 && p.hexagon.state==HEXAGON_OFF);
-          }
+    /* 1b: CCW -360 deg from (345,220) heading North (-pi/2). */
+    {
+        RouteStep steps[] = {
+            {1U, 28.0f, HEXAGON, 160, -360.0f, false, 50.0f, 0.0f, HEXAGON_ARC_APPROACH_CM},
+            {1U, 28.0f, STOP,    160,   90.0f, false, 50.0f, 0.0f, 0.0f}
+        };
+        g_start_pose = (RouteStartPose){345.0f, 220.0f, -PI_F * 0.5f};
+        RoutePlanner p;
+        GraySensor s;
+        gray_sensor_init(&s);
+        route_init(&p, steps, 2U, NULL, NULL);
+        route_start(&p, 0.0f, 0U);
+        route_set_speed(&p, 28.0f, 28.0f);
+
+        float d = 0.0f, h = 0.0f, ax = 345.0f, ay = 220.0f;
+        uint32_t t = 0U;
+        float track_h = -PI_F * 0.5f;
+        while (d < 25.0f)
+            planner_step_line(&p, &s, 0x18U, &d, h, &t, &ax, &ay, track_h, 0.25f);
+        for (unsigned k = 0U; k < 5U && p.state != ROUTE_EXECUTING; ++k)
+            planner_step_line(&p, &s, 0x1EU, &d, h, &t, &ax, &ay, track_h, 0.20f);
+        CHECK(p.state == ROUTE_EXECUTING && p.hexagon.state == HEXAGON_ENTERING);
+
+        while (p.hexagon.state == HEXAGON_ENTERING)
+            planner_step_line(&p, &s, 0x00U, &d, h, &t, &ax, &ay, track_h, 0.25f);
+        CHECK(p.hexagon.state == HEXAGON_FOLLOWING);
+        /* Heading North (-pi/2) with dir=-1: inward left normal points West (-x). Center x = 345 - 32.5 = 312.5! */
+        NEAR_VAL(p.hexagon.center_x_cm, 312.5f, 0.2f);
+        NEAR_VAL(p.hexagon.center_y_cm, 220.0f - d, 0.2f);
+
+        const unsigned arc_steps = 400U;
+        const float ds = (2.0f * PI_F * HEXAGON_ARC_RADIUS_CM) / (float)arc_steps;
+        const float dphi = (2.0f * PI_F) / (float)arc_steps;
+        float phi = 0.0f;
+        for (unsigned k = 0U; k < arc_steps && p.state == ROUTE_EXECUTING; ++k) {
+            t += CONTROL_PERIOD_MS;
+            d += ds;
+            phi += dphi;
+            h = -phi;
+            /* CCW from theta=0 around center: angle decreases as phi increases. */
+            ax = p.hexagon.center_x_cm + HEXAGON_ARC_RADIUS_CM * cosf(-phi);
+            ay = p.hexagon.center_y_cm + HEXAGON_ARC_RADIUS_CM * sinf(-phi);
+            GrayObservation o = obs_from_line_mask(&s, 0x00U, false, 0.0f);
+            route_update_pose(&p, o, d, h, t, ax, ay);
         }
+        CHECK(p.state == ROUTE_CLEARING && p.hexagon.state == HEXAGON_DONE);
+        NEAR_VAL(p.line_exit_heading_rad, -2.0f * PI_F, 0.05f);
+        for (unsigned k = 0U; k < 15U && p.state == ROUTE_CLEARING; ++k)
+            planner_step_line(&p, &s, 0x00U, &d, h, &t, &ax, &ay, track_h, 0.25f);
+        CHECK(p.state == ROUTE_FOLLOW && p.index == 1U);
     }
 }
 
-static void test_guards(void)
+/* ==================== Group 2: Closed-Loop LineFollow Constant-Speed & Radius ==================== */
+
+static void run_closed_loop_speed_case(float turn_speed, float angle_deg, bool use_imu)
 {
-    /* Wrong way: net turn opposite to the configured direction. */
-    RoutePlanner p;float h0;setup(&p,1,0.0f,0.0f,0.0f,&h0);enter_ring(&p,h0);
-    feed_pose(&p,0x18,h0-0.5f,345,165,0.0f);
-    CHECK(p.failure==ROUTE_FAILURE_WRONG_WAY);
-    /* Over-rotation beyond the configured minimum angle + 120 deg. */
-    setup(&p,1,0.0f,0.0f,0.0f,&h0);enter_ring(&p,h0);
-    feed_pose(&p,0x18,h0+6.283f+HEXAGON_OVERANGLE_RAD+0.2f,345,165,0.0f);
-    CHECK(p.failure==ROUTE_FAILURE_TURN_LIMIT);
-    /* Action deadline and distance bound. */
-    setup(&p,1,0.0f,0.0f,0.0f,&h0);enter_ring(&p,h0);
-    now_ms=p.hexagon.action_ms+HEXAGON_ACTION_TIMEOUT_MS;
-    feed_pose(&p,0x18,h0,345,165,0.0f);
-    CHECK(p.failure==ROUTE_FAILURE_ACTION_TIMEOUT);
-    setup(&p,1,0.0f,0.0f,0.0f,&h0);enter_ring(&p,h0);
-    dist_cm=p.entry_cm+HEXAGON_ACTION_MAX_CM;
-    feed_pose(&p,0x18,h0,345,165,0.0f);
-    CHECK(p.failure==ROUTE_FAILURE_ACTION_TIMEOUT);
-    /* Blind ring loss is bounded by the pose cross-track, not the grey timer. */
-    setup(&p,1,0.0f,0.0f,0.0f,&h0);enter_ring(&p,h0);
-    float vx,vy;vertex(1,0,&vx,&vy);
-    float nx,ny;vertex(1,1,&nx,&ny);
-    float ex=nx-vx,ey=ny-vy,el=hypotf(ex,ey);
-    float hturn=h0+HEXAGON_ENTRY_TURN_RAD;
-    for(int i=0;i<20 && p.hexagon.turning;i++) feed_pose(&p,0x18,hturn,vx,vy,0.0f);
-    CHECK(!p.hexagon.turning);
-    /* 15 cm along the leg, then 13 cm to the side. */
-    float px=vx+ex/el*15.0f-ey/el*13.0f;
-    float py=vy+ey/el*15.0f+ex/el*13.0f;
-    for(int i=0;i<80 && p.failure==ROUTE_FAILURE_NONE;i++)
-        feed_pose(&p,0,hturn,px,py,0.2f);
-    CHECK(p.failure==ROUTE_FAILURE_EXIT_LOST);
+    RouteStartPose start = angle_deg > 0.0f
+        ? (RouteStartPose){345.0f, 110.0f, PI_F * 0.5f}
+        : (RouteStartPose){345.0f, 220.0f, -PI_F * 0.5f};
+    RouteStep steps[] = {
+        {1U, turn_speed, HEXAGON, 80, angle_deg, false, 50.0f, 0.0f, HEXAGON_ARC_APPROACH_CM},
+        {1U, turn_speed, STOP,    80,      0.0f, false, 50.0f, 0.0f, 0.0f}
+    };
+    SimRig rig;
+    rig_init(&rig, steps, 2U, start, use_imu);
+
+    bool saw_following = false;
+    bool saw_steady_arc = false;
+    float max_radius_err_cm = 0.0f;
+    float max_speed_err_cm_s = 0.0f;
+    float exit_x = 0.0f, exit_y = 0.0f, exit_h = 0.0f;
+
+    for (unsigned step = 0U; step < 5000U; ++step) {
+        if (rig.follow.route.index > 0U && rig.follow.route.state == ROUTE_FOLLOW)
+            break;
+        CHECK(rig.follow.state != LINE_STOPPED);
+        uint8_t mask = 0x18U;
+        if ((rig.follow.route.state == ROUTE_FOLLOW ||
+             rig.follow.route.state == ROUTE_CANDIDATE) &&
+            rig.follow.route.index == 0U)
+            mask = render_circle_approach_mask(rig.axle_x_cm, rig.axle_y_cm,
+                                               rig.body_heading_rad, angle_deg);
+        else if (rig.follow.route.state == ROUTE_EXECUTING ||
+                 rig.follow.route.state == ROUTE_CLEARING)
+            mask = 0x00U;
+
+        rig_step(&rig, mask, use_imu ? HEADING_SAMPLE_OK : HEADING_SAMPLE_FAULT_DATA);
+
+        if (rig.follow.route.state == ROUTE_EXECUTING &&
+            rig.follow.route.hexagon.state == HEXAGON_FOLLOWING) {
+            saw_following = true;
+            CHECK(!rig.follow.pid.primed);
+            float cx = rig.follow.route.hexagon.center_x_cm;
+            float cy = rig.follow.route.hexagon.center_y_cm;
+            float r_err = fabsf(hypotf(rig.axle_x_cm - cx, rig.axle_y_cm - cy) -
+                                HEXAGON_ARC_RADIUS_CM);
+            if (r_err > max_radius_err_cm) max_radius_err_cm = r_err;
+
+            if (rig.follow.startup_elapsed_s >= STARTUP_RAMP_TIME_S - 1e-4f &&
+                rig.follow.route.hexagon.arc_progress_rad > 0.6f) {
+                float center_spd = 0.5f * (rig.follow.left_target_cm_s +
+                                           rig.follow.right_target_cm_s);
+                float expected = fminf(turn_speed, WHEEL_TARGET_MAX_CM_S);
+                float sp_err = fabsf(center_spd - expected);
+                if (fabsf(rig.follow.base - expected) <= 0.05f) {
+                    saw_steady_arc = true;
+                    if (sp_err > max_speed_err_cm_s) max_speed_err_cm_s = sp_err;
+                    if (angle_deg > 0.0f) {
+                        CHECK(rig.follow.left_target_cm_s > rig.follow.right_target_cm_s);
+                    } else {
+                        CHECK(rig.follow.right_target_cm_s > rig.follow.left_target_cm_s);
+                    }
+                    float yaw_gain = (MPU6050_ENABLED && use_imu) ? 1.0f : ODOMETRY_HEADING_SCALE;
+                    float expected_half_diff = (expected * (WHEEL_TRACK_CM / (2.0f * HEXAGON_ARC_RADIUS_CM))) /
+                                               yaw_gain;
+                    float actual_half_diff = fabsf(rig.follow.correction);
+                    NEAR_VAL(actual_half_diff, expected_half_diff, 1.5f);
+                }
+            }
+        }
+        if (rig.follow.route.state == ROUTE_CLEARING &&
+            rig.follow.route.index == 0U && exit_x == 0.0f) {
+            exit_x = rig.axle_x_cm;
+            exit_y = rig.axle_y_cm;
+            exit_h = rig.body_heading_rad;
+        }
+    }
+    CHECK(saw_following);
+    CHECK(saw_steady_arc);
+    CHECK(rig.follow.route.index == 1U && rig.follow.route.state == ROUTE_FOLLOW);
+    CHECK(max_radius_err_cm < 0.8f);
+    CHECK(max_speed_err_cm_s <= 0.25f);
+    /* Circle tangent closes back onto x=345 near V0=(345,165) (allowing small gate confirmation offset <=3 cm along y). */
+    NEAR_VAL(exit_x, 345.0f, 1.5f);
+    NEAR_VAL(exit_y, 165.0f, 4.0f);
+    NEAR_VAL(wrap_angle(exit_h - start.heading_rad), 0.0f, 0.08f);
 }
 
-static void test_entry_deadline(void)
+static void test_closed_loop_constant_speed_and_radius(void)
 {
-    /* 段距为 0（仅计数授权）的旧表没有“剩余段距”可数，仍按固定 V0 的位姿
-     * 距离入环；位姿始终够不到 V0 时必须命中 35 cm 的入口边界。 */
-    RoutePlanner p;float h0;setup_seg(&p,1,0.0f,0.0f,0.0f,0.0f,&h0);
-    float vx,vy;vertex(1,0,&vx,&vy);
-    for(int i=0;i<45;i++) feed_line(&p,0x18,h0,0.5f);
-    for(int i=0;i<8;i++) feed_line(&p,0x19,h0,0.05f);
-    CHECK(p.state==ROUTE_EXECUTING);
-    /* Never reaching V0 must hit the bounded entry approach: hold the pose far
-     * from V0 (feet planted at the gate) while distance advances. */
-    for(int i=0;i<120 && p.failure==ROUTE_FAILURE_NONE;i++)
-        feed_pose(&p,0x18,h0,vx,vy-30.0f,0.4f);
-    CHECK(p.failure==ROUTE_FAILURE_ENTRY_SPEED);
+    const float speeds[3] = {28.0f, 50.0f, 64.0f};
+    for (unsigned s = 0U; s < 3U; ++s) {
+        if (MPU6050_ENABLED) {
+            run_closed_loop_speed_case(speeds[s], 360.0f, true);
+            run_closed_loop_speed_case(speeds[s], -360.0f, true);
+        }
+        run_closed_loop_speed_case(speeds[s], 360.0f, false);
+        run_closed_loop_speed_case(speeds[s], -360.0f, false);
+    }
+}
+
+/* ==================== Group 3: Gray PID Pause, Immunity & Post-HEXAGON Gap ==================== */
+
+static void test_gray_pid_pause_and_immunity(void)
+{
+    RouteStartPose start = {345.0f, 110.0f, PI_F * 0.5f};
+    RouteStep steps[] = {
+        {1U, 28.0f, HEXAGON, 80, 360.0f, false, 50.0f, 0.0f, HEXAGON_ARC_APPROACH_CM},
+        {1U, 28.0f, STOP,    80,   0.0f, false, 50.0f, 0.0f, 0.0f}
+    };
+    /* 5 parallel rigs experiencing wildly different gray patterns throughout HEXAGON. */
+    enum { NUM_PATTERNS = 5 };
+    SimRig rigs[NUM_PATTERNS];
+    for (unsigned i = 0U; i < NUM_PATTERNS; ++i)
+        rig_init(&rigs[i], steps, 2U, start, MPU6050_ENABLED != 0);
+
+    bool checked_arc = false;
+    for (unsigned step = 0U; step < 4000U; ++step) {
+        if (rigs[0].follow.route.index > 0U && rigs[0].follow.route.state == ROUTE_FOLLOW)
+            break;
+        for (unsigned i = 0U; i < NUM_PATTERNS; ++i) {
+            uint8_t mask = 0x18U;
+            if ((rigs[i].follow.route.state == ROUTE_FOLLOW ||
+                 rigs[i].follow.route.state == ROUTE_CANDIDATE) &&
+                rigs[i].follow.route.index == 0U) {
+                mask = render_circle_approach_mask(rigs[i].axle_x_cm, rigs[i].axle_y_cm,
+                                                   rigs[i].body_heading_rad, 360.0f);
+            } else if (rigs[i].follow.route.state == ROUTE_EXECUTING) {
+                if (i == 0U) mask = 0x00U; /* Sustained >5s / >230cm loss */
+                else if (i == 1U) mask = 0xFFU; /* Full white bar */
+                else if (i == 2U) mask = ((step / 12U) % 2U == 0U) ? 0x66U : 0x99U; /* Ambiguous/hollow */
+                else if (i == 3U) mask = ((step / 10U) % 2U == 0U) ? 0x01U : 0x80U; /* Extreme edge bias */
+                else {
+                    /* Synthetic ~287 deg false branch/center crossing sequence */
+                    float prog = rigs[i].follow.route.hexagon.arc_progress_rad;
+                    if (prog >= 4.7f && prog <= 5.3f) mask = (step % 20U < 10U) ? 0x70U : 0x18U;
+                    else mask = 0x00U;
+                }
+            } else {
+                mask = 0x00U;
+            }
+            rig_step(&rigs[i], mask,
+                     MPU6050_ENABLED ? HEADING_SAMPLE_OK : HEADING_SAMPLE_FAULT_DATA);
+            CHECK(rigs[i].follow.state != LINE_STOPPED);
+            CHECK(rigs[i].follow.stop_reason == LINE_STOP_NONE);
+        }
+        if (rigs[0].follow.route.state == ROUTE_EXECUTING &&
+            rigs[0].follow.route.hexagon.state == HEXAGON_FOLLOWING)
+            checked_arc = true;
+
+        if (rigs[0].follow.route.state == ROUTE_EXECUTING ||
+            (rigs[0].follow.route.state == ROUTE_CLEARING && rigs[0].follow.route.index == 0U)) {
+            for (unsigned i = 0U; i < NUM_PATTERNS; ++i) {
+                CHECK(!rigs[i].follow.pid.primed);
+                CHECK(rigs[i].follow.route.state == rigs[0].follow.route.state);
+                CHECK(rigs[i].follow.route.hexagon.state == rigs[0].follow.route.hexagon.state);
+                NEAR_VAL(rigs[i].follow.left_target_cm_s, rigs[0].follow.left_target_cm_s, 1e-5f);
+                NEAR_VAL(rigs[i].follow.right_target_cm_s, rigs[0].follow.right_target_cm_s, 1e-5f);
+            }
+        }
+    }
+    CHECK(checked_arc);
+    CHECK(rigs[0].follow.odometry.distance_cm > 230.0f);
+    CHECK(rigs[0].now_ms > 5000U);
+    for (unsigned i = 0U; i < NUM_PATTERNS; ++i) {
+        CHECK(rigs[i].follow.route.index == 1U);
+        CHECK(rigs[i].follow.route.state == ROUTE_FOLLOW);
+    }
+
+    /* Post-HEXAGON Row 11 (50 cm to (345,220)): 38 cm continuous 0x00 (>30 cm normal pose limit),
+     * then >=4-channel branch 0x0F at (345,220) authorizes -90 deg without prior centered frames. */
+    {
+        RouteStep post_steps[] = {
+            {1U, 50.0f, HEXAGON,     80, 360.0f, false, 50.0f, 0.0f, HEXAGON_ARC_APPROACH_CM},
+            {1U, 50.0f, CUSTOM_TURN, 80, -90.0f, false, 50.0f, 0.0f, 9.0f},
+            {1U, 50.0f, STOP,        80,   0.0f, false, 50.0f, 0.0f, 0.0f}
+        };
+        SimRig gap_rig;
+        rig_init(&gap_rig, post_steps, 3U, start, MPU6050_ENABLED != 0);
+        for (unsigned k = 0U; k < 4000U && !(gap_rig.follow.route.index == 1U &&
+             gap_rig.follow.route.state == ROUTE_FOLLOW); ++k) {
+            uint8_t m = (gap_rig.follow.route.index == 0U &&
+                         (gap_rig.follow.route.state == ROUTE_FOLLOW ||
+                          gap_rig.follow.route.state == ROUTE_CANDIDATE))
+                ? render_circle_approach_mask(gap_rig.axle_x_cm, gap_rig.axle_y_cm,
+                                              gap_rig.body_heading_rad, 360.0f)
+                : 0x00U;
+            rig_step(&gap_rig, m, MPU6050_ENABLED ? HEADING_SAMPLE_OK : HEADING_SAMPLE_FAULT_DATA);
+            CHECK(gap_rig.follow.state != LINE_STOPPED);
+        }
+        CHECK(gap_rig.follow.route.index == 1U && gap_rig.follow.route.state == ROUTE_FOLLOW);
+        float row11_start_d = gap_rig.follow.odometry.distance_cm;
+        while (gap_rig.follow.odometry.distance_cm - row11_start_d < 38.0f) {
+            rig_step(&gap_rig, 0x00U, MPU6050_ENABLED ? HEADING_SAMPLE_OK : HEADING_SAMPLE_FAULT_DATA);
+            CHECK(gap_rig.follow.state != LINE_STOPPED);
+            CHECK(gap_rig.follow.route.index == 1U && gap_rig.follow.route.state == ROUTE_FOLLOW);
+        }
+        /* Now feed >=4-channel branch 0x0F (without 3 centered frames beforehand). */
+        for (unsigned k = 0U; k < 40U && gap_rig.follow.route.state != ROUTE_EXECUTING; ++k) {
+            rig_step(&gap_rig, 0x0FU, MPU6050_ENABLED ? HEADING_SAMPLE_OK : HEADING_SAMPLE_FAULT_DATA);
+            CHECK(gap_rig.follow.state != LINE_STOPPED);
+        }
+        CHECK(gap_rig.follow.route.index == 1U);
+        CHECK(gap_rig.follow.route.state == ROUTE_EXECUTING);
+    }
+}
+
+/* ==================== Group 4: Safety Guards, Mid-Arc IMU Fault, Crawl, Legacy ==================== */
+
+static void test_safety_guards_and_legacy(void)
+{
+    /* 4a: Planner WRONG_WAY, TURN_LIMIT, ACTION_TIMEOUT, and legacy ENTRY_SPEED. */
+    {
+        RouteStep steps[] = {
+            {1U, 50.0f, HEXAGON, 80, 360.0f, false, 0.0f, 0.0f, HEXAGON_ARC_APPROACH_CM},
+            {0U, 50.0f, STOP,    80,   0.0f, false, 5.0f, 0.0f, 0.0f}
+        };
+        g_start_pose = (RouteStartPose){345.0f, 110.0f, PI_F * 0.5f};
+        GraySensor s;
+        RoutePlanner p;
+        float d, h;
+        uint32_t t;
+
+        /* Wrong way: net turn < -JUNCTION_WRONG_WAY_RAD */
+        gray_sensor_init(&s);
+        route_init(&p, steps, 2U, NULL, NULL);
+        route_start(&p, 0.0f, 0U);
+        route_set_speed(&p, 30.0f, 30.0f);
+        d = 0.0f; h = 0.0f; t = 0U;
+        for (unsigned k = 0U; k < 5U; ++k) {
+            t += 5U; d += 0.1f;
+            route_update_pose(&p, obs_from_line_mask(&s, 0xFFU, true, 0.0f), d, h, t, 345.0f, 110.0f + d);
+        }
+        CHECK(p.state == ROUTE_EXECUTING);
+        t += 5U; d += 0.1f; h = -(JUNCTION_WRONG_WAY_RAD + 0.05f);
+        route_update_pose(&p, obs_from_line_mask(&s, 0x00U, false, 0.0f), d, h, t, 345.0f, 110.0f + d);
+        CHECK(p.state == ROUTE_FAILED && p.failure == ROUTE_FAILURE_WRONG_WAY);
+
+        /* Over-angle turn limit */
+        gray_sensor_init(&s);
+        route_init(&p, steps, 2U, NULL, NULL);
+        route_start(&p, 0.0f, 0U);
+        route_set_speed(&p, 30.0f, 30.0f);
+        d = 0.0f; h = 0.0f; t = 0U;
+        for (unsigned k = 0U; k < 5U; ++k) {
+            t += 5U; d += 0.1f;
+            route_update_pose(&p, obs_from_line_mask(&s, 0xFFU, true, 0.0f), d, h, t, 345.0f, 110.0f + d);
+        }
+        CHECK(p.state == ROUTE_EXECUTING);
+        t += 5U; d += 0.1f; h = 2.0f * PI_F + HEXAGON_OVERANGLE_RAD + 0.05f;
+        route_update_pose(&p, obs_from_line_mask(&s, 0x00U, false, 0.0f), d, h, t, 345.0f, 110.0f + d);
+        CHECK(p.state == ROUTE_FAILED && p.failure == ROUTE_FAILURE_TURN_LIMIT);
+
+        /* Action timeout by ms and by distance */
+        gray_sensor_init(&s);
+        route_init(&p, steps, 2U, NULL, NULL);
+        route_start(&p, 0.0f, 0U);
+        route_set_speed(&p, 30.0f, 30.0f);
+        d = 0.0f; t = 0U;
+        for (unsigned k = 0U; k < 5U; ++k) {
+            t += 5U; d += 0.1f;
+            route_update_pose(&p, obs_from_line_mask(&s, 0xFFU, true, 0.0f), d, 0.0f, t, 345.0f, 110.0f + d);
+        }
+        CHECK(p.state == ROUTE_EXECUTING);
+        route_update_pose(&p, obs_from_line_mask(&s, 0x00U, false, 0.0f), d, 0.0f,
+                          p.hexagon.action_ms + HEXAGON_ACTION_TIMEOUT_MS, 345.0f, 140.0f);
+        CHECK(p.state == ROUTE_FAILED && p.failure == ROUTE_FAILURE_ACTION_TIMEOUT);
+
+        gray_sensor_init(&s);
+        route_init(&p, steps, 2U, NULL, NULL);
+        route_start(&p, 0.0f, 0U);
+        route_set_speed(&p, 30.0f, 30.0f);
+        d = 0.0f; t = 0U;
+        for (unsigned k = 0U; k < 5U; ++k) {
+            t += 5U; d += 0.1f;
+            route_update_pose(&p, obs_from_line_mask(&s, 0xFFU, true, 0.0f), d, 0.0f, t, 345.0f, 110.0f + d);
+        }
+        CHECK(p.state == ROUTE_EXECUTING);
+        route_update_pose(&p, obs_from_line_mask(&s, 0x00U, false, 0.0f),
+                          p.entry_cm + HEXAGON_ACTION_MAX_CM + 1.0f, 0.0f, t + 5U, 345.0f, 140.0f);
+        CHECK(p.state == ROUTE_FAILED && p.failure == ROUTE_FAILURE_ACTION_TIMEOUT);
+
+        /* Legacy pose-only entry guard (segment_length==0 && turn_approach_cm==0) stuck away from V0 */
+        RouteStep legacy_steps[] = {
+            {1U, 50.0f, HEXAGON, 80, 360.0f, false, 0.0f, 0.0f, 0.0f},
+            {0U, 50.0f, STOP,    80,   0.0f, false, 5.0f, 0.0f, 0.0f}
+        };
+        gray_sensor_init(&s);
+        route_init(&p, legacy_steps, 2U, NULL, NULL);
+        route_start(&p, 0.0f, 0U);
+        route_set_speed(&p, 30.0f, 30.0f);
+        d = 0.0f; t = 0U;
+        for (unsigned k = 0U; k < 5U; ++k) {
+            t += 5U; d += 0.1f;
+            route_update_pose(&p, obs_from_line_mask(&s, 0xFFU, true, 0.0f), d, 0.0f, t, 0.0f, 0.0f);
+        }
+        CHECK(p.state == ROUTE_EXECUTING && p.hexagon.state == HEXAGON_ENTERING);
+        route_update_pose(&p, obs_from_line_mask(&s, 0x00U, false, 0.0f),
+                          p.entry_cm + HEXAGON_ENTRY_APPROACH_MAX_CM + 0.5f, 0.0f,
+                          t + 5U, 0.0f, 0.0f);
+        CHECK(p.state == ROUTE_FAILED && p.failure == ROUTE_FAILURE_ENTRY_SPEED);
+    }
+
+    /* 4b: Mid-arc IMU fault fallback -> finishes 360 deg on encoder heading without stopping. */
+#if MPU6050_ENABLED
+    {
+        RouteStartPose start = {345.0f, 110.0f, PI_F * 0.5f};
+        RouteStep steps[] = {
+            {1U, 28.0f, HEXAGON, 80, 360.0f, false, 50.0f, 0.0f, HEXAGON_ARC_APPROACH_CM},
+            {1U, 28.0f, STOP,    80,   0.0f, false, 50.0f, 0.0f, 0.0f}
+        };
+        SimRig rig;
+        rig_init(&rig, steps, 2U, start, true);
+        bool fault_injected = false;
+        for (unsigned step = 0U; step < 5000U; ++step) {
+            if (rig.follow.route.index > 0U && rig.follow.route.state == ROUTE_FOLLOW)
+                break;
+            uint8_t mask = (rig.follow.route.state == ROUTE_FOLLOW ||
+                            rig.follow.route.state == ROUTE_CANDIDATE)
+                ? render_circle_approach_mask(rig.axle_x_cm, rig.axle_y_cm,
+                                              rig.body_heading_rad, 360.0f)
+                : 0x00U;
+            HeadingSample hs = HEADING_SAMPLE_OK;
+            if (!fault_injected &&
+                rig.follow.route.state == ROUTE_EXECUTING &&
+                rig.follow.route.hexagon.state == HEXAGON_FOLLOWING &&
+                rig.follow.route.hexagon.arc_progress_rad >= PI_F) {
+                hs = HEADING_SAMPLE_FAULT_DATA;
+                fault_injected = true;
+            }
+            rig_step(&rig, mask, hs);
+            CHECK(rig.follow.state != LINE_STOPPED);
+            if (fault_injected) {
+                CHECK(rig.follow.heading_source == HEADING_ENCODER);
+            }
+        }
+        CHECK(fault_injected);
+        CHECK(rig.follow.heading_source == HEADING_ENCODER);
+        CHECK(rig.follow.route.index == 1U && rig.follow.route.state == ROUTE_FOLLOW);
+    }
+#endif
+
+    /* 4c: Preceding turn turn_exit_search crawl (8.0 cm) into HEXAGON preserves origin_cm. */
+    {
+        RouteStep steps[] = {
+            {1U, 28.0f, CUSTOM_TURN, 80, -90.0f, false, 25.0f, 0.0f, 9.0f},
+            {1U, 28.0f, HEXAGON,     80, 360.0f, false, 50.0f, 0.0f, HEXAGON_ARC_APPROACH_CM},
+            {1U, 28.0f, STOP,        80,   0.0f, false, 50.0f, 0.0f, 0.0f}
+        };
+        g_start_pose = (RouteStartPose){375.0f, 110.0f, PI_F};
+        RoutePlanner p;
+        GraySensor s;
+        gray_sensor_init(&s);
+        route_init(&p, steps, 3U, NULL, NULL);
+        route_start(&p, 0.0f, 0U);
+        route_set_speed(&p, 28.0f, 28.0f);
+
+        float d = 0.0f, h = 0.0f, ax = 375.0f, ay = 110.0f;
+        uint32_t t = 0U;
+        for (unsigned k = 0U; k < 10U; ++k)
+            planner_step_line(&p, &s, 0x18U, &d, h, &t, &ax, &ay, PI_F, 0.30f);
+        for (unsigned k = 0U; k < 5U && p.state != ROUTE_EXECUTING; ++k)
+            planner_step_line(&p, &s, 0x1EU, &d, h, &t, &ax, &ay, PI_F, 0.25f);
+        CHECK(p.state == ROUTE_EXECUTING);
+        /* Advance turn_approach_cm (9 cm) then complete -90 deg turn away from waypoint (>14 cm)
+         * so pose handoff does not fire and turn_exit_search starts. */
+        while (p.turn_approaching)
+            planner_step_line(&p, &s, 0x00U, &d, h, &t, &ax, &ay, PI_F, 0.25f);
+        CHECK(p.close_corner_tracking);
+        for (unsigned k = 0U; k < 6U && !p.turn_exit_search; ++k) {
+            t += 5U; d += 0.1f; h -= 0.28f;
+            if (h < -PI_F * 0.5f) h = -PI_F * 0.5f;
+            ax = 345.0f; ay = 90.0f; /* >14 cm away from corner (345,110) */
+            route_update_pose(&p, obs_from_line_mask(&s, 0x00U, false, 0.0f), d, h, t, ax, ay);
+        }
+        CHECK(p.turn_exit_search);
+        float d_search_start = d;
+        float crawled = 0.0f;
+        while (crawled < 8.0f) {
+            planner_step_line(&p, &s, 0x00U, &d, h, &t, &ax, &ay, PI_F * 0.5f, 0.25f);
+            crawled = d - d_search_start;
+            CHECK(p.turn_exit_search);
+        }
+        /* Now exit line confirms (LINE_CONFIRM_SAMPLES=3 of 0x18) -> anchor_next_segment subtracts crawl! */
+        for (unsigned k = 0U; k < 4U && p.state != ROUTE_CLEARING; ++k)
+            planner_step_line(&p, &s, 0x18U, &d, h, &t, &ax, &ay, PI_F * 0.5f, 0.10f);
+        CHECK(p.state == ROUTE_CLEARING);
+        NEAR_VAL(p.next_segment_origin_cm, d_search_start, 0.6f);
+        for (unsigned k = 0U; k < 15U && p.state == ROUTE_CLEARING; ++k)
+            planner_step_line(&p, &s, 0x18U, &d, h, &t, &ax, &ay, PI_F * 0.5f, 0.25f);
+        CHECK(p.state == ROUTE_FOLLOW && p.index == 1U);
+        NEAR_VAL(p.origin_cm, d_search_start, 0.6f);
+    }
+
+    /* 4d: Legacy !pose_mode (route_update with NaN pose) -> HEXAGON_EXITING -> ROUTE_CLEARING. */
+    {
+        RouteStep steps[] = {
+            {1U, 50.0f, HEXAGON, 80, 360.0f, false, 50.0f, 0.0f, HEXAGON_ARC_APPROACH_CM},
+            {1U, 50.0f, STOP,    80,   0.0f, false, 50.0f, 0.0f, 0.0f}
+        };
+        GraySensor s;
+        RoutePlanner p;
+        gray_sensor_init(&s);
+        route_init(&p, steps, 2U, NULL, NULL);
+        route_start(&p, 0.0f, 0U);
+        route_set_speed(&p, 30.0f, 30.0f);
+        float d = 0.0f, h = 0.0f;
+        uint32_t t = 0U;
+        while (d < 25.0f) {
+            t += 5U; d += 0.25f;
+            route_update(&p, obs_from_line_mask(&s, 0x18U, true, 0.0f), d, h, t);
+        }
+        for (unsigned k = 0U; k < 5U && p.state != ROUTE_EXECUTING; ++k) {
+            t += 5U; d += 0.20f;
+            route_update(&p, obs_from_line_mask(&s, 0xFFU, true, 0.0f), d, h, t);
+        }
+        CHECK(!p.pose_mode);
+        CHECK(p.state == ROUTE_EXECUTING && p.hexagon.state == HEXAGON_ENTERING);
+        while (p.hexagon.state == HEXAGON_ENTERING) {
+            t += 5U; d += 0.25f;
+            route_update(&p, obs_from_line_mask(&s, 0x00U, false, 0.0f), d, h, t);
+        }
+        CHECK(p.hexagon.state == HEXAGON_FOLLOWING);
+        const float full_arc = 2.0f * PI_F * HEXAGON_ARC_RADIUS_CM;
+        for (unsigned k = 0U; k < 300U && p.hexagon.state == HEXAGON_FOLLOWING; ++k) {
+            t += 5U;
+            d += full_arc / 250.0f;
+            h += (2.0f * PI_F) / 250.0f;
+            route_update(&p, obs_from_line_mask(&s, 0x00U, false, 0.0f), d, h, t);
+        }
+        CHECK(p.hexagon.state == HEXAGON_EXITING);
+        for (unsigned k = 0U; k < 30U && p.state == ROUTE_EXECUTING; ++k) {
+            t += 5U; d += 0.20f;
+            route_update(&p, obs_from_line_mask(&s, 0x18U, true, 0.0f), d, h, t);
+        }
+        CHECK(p.state == ROUTE_CLEARING && p.hexagon.state == HEXAGON_DONE);
+    }
 }
 
 int main(void)
 {
-    test_ring_completion();
-    test_guards();
-    test_entry_deadline();
-    printf("PASS: pose hexagon ring polygon, anchored geometry, guards (%u checks)\n",checks);
+    test_planner_cw_and_ccw_and_shifted_pose();
+    test_closed_loop_constant_speed_and_radius();
+    test_gray_pid_pause_and_immunity();
+    test_safety_guards_and_legacy();
+    printf("PASS ins_hexagon invert=%d imu=%d scale=%.3f\n",
+           GRAY_INVERT_ENABLED, MPU6050_ENABLED, (double)ODOMETRY_HEADING_SCALE);
     return 0;
 }

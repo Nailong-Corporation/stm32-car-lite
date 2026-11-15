@@ -462,11 +462,8 @@ static void begin_action(RoutePlanner *p,float d,float h,uint32_t now)
     if(p->steps[p->index].action==HEXAGON && !p->passing_junction) {
         p->hexagon=(HexagonNavigation){.state=HEXAGON_ENTERING,
             .phase_ms=now,.action_ms=now,.line_ms=now,.phase_cm=d,.line_cm=d,.branch_cm=d,
-            .hold_heading=h,
+            .hold_heading=h,.target_heading=h,.use_line=false,.turning=false,
             .speed_cm_s=fminf(p->steps[p->index].turn_speed,WHEEL_TARGET_MAX_CM_S)};
-        /* 环岛锚点不在这里算：入环直行阶段还无法保证位姿已落到线上，锚点
-         * 在 ENTERING→FOLLOWING 的枢轴点用当时的位姿定义（见 hexagon_update）。
-         * 只平移不旋转，之后所有顶点都相对这个锚点。 */
     }
 }
 static float entry_speed_limit_at(const RoutePlanner *p,size_t index,bool active_action)
@@ -491,6 +488,10 @@ static void accept_target(RoutePlanner *p,float d,float h,uint32_t now)
     }
     begin_action(p,d,h,now);
 }
+static bool adjacent_close_or_hexagon(const RouteStep *next)
+{
+    return next && (close_corner_row(next) || next->action==HEXAGON);
+}
 static void anchor_next_segment(RoutePlanner *p,float d,uint32_t now)
 {
     p->next_segment_origin_cm=d;p->next_segment_ms=now;
@@ -499,7 +500,7 @@ static void anchor_next_segment(RoutePlanner *p,float d,uint32_t now)
      * “离口确认点”语义（用户表按此标定；2026-11-12 改成角点后 R19 这类
      * 行内装饰件落进门禁窗口，出现提前左转，故回退）。 */
     if(p->close_corner_tracking && p->index+1<p->count &&
-       close_corner_row(&p->steps[p->index+1])) {
+       adjacent_close_or_hexagon(&p->steps[p->index+1])) {
         p->next_segment_origin_cm-=p->short_link_forward_cm;
         /* 本行用了三极管提前量就把它加回原点：提前量只移动起转点，
          * 不改变“角点到角点”的段距记账，否则后续每行都会累计前移。 */
@@ -515,7 +516,7 @@ static void start_pivot_tracking(RoutePlanner *p,float d,float h,uint32_t now)
     p->short_link_tracking=!p->passing_junction && p->index+1<p->count &&
         p->steps[p->index+1].short_link_cm>0 && ordinary_right_angle(p->steps[p->index]);
     p->close_corner_tracking=p->pose_mode && !p->passing_junction &&
-        p->index+1<p->count && close_corner_row(&p->steps[p->index+1]) &&
+        p->index+1<p->count && adjacent_close_or_hexagon(&p->steps[p->index+1]) &&
         (ordinary_right_angle(p->steps[p->index]) || close_corner_row(&p->steps[p->index]));
     if(!p->short_link_tracking && !p->close_corner_tracking) return;
     p->short_link_heading=p->entry_heading+route_turn_target_rad(p);
@@ -776,195 +777,145 @@ static bool component_recovery(RoutePlanner *p,GrayObservation o,float d,float h
      * or changing the turn angle baseline. */
     return false;
 }
-static float ring_vertex_x(int dir,int i,float sign)
-{
-    (void)sign;
-    int k=dir>0 ? (6-(i%6))%6 : i%6;
-    return HEXAGON_CENTER_X_CM+HEXAGON_SIDE_CM*cosf(-(float)k*(float)M_PI/3.0f);
-}
-static float ring_vertex_y(int dir,int i,float sign)
-{
-    (void)sign;
-    int k=dir>0 ? (6-(i%6))%6 : i%6;
-    return HEXAGON_CENTER_Y_CM+HEXAGON_SIDE_CM*sinf(-(float)k*(float)M_PI/3.0f);
-}
-/* Pose-driven regular hexagon traversal (2026-11-07).
+/* INS circular-arc hexagon traversal (2026-11-15).
  *
- * The ring has one external connection (right vertex V0), so a loop entered
- * from one side has to leave on the other side.  The table's HEXAGON angle
- * sign selects the direction (+ = clockwise) and the traversal uses the known
- * 35 cm edges / 60 deg vertices with odometry + IMU: waiting for the 24 cm
- * look-ahead bar to find the next vertex cannot work on 35 cm edges, and the
- * old tangent/branch exit assumption does not hold for this lollipop.
- * The 8-channel line still centres the car along each edge. */
+ * The roundabout is entered cleanly from V0(345,165) along x=345: after the
+ * entry junction confirms, the axle drives straight by turn_approach_cm (or
+ * HEXAGON_ARC_APPROACH_CM = 30.0 cm) onto the tangent point V0, then executes
+ * a constant-speed circular arc of radius HEXAGON_ARC_RADIUS_CM (32.5 cm)
+ * using INS (odometry + IMU heading with encoder fallback) while pausing the
+ * gray PID so missing lines or printed R14 graphics never cause loss/ambiguity stops. */
 static void hexagon_update(RoutePlanner *p,GrayObservation o,float d,float h,
                            uint32_t now,bool adjacent)
 {
     HexagonNavigation *x=&p->hexagon;
     int dir=route_turn_target_rad(p)>=0.0f?1:-1;
+    float target_rad=fabsf(route_turn_target_rad(p));
     float h0=p->entry_heading;
-    /* 环岛顶点方向是赛道固定几何：枢轴目标应相对“本行计划航向”，而不是
-     * 动作开始瞬间的实测车头。整圈多个枢轴的残差会让入口实测航向偏 20~30°，
-     * 若直接拿它当 30/60° 的基准，整个六边形会跟着转偏。净转角保护仍用 h0
-     * （实测入口航向），避免把既有残差误判成反向。 */
+    /* 基准取本行计划航向（相对 entry_heading 解缠绕），避免前段枢轴残差
+     * 让圆弧切线相对赛道正轴歪斜；净转角保护仍以实测入口航向 h0 为准。 */
     float hbase=h0;
     if(p->pose_cross_valid) hbase=h0+wrap_rad(p->pose_seg_heading_rad-h0);
-    const float turn_angles[7]={HEXAGON_ENTRY_TURN_RAD,HEXAGON_TURN_RAD,HEXAGON_TURN_RAD,
-        HEXAGON_TURN_RAD,HEXAGON_TURN_RAD,HEXAGON_TURN_RAD,HEXAGON_ENTRY_TURN_RAD};
-    float cumulative[7];
-    for(int i=0;i<7;++i) cumulative[i]=(i>0?cumulative[i-1]:0.0f)+turn_angles[i];
     float axle_x=p->pose_axle_x_cm,axle_y=p->pose_axle_y_cm;
-    /* 环岛速度计划（2026-11-09）：顶点仍是固定枢轴，直边按 HEXAGON_LEG_SPEED
-     * 行驶，并用 a_safe 向下一顶点做减速包络，保证枢轴仍从切点起步。 */
     {
-        float pivot=fminf(p->steps[p->index].turn_speed,WHEEL_TARGET_MAX_CM_S);
-        float ring_speed=pivot;
-        if(x->state==HEXAGON_FOLLOWING && !x->turning) {
-            float leg=fminf(fmaxf(HEXAGON_LEG_SPEED_CM_S,pivot),route_cruise_speed(p));
-            float gap=hypotf(x->vertex_x_cm-axle_x,x->vertex_y_cm-axle_y)-
-                HEXAGON_PIVOT_LEAD_CM;
-            ring_speed=fminf(leg,sqrtf(pivot*pivot+2.0f*BRAKING_SAFE_DECEL_CM_S2*
-                fmaxf(0.0f,gap)));
-        } else if(x->state==HEXAGON_EXITING) {
-            /* 出环按离口速度收线：现场（方案 10，2026-11-13）出环时线已在
-             * 探头最外侧（position≈+7），28 cm/s 交棒后 STOP 行没来得及回中。 */
+        float ring_speed=fminf(p->steps[p->index].turn_speed,WHEEL_TARGET_MAX_CM_S);
+        if(x->state==HEXAGON_EXITING)
             ring_speed=fminf(ring_speed,JUNCTION_EXIT_SPEED_CM_S);
-        }
         x->speed_cm_s=ring_speed;
     }
     if((uint32_t)(now-x->action_ms)>=HEXAGON_ACTION_TIMEOUT_MS ||
        fabsf(d-p->entry_cm)>=HEXAGON_ACTION_MAX_CM) {
         fail(p,ROUTE_FAILURE_ACTION_TIMEOUT);return;
     }
-    /* Direction / over-rotation guards (the polygon FSM bypasses the generic
-     * EXECUTING checks, so it must not lose them). */
     {
-        float target_rad=fabsf(route_turn_target_rad(p));
-        /* 基准必须用 h0（实测入口航向），不能换成 hbase：净转角是“相对车
-         * 进入环岛时的车头”转了多少。若用计划航向作基准，入口残留偏差本身
-         * 就成了净转角——残差方向与环岛转向相反时（例如顺时针环岛但车头
-         * 偏左 20~30°），动作第一帧就会净转角 ≈ −0.4 rad 而被误判 WRONG_WAY。
-         * 用 h0 时残差在起步帧相互抵消，枢轴修正到计划航向的行程仍记为正。 */
         float net=(h-h0)*(float)dir;
         if(net<-JUNCTION_WRONG_WAY_RAD) {fail(p,ROUTE_FAILURE_WRONG_WAY);return;}
         if(net>target_rad+HEXAGON_OVERANGLE_RAD) {
             fail(p,ROUTE_FAILURE_TURN_LIMIT);return;
         }
     }
-    bool narrow=route_is_narrow_line(o);
-    bool centered=narrow && fabsf(o.position)<=JUNCTION_CENTER_LIMIT;
-    /* Only a completely blank bar is true loss inside the ring; the printed
-     * R14 symbol and the vertex joins keep some channel lit. */
+    /* Diagnostic timestamp only: gray lines/losses cannot steer or abort HEXAGON. */
     if(o.line_mask!=0 && adjacent) {x->line_ms=now;x->line_cm=d;}
     if(x->state==HEXAGON_ENTERING) {
-        /* 入环直行长度按“本行段距剩余”判定：动作授权时门禁已保证剩余
-         * ≤ 段距+5−27.85 = 32.85 cm。整圈累计的位姿平移/航向残差（方案 1
-         * 现场）会让绝对 V0 偏出 entry lead，而最后 ~31 cm 只有轮轴里程，
-         * 比绝对位姿可靠。无段距（仅计数授权）的旧表仍按固定 V0 的位姿距离。 */
-        float entry_lead=WHEEL_TRACK_CM*0.5f*tanf(0.5f*turn_angles[0]);
+        float approach_cm=p->steps[p->index].turn_approach_cm>0.0f
+            ? p->steps[p->index].turn_approach_cm : HEXAGON_ARC_APPROACH_CM;
+        bool legacy_pose_only=p->steps[p->index].segment_length_cm<=0.0f &&
+            p->steps[p->index].turn_approach_cm<=0.0f && p->pose_valid;
         bool reached;
-        if(p->steps[p->index].segment_length_cm>0.0f) {
-            float remaining=(p->steps[p->index].segment_length_cm+
-                ROUTE_WAYPOINT_MARGIN_CM)-(d-p->origin_cm);
-            reached=remaining<=entry_lead+0.6f;
+        if(legacy_pose_only) {
+            float vx0=HEXAGON_CENTER_X_CM+HEXAGON_SIDE_CM;
+            float vy0=HEXAGON_CENTER_Y_CM;
+            reached=hypotf(axle_x-vx0,axle_y-vy0)<=1.0f;
         } else {
-            float vx=ring_vertex_x(dir,0,0.0f)+x->anchor_dx_cm;
-            float vy=ring_vertex_y(dir,0,0.0f)+x->anchor_dy_cm;
-            reached=hypotf(axle_x-vx,axle_y-vy)<=entry_lead+0.6f;
+            reached=(d-p->entry_cm)>=approach_cm;
         }
         if(!reached) {
             x->turning=false;
-            x->use_line=narrow && centered;
+            x->use_line=false;
             x->target_heading=hbase;
+            float max_approach=legacy_pose_only ? HEXAGON_ENTRY_APPROACH_MAX_CM
+                : fmaxf(HEXAGON_ENTRY_APPROACH_MAX_CM,approach_cm+5.0f);
             if((uint32_t)(now-x->action_ms)>=HEXAGON_ACTION_TIMEOUT_MS ||
-               fabsf(d-p->entry_cm)>=HEXAGON_ENTRY_APPROACH_MAX_CM)
+               fabsf(d-p->entry_cm)>=max_approach)
                 fail(p,ROUTE_FAILURE_ENTRY_SPEED);
             return;
         }
-        /* 2026-11-13（方案 1 整圈）：环岛几何固定为右顶点 (345,165)，整圈
-         * 1000+ cm 后位姿误差可达几十 cm，直接用绝对 V0 永远进不了 lead
-         * （方案 10 从环岛起步、误差≈0，所以单独走环岛能过）。枢轴点按
-         * 当前位姿把六边形平移过来：锚定 V0 = 当前轴 + entry_lead，方向取
-         * 本周期实测航向——位姿积分就是沿这个方向走的；若用计划航向，
-         * 航向残差 r 会让估算轴与锚定 V0 横向差 r*lead，进不了窗口。
-         * 只平移不旋转；后续顶点都用这个锚点，位姿残差整环一致。 */
-        float wh=h+p->start_heading_rad;
-        x->anchor_dx_cm=(axle_x+entry_lead*cosf(wh))-
-            (HEXAGON_CENTER_X_CM+HEXAGON_SIDE_CM);
-        x->anchor_dy_cm=(axle_y+entry_lead*sinf(wh))-HEXAGON_CENTER_Y_CM;
-        float vx=ring_vertex_x(dir,0,0.0f)+x->anchor_dx_cm;
-        float vy=ring_vertex_y(dir,0,0.0f)+x->anchor_dy_cm;
-        x->turning=true;x->turn_index=0;
-        x->target_heading=hbase+(float)dir*turn_angles[0];
-        x->vertex_x_cm=ring_vertex_x(dir,1,0.0f)+x->anchor_dx_cm;
-        x->vertex_y_cm=ring_vertex_y(dir,1,0.0f)+x->anchor_dy_cm;
-        x->leg_from_x_cm=vx;x->leg_from_y_cm=vy;
+        float R=HEXAGON_ARC_RADIUS_CM;
+        float wh0=hbase+p->start_heading_rad;
+        float nx=-(float)dir*sinf(wh0),ny=(float)dir*cosf(wh0);
+        if(p->pose_valid) {
+            x->center_x_cm=axle_x+R*nx;
+            x->center_y_cm=axle_y+R*ny;
+            x->vertex_x_cm=axle_x;x->vertex_y_cm=axle_y;
+            x->leg_from_x_cm=axle_x;x->leg_from_y_cm=axle_y;
+            x->anchor_dx_cm=axle_x-(HEXAGON_CENTER_X_CM+HEXAGON_SIDE_CM);
+            x->anchor_dy_cm=axle_y-HEXAGON_CENTER_Y_CM;
+            x->last_alpha_rad=atan2f(-ny,-nx);
+        }
+        x->phase_ms=now;x->phase_cm=d;x->leg_start_cm=d;
+        x->arc_progress_rad=0.0f;x->radius_err_cm=0.0f;x->cross_cm=0.0f;
+        x->turning=true;x->turn_index=0;x->use_line=false;
+        x->target_heading=hbase;
         x->state=HEXAGON_FOLLOWING;
         return;
     }
     if(x->state==HEXAGON_FOLLOWING) {
-        if(x->turning) {
-            x->use_line=false;
-            float err=x->target_heading-h;
-            if(fabsf(atan2f(sinf(err),cosf(err)))<=HEXAGON_TURN_TOL_RAD) {
-                x->turning=false;x->leg_start_cm=d;
-                x->line_seen=true;x->line_ms=now;x->line_cm=d;
-                if((int)x->turn_index>=6) {
-                    /* 出环不能用位姿直接交棒：环岛固定几何靠里程链推算 V0，
-                     * 六个顶点后累计几厘米误差，实车（方案 10，2026-11-13）出环时
-                     * 线已在探头最右侧（position≈+7），随后 STOP 行的节点
-                     * 被判成“通过型”而直行、最终丢线。改为进入已定义但此前未使用
-                     * 的 HEXAGON_EXITING：用真实出口线回中并确认（连续帧/时距），
-                     * 确认后才 enter_clear，下一行的段距原点也随之落到真实出环点。 */
-                    x->state=HEXAGON_EXITING;
-                    x->phase_ms=now;x->phase_cm=d;
-                    x->center_samples=0;x->center_pending=false;
-                    x->cross_cm=0.0f;x->use_line=false;
-                    return;
-                }
-                x->leg_from_x_cm=ring_vertex_x(dir,(int)x->turn_index,0.0f)+x->anchor_dx_cm;
-                x->leg_from_y_cm=ring_vertex_y(dir,(int)x->turn_index,0.0f)+x->anchor_dy_cm;
-                x->vertex_x_cm=ring_vertex_x(dir,(int)x->turn_index+1,0.0f)+x->anchor_dx_cm;
-                x->vertex_y_cm=ring_vertex_y(dir,(int)x->turn_index+1,0.0f)+x->anchor_dy_cm;
+        const float R=HEXAGON_ARC_RADIUS_CM;
+        float s_arc=fmaxf(0.0f,d-x->phase_cm);
+        float phi=s_arc/R;
+        float radial_trim=0.0f;
+        if(p->pose_valid) {
+            float rx=axle_x-x->center_x_cm,ry=axle_y-x->center_y_cm;
+            float r=hypotf(rx,ry);
+            x->radius_err_cm=r-R;
+            x->cross_cm=x->radius_err_cm;
+            if(r>5.0f) {
+                float alpha=atan2f(ry,rx);
+                float da=wrap_rad(alpha-x->last_alpha_rad)*(float)dir;
+                x->last_alpha_rad=alpha;
+                x->arc_progress_rad+=da;
+                phi=fmaxf(0.0f,x->arc_progress_rad);
+            } else {
+                x->arc_progress_rad=phi;
             }
-            return;
+            float max_trim=(target_rad-phi<0.35f)?0.10f:HEXAGON_ARC_RADIAL_MAX_RAD;
+            radial_trim=fmaxf(-max_trim,fminf(max_trim,
+                HEXAGON_ARC_RADIAL_KP*x->radius_err_cm));
+            if(target_rad-phi<0.25f)
+                radial_trim*=fmaxf(0.0f,(target_rad-phi)/0.25f);
+        } else {
+            x->arc_progress_rad=phi;
+            x->radius_err_cm=0.0f;
+            x->cross_cm=0.0f;
         }
-        {
-            float next_angle=fabsf(turn_angles[(int)x->turn_index+1]);
-            float lead=WHEEL_TRACK_CM*0.5f*tanf(0.5f*next_angle);
-            /* 顶点枢轴仍按“位姿到锚定顶点的间隙”触发（方案 10 实车验证过的
-             * 时序）。2026-11-13 曾按边里程改成 HEXAGON_SIDE-prev_lead-lead，
-             * 公式少了上一枢轴在出边方向上的投影 prev_lead*cos(theta)，每边
-             * 提前约 6 cm 起转，方案 10 也跟着回归（环岛走形、出环丢线）。
-             * 锚点只做整环平移，位姿残差在环内一致，间隙时序不受绝对误差影响。 */
-            float gap=hypotf(x->vertex_x_cm-axle_x,x->vertex_y_cm-axle_y);
-            bool reached=gap<=lead+(p->pose_valid?0.6f:0.0f);
-            if(reached) {
-                ++x->turn_index;
-                x->turning=true;
-                x->target_heading=hbase+(float)dir*cumulative[(int)x->turn_index];
-                x->use_line=false;
-                return;
+        float clamped_phi=fminf(target_rad,phi);
+        x->target_heading=hbase+(float)dir*(clamped_phi+radial_trim);
+        x->turning=true;
+        x->use_line=false;
+        float yaw_progress=(h-hbase)*(float)dir;
+        bool dist_ready=s_arc>=HEXAGON_ARC_MIN_PROGRESS_RATIO*R*target_rad;
+        bool pose_ready=!p->pose_valid || x->arc_progress_rad>=target_rad-0.35f;
+        if(yaw_progress>=target_rad-HEXAGON_ARC_EXIT_TOL_RAD &&
+           dist_ready && pose_ready) {
+            x->turning=false;x->use_line=false;
+            if(p->pose_mode) {
+                x->state=HEXAGON_DONE;
+                p->line_exit_confirmed=true;
+                p->line_exit_heading_rad=hbase+(float)dir*target_rad;
+                p->arc_just_exited=true;
+                enter_clear(p,d,now);
+            } else {
+                x->state=HEXAGON_EXITING;
+                x->phase_ms=now;x->phase_cm=d;
+                x->center_samples=0;x->center_pending=false;
             }
-            x->use_line=centered || (narrow && fabsf(o.position)<=JUNCTION_CENTER_LIMIT+1.0f);
-            /* Blind stretch: bound the leg by the pose cross-track instead of
-             * the 400 ms grey-loss timer. */
-            float ldx=x->vertex_x_cm-x->leg_from_x_cm;
-            float ldy=x->vertex_y_cm-x->leg_from_y_cm;
-            float llen=hypotf(ldx,ldy);
-            if(llen>1e-3f)
-                x->cross_cm=(-(axle_x-x->leg_from_x_cm)*ldy+
-                             (axle_y-x->leg_from_y_cm)*ldx)/llen;
-            else x->cross_cm=0.0f;
-            if(p->pose_valid && fabsf(x->cross_cm)>HEXAGON_LEG_CROSS_MAX_CM) {
-                fail(p,ROUTE_FAILURE_EXIT_LOST);return;
-            }
-            return;
         }
+        return;
     }
     if(x->state==HEXAGON_EXITING) {
-        /* 线只要还是单区域窄线就交给位置 PID 回中（贴边也算），
-         * 确认仍要求居中；只看 centered 会让偏边的出口永远无法回中。 */
+        /* Retained for legacy POSE_NAV_ENABLED=0 host fixtures only. */
+        bool narrow=route_is_narrow_line(o);
+        bool centered=narrow && fabsf(o.position)<=JUNCTION_CENTER_LIMIT;
         x->use_line=narrow;
         if((uint32_t)(now-x->phase_ms)>=HEXAGON_EXIT_TIMEOUT_MS ||
            fabsf(d-x->phase_cm)>=HEXAGON_EXIT_MAX_CM) {
@@ -981,13 +932,6 @@ static void hexagon_update(RoutePlanner *p,GrayObservation o,float d,float h,
             x->state=HEXAGON_DONE;
             p->line_exit_confirmed=true;p->line_exit_heading_rad=h;
             enter_clear(p,d,now);
-            /* 下一行段距的原点回填到“真实出环顶点”（最终枢轴完成的里程），
-             * 不把出环后的回中行程算进段距：否则短段（如 STOP 50 cm）的节点
-             * 会被段距门禁判成“通过型”而直行（2026-11-13 现场）。clear_cm 仍
-             * 用当前里程，避免回中较长时触发 20 cm 的离口超时。 */
-            if(p->state==ROUTE_CLEARING && !p->passing_junction &&
-               p->next_segment_origin_valid)
-                p->next_segment_origin_cm=x->phase_cm;
         }
         return;
     }
@@ -1274,6 +1218,14 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
          * （读取快照 index=11、route=FOLLOW、rejection=HISTORY）。 */
         if(o.line_mask==0xffU && (!close_corner_row(&p->steps[p->index]) || d-p->clear_cm>4.0f))
             history=true;
+        /* After HEXAGON INS arc exit, accept a confirmed >=4-channel target
+         * branch/bar even if the car left the circle slightly offset without
+         * building 3 centered frames before reaching (345,220) or Q13. */
+        if(p->index>0 && p->steps[p->index-1].action==HEXAGON &&
+           route_target_ready(p,d,true) && o.white_count>=4) {
+            history=true;
+            p->smooth_edge_sides=0;
+        }
         uint8_t sides;
         JunctionEvidence kind=junction_shape(o,&sides);
         /* A dashed row may stay blank right up to its end bar: recent narrow
@@ -1618,6 +1570,7 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
     if(p->pose_mode && d-p->clear_cm>=ROUTE_CLEAR_POSE_CM) {
         complete_clear(p,d,now);return;
     }
+    if(p->pose_mode && s.action==HEXAGON && !p->passing_junction) return;
     /* A turn has already confirmed its exit, so lateral recovery is allowed.
      * Straight passage must first prove a centered exit: a diode's side edge
      * is a valid sensor region but is not the intended straight line. */
