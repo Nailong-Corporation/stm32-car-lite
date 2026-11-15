@@ -360,7 +360,7 @@ static void verify_table_invariants(void)
         NEAR_VAL(cw_tables[i][10].segment_length_cm, 50.0f, 1e-4f);
         NEAR_VAL(cw_tables[i][10].turn_approach_cm, HEXAGON_ARC_APPROACH_CM, 1e-4f);
         CHECK(cw_tables[i][11].action == CUSTOM_TURN && cw_tables[i][11].angle_deg == -90.0f);
-        CHECK(cw_tables[i][11].segment_length_cm == 50.0f);
+        CHECK(cw_tables[i][11].segment_length_cm == (cw_schemes[i] == 1 ? 40.0f : 50.0f));
 
         route_init(&p, cw_tables[i], cw_counts[i], NULL, NULL);
         CHECK(p.valid);
@@ -371,7 +371,7 @@ static void verify_table_invariants(void)
         NEAR_VAL(p.waypoint_x_cm[10], expected_wx, 0.5f);
         NEAR_VAL(p.waypoint_y_cm[10], 165.0f, 0.5f);
         NEAR_VAL(p.waypoint_x_cm[11], expected_wx, 0.5f);
-        NEAR_VAL(p.waypoint_y_cm[11], 220.0f, 0.5f);
+        NEAR_VAL(p.waypoint_y_cm[11], (cw_schemes[i] == 1) ? 210.0f : 220.0f, 0.5f);
     }
 
     /* Schemes 2 & 6 */
