@@ -218,7 +218,7 @@ static void test_planner_cw_and_ccw_and_shifted_pose(void)
         float seg_track_h = PI_F * 0.5f;
 
         /* Advance past 50 - 27.85 = 22.15 cm distance gate along x = 345 + shift. */
-        while (d < 25.0f)
+        while (d < 24.0f)
             planner_step_line(&p, &s, 0x18U, &d, h, &t, &ax, &ay, seg_track_h, 0.25f);
         CHECK(p.state == ROUTE_FOLLOW);
 
@@ -295,7 +295,7 @@ static void test_planner_cw_and_ccw_and_shifted_pose(void)
         float d = 0.0f, h = 0.0f, ax = 345.0f, ay = 220.0f;
         uint32_t t = 0U;
         float track_h = -PI_F * 0.5f;
-        while (d < 25.0f)
+        while (d < 24.0f)
             planner_step_line(&p, &s, 0x18U, &d, h, &t, &ax, &ay, track_h, 0.25f);
         for (unsigned k = 0U; k < 5U && p.state != ROUTE_EXECUTING; ++k)
             planner_step_line(&p, &s, 0x1EU, &d, h, &t, &ax, &ay, track_h, 0.20f);
@@ -737,7 +737,7 @@ static void test_safety_guards_and_legacy(void)
         route_set_speed(&p, 30.0f, 30.0f);
         float d = 0.0f, h = 0.0f;
         uint32_t t = 0U;
-        while (d < 25.0f) {
+        while (d < 24.0f) {
             t += 5U; d += 0.25f;
             route_update(&p, obs_from_line_mask(&s, 0x18U, true, 0.0f), d, h, t);
         }

@@ -840,7 +840,10 @@ static void hexagon_update(RoutePlanner *p,GrayObservation o,float d,float h,
             float vy0=HEXAGON_CENTER_Y_CM;
             reached=hypotf(axle_x-vx0,axle_y-vy0)<=1.0f;
         } else {
-            reached=(d-p->entry_cm)>=approach_cm;
+            const RouteStep *hs=&p->steps[p->index];
+            float v0_d=p->origin_cm+hs->segment_length_cm+ROUTE_WAYPOINT_MARGIN_CM;
+            reached=(d-p->entry_cm)>=approach_cm ||
+                (hs->segment_length_cm>0.0f && d>=v0_d);
         }
         if(!reached) {
             x->turning=false;
@@ -1256,6 +1259,13 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
         if(close_corner_row(&p->steps[p->index]) && p->junctions_seen>=1 &&
            route_target_ready(p,d,true) &&
            kind!=JUNCTION_EVIDENCE_NONE && (sides&1U)!=0 && o.line_mask!=0xffU) {
+            history=true;
+            p->smooth_edge_sides=0;
+        }
+        /* HEXAGON 入口（V0）：若上一弯偏边出弯导致一直未进中心区，到达段距门禁后
+         * 出现 >=4 路分支（如 0xf0/0x0f）时放行历史并清除横移锁存，避免漏过入口。 */
+        if(p->steps[p->index].action==HEXAGON && route_target_ready(p,d,true) &&
+           kind!=JUNCTION_EVIDENCE_NONE && o.white_count>=4U && o.line_mask!=0xffU) {
             history=true;
             p->smooth_edge_sides=0;
         }

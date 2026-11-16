@@ -70,16 +70,16 @@ const RouteStep route[] = {
 
 #elif (ROUTE_SCHEME_SELECT == 1)
     /* 正式赛道：走虚线、进六边形环岛（调试中） */
-    { 1, 50.0f, CUSTOM_TURN,  80,    90.0f,false,  105.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 0: P 北上至 (0,0)；几何 110 - 5 = 105 cm */
-    { 2, 50.0f, CUSTOM_TURN,  80,    90.0f,false,   30.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 1: 顶边东至 (55,0)；R2 在上一转弯传感器扫过区内，不再计数；几何 55 - 5 = 50 cm */
-    { 2, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,  135.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 2: x55 南下至 (55,140)，过 R3；几何 140 - 5 = 135 cm */
-    { 3, 50.0f, CUSTOM_TURN, 160,    90.0f,false,  185.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM + 5.0f}, /* 3: y140 东至 Q6(245,140)，右转南下；Q4 位于上一转弯传感器扫过区，计 R5/目标；几何 190 - 5 = 185 cm */
-    { 1, 50.0f, CUSTOM_TURN,  80,    90.0f,false,   25.0f, 26.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 4: x245 南下至 (245,170)；几何 30 - 5 = 25 cm */
-    { 2, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,  130.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 5: y170 西至 (95,170)，过 Q11；几何 150 - 5 = 145 cm */
-    { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   45.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 6: x95 南下至 (95,220)；几何 50 - 5 = 45 cm */
+    { 1, 50.0f, CUSTOM_TURN,  100,    90.0f,false,  105.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 0: P 北上至 (0,0)；几何 110 - 5 = 105 cm */
+    { 2, 50.0f, CUSTOM_TURN,  100,    90.0f,false,   30.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 1: 顶边东至 (55,0)；R2 在上一转弯传感器扫过区内，不再计数；几何 55 - 5 = 50 cm */
+    { 2, 50.0f, CUSTOM_TURN,  100,   -90.0f,false,  135.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 2: x55 南下至 (55,140)，过 R3；几何 140 - 5 = 135 cm */
+    { 3, 50.0f, CUSTOM_TURN, 100,    90.0f,false,  185.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM + 5.0f}, /* 3: y140 东至 Q6(245,140)，右转南下；Q4 位于上一转弯传感器扫过区，计 R5/目标；几何 190 - 5 = 185 cm */
+    { 1, 50.0f, CUSTOM_TURN,  80,    90.0f,false,   25.0f, 28.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 4: x245 南下至 (245,170)；几何 30 - 5 = 25 cm */
+    { 2, 50.0f, CUSTOM_TURN,  100,   -90.0f,false,  140.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 5: y170 西至 (95,170)，过 Q11；几何 150 - 5 = 145 cm */
+    { 1, 50.0f, CUSTOM_TURN,  100,   -90.0f,false,   45.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 6: x95 南下至 (95,220)；几何 50 - 5 = 45 cm */
     /* 2026-11-10 实车：角点在段进度239.61确认，275门禁247.15已晚7.54 cm。
      * 本行按动作完成点的实测里程校准为265，门禁237.15；前节点205.56仍只通过。
-     * 几何原长280不变；此列现为实车门禁标定值，生成器会覆盖手工标定。 */
+     * 几何原长280不变；此列现为实车门禁标定值，/ 生成器会覆盖手工标定。 */
     { 5, 50.0f, CUSTOM_TURN, 160,   -90.0f,false,  265.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 7: 底边东至 (375,220)，过 R8/R9/R10；段距门禁实车校准265 cm */
     // 右下角
     { 2, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,  105.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 8: x375 北上至 (375,110)，过 R12；几何 110 - 5 = 105 cm */
@@ -91,7 +91,7 @@ const RouteStep route[] = {
     { 3, 50.0f, CUSTOM_TURN, 160,   -90.0f,false,   95.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM - 3.0f}, /* 14: 顶边西至 (275,0)，过 Q16/R17；几何 100 - 5 = 95 cm */
     { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   45.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 15: x275 南下至 Q18(275,50)；几何 50 - 5 = 45 cm */
     { 2, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   65.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 16: y50 东至 (345,50)，过 R19；几何 70 - 5 = 65 cm */
-    { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   45.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 17: x345 北上至 Q16(345,0)；几何 50 - 5 = 45 cm */
+    { 1, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   42.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 17: x345 北上至 Q16(345,0)；几何 50 - 5 = 45 cm，实车校准 42 cm + 降速 28 防过转 */
     { 6, 50.0f, CUSTOM_TURN, 160,   -90.0f,false,  245.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 18: 顶边西至 Q22(95,0)，过 R17/x275/x245/R20/R21；几何 250 - 5 = 245 cm */
     { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 19: x95 南下至 (95,40)；几何 40 - 5 = 35 cm */
     { 2, 50.0f, CUSTOM_TURN,  80,    90.0f,false,   65.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 20: y40 东至 (165,40)，过 R23；几何 70 - 5 = 65 cm */
@@ -367,7 +367,7 @@ bool route_scenario_close_corner(const RouteStep *step)
         }
         if(i>=2 && (r->segment_length_cm==245.0f || r->segment_length_cm==235.0f ||
                     r->segment_length_cm==232.0f) &&
-           (prev==45.0f || prev==38.0f)) {
+           (prev==45.0f || prev==44.0f || prev==42.0f || prev==38.0f)) {
             const RouteStep *prior=&route[i-1];
             if(prior->action==CUSTOM_TURN && (prior->angle_deg==-90.0f || prior->angle_deg==-85.0f) &&
                !prior->corner_arc_enabled && prior->short_link_cm==0.0f &&
@@ -377,7 +377,8 @@ bool route_scenario_close_corner(const RouteStep *step)
         /* Q16：紧接 Q18(45) 与 65 cm 横段的 45 cm 三极管角点。它若在自己的角点上
          * 起转，出口就晚半个轮距，245 cm 段的原点整体后移，Q22 枢轴便落到自己
          * 的角点上而不是角点前半个轮距，出弯与 x=95 平行偏半个轮距。 */
-        if(i>=2 && (r->segment_length_cm==45.0f || r->segment_length_cm==38.0f) &&
+        if(i>=2 && (r->segment_length_cm==45.0f || r->segment_length_cm==44.0f ||
+                    r->segment_length_cm==42.0f || r->segment_length_cm==38.0f) &&
            prev==65.0f && route[i-2].segment_length_cm==45.0f) return true;
     }
 #endif
