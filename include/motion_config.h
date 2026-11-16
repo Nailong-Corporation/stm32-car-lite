@@ -117,7 +117,7 @@
  * 每次明确 START 清零已完成轮数；仅路径模式使用，赛道须能闭合回到首段。
  */
 #ifndef ROUTE_REPEAT_COUNT
-#define ROUTE_REPEAT_COUNT           1U
+#define ROUTE_REPEAT_COUNT           0U
 #endif
 #if ROUTE_REPEAT_COUNT < 0 || ROUTE_REPEAT_COUNT > 4294967295ULL
 #error "ROUTE_REPEAT_COUNT must be in 0..UINT32_MAX"
@@ -254,7 +254,7 @@
  * 仅编码器模式使用；位置误差来自 -7～+7 权重，PID 输出为两轮目标速度的半差（cm/s）。
  * 正修正使左目标速度大、右目标速度小，期望向右转；普通 PWM 模式使用上方独立参数。
  */
-#define POSITION_KP_CM_S              1.8f   /* 白线位置比例系数。 */
+#define POSITION_KP_CM_S              2.0f   /* 白线位置比例系数。 */
 #define POSITION_KI_CM_S              0.0f   /* 白线位置积分系数初值。 */
 #define POSITION_KD_CM_S              0.025f /* 白线位置微分系数。 */
 #define POSITION_CURVE_SLOWDOWN       0.0f  /* 最大位置偏差时，相对路段基础速度的降速比例。 */
@@ -517,8 +517,11 @@
 #define JUNCTION_EXIT_SPEED_CM_S      20.0f /* 转弯 CLEARING 上限，另受 turn_speed/cruise 限制。 */
 /* 通过型节点（已计数但不是本段目标）不再把目标压到 16 cm/s 爬行：16 会让每个
  * 被计数的电阻/节点吃掉 ~1 s；60 与 JUNCTION_PASS_SPEED 一致，仍低于任何转弯
- * 入弯速度，节点确认（3 样本/0.1 cm）在 60 cm/s 下仍成立。 */
+ * 入弯速度，节点确认（3 样本/0.1 cm）在 60 cm/s 下仍成立。
+ * 竞速规则（opt/speed）：junction_count >= ROUTE_FAST_STRAIGHT_MIN_JUNCTIONS 的长直行段
+ * 遇到中间元件/路口干扰保持本段巡航速度不降速；junction_count < 3 的路段保持原行为。 */
 #define COMPONENT_RECOVERY_SPEED_CM_S 60.0f
+#define ROUTE_FAST_STRAIGHT_MIN_JUNCTIONS 3U
 #define COMPONENT_RECOVERY_MAX_CM     12.0f
 #define COMPONENT_RECOVERY_TIMEOUT_MS 1200U
 
@@ -537,6 +540,12 @@
 #endif
 #define BRAKING_DISTANCE_MARGIN_CM 2.0f
 #define BRAKING_TARGET_JERK_CM_S3 2000.0f /* 包络加速度爬升率；800 时从 0 爬到 400 要 0.5 s，把 TARGET_RISE 的收益吃掉一半。 */
+/* 高速直行弯前减速前馈：实测滑行减速度（145~168 cm/s²）是在零正向驱动下标定的；
+ * 当实测轮速贴近弯前减速包络（领先量 4 cm/s 覆盖 30 ms 轮速滤波滞后）时，
+ * 撤除稳态巡航共模前馈与正向积分饱和以按滑行包络及时刹到 turn_speed，同时保留显著转向差速。 */
+#define BRAKING_DECEL_ENGAGE_LEAD_CM_S 4.0f
+#define BRAKING_DECEL_FF_SCALE         0.22f
+#define BRAKING_DECEL_STEER_MIN_CM_S   1.2f
 #define MPU6050_CALIBRATION_MAX_BIAS_LSB 328.0f
 #define MPU6050_CALIBRATION_MAX_CENTRAL_SPAN_LSB 64.0f
 #define MPU6050_MAX_YAW_RATE_RAD_S 12.0f

@@ -25,6 +25,8 @@ sh "$project_dir/test/run_status_led_tests.sh"
 sh "$project_dir/test/run_imu_sample_stability_tests.sh"
 # 2026-11-15: INS circular-arc HEXAGON roundabout refactoring (R=32.5 cm, gray PID paused).
 sh "$project_dir/test/run_ins_hexagon_tests.sh"
+# opt/speed: >=3-junction straights raise cruise to 160/190 without component/junction slowdown and brake before turns.
+sh "$project_dir/test/run_fast_straight_tests.sh"
 # issue #20: 解锁 JUNCTION_SETTLE_SPEED_CM_S=28 钳制，表内 turn_speed 与滚动转弯直接生效。
 sh "$project_dir/test/run_turn_speed_unlock_tests.sh"
 # Whole dashed-row fixed heading and the configurable Q4 approach, both polarities.

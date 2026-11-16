@@ -34,8 +34,8 @@ void speed_control_init(SpeedControl *s)
  * 目标为零时复位并输出零；反向保护在双轮入口统一检测，低速持续超限或非法值返回故障码。
  * stall 保存低速累计秒数，pwm 接收含前馈及抗饱和 PID 的输出。
  */
-static SpeedFault wheel(Pid *pid, float target, float measured, float dt, float *stall,
-                        bool reverse_brake, float *pwm)
+static SpeedFault wheel(Pid *pid, float target, float measured, float other_target, float dt,
+                        float *stall, bool reverse_brake, bool decel_engaged, float *pwm)
 {
     if (!isfinite(target) || target < 0.0f || target > WHEEL_TARGET_MAX_CM_S ||
         !isfinite(measured)) return SPEED_FAULT_INPUT;
@@ -62,6 +62,24 @@ static SpeedFault wheel(Pid *pid, float target, float measured, float dt, float 
 #else
     (void)reverse_brake;
 #endif
+    if (decel_engaged) {
+        if (measured >= target && pid->integral > 0.0f) pid->integral = 0.0f;
+        float common_t = fminf(target, other_target);
+        float diff_t = target - common_t;
+        float overspeed = measured - target;
+        float common_ff;
+        if (overspeed > 1.0f) common_ff = 0.0f;
+        else if (overspeed > -3.0f)
+            common_ff = ((1.0f - overspeed) * 0.25f) * BRAKING_DECEL_FF_SCALE * common_t * SPEED_FEEDFORWARD;
+        else common_ff = target * SPEED_FEEDFORWARD;
+        float steer_ff = diff_t > BRAKING_DECEL_STEER_MIN_CM_S ? diff_t * SPEED_FEEDFORWARD : 0.0f;
+        float ff = common_ff + steer_ff;
+        bool ok = pid_update_bounded(pid, target - measured, dt, 0.0f, MOTOR_PWM_LIMIT, ff, pwm);
+        if (!ok) return SPEED_FAULT_PID;
+        if (target < measured && pid->integral < 0.0f) pid->integral = 0.0f;
+        if (common_ff == 0.0f && steer_ff == 0.0f && target < measured) *pwm = 0.0f;
+        return SPEED_FAULT_NONE;
+    }
     return pid_update_bounded(pid, target - measured, dt, 0.0f, MOTOR_PWM_LIMIT,
                               target * SPEED_FEEDFORWARD, pwm) ? SPEED_FAULT_NONE : SPEED_FAULT_PID;
 }
@@ -87,8 +105,8 @@ static bool reverse_confirmed(float measured, float dt, float *age, float *dista
  * 轻微反向待确认时返回 true 但 command 禁用；确认故障返回 false。
  * 任一轮反馈或计算失败时保持禁用零输出、清空两轮历史并返回 false。
  */
-bool speed_control_update_braking(SpeedControl *s, float lt, float rt, float lm, float rm,
-                          float dt, bool reverse_brake, MotorCommand *command)
+bool speed_control_update_decel(SpeedControl *s, float lt, float rt, float lm, float rm,
+                          float dt, bool reverse_brake, bool decel_engaged, MotorCommand *command)
 {
     *command = (MotorCommand){0};
     s->fault = SPEED_FAULT_NONE;
@@ -120,11 +138,11 @@ bool speed_control_update_braking(SpeedControl *s, float lt, float rt, float lm,
     }
     float l = 0, r = 0;
     if (fault == SPEED_FAULT_NONE) {
-        fault = wheel(&s->left, lt, lm, dt, &s->left_stall_s, reverse_brake, &l);
+        fault = wheel(&s->left, lt, lm, rt, dt, &s->left_stall_s, reverse_brake, decel_engaged, &l);
         failed_wheel = 1;
     }
     if (fault == SPEED_FAULT_NONE) {
-        fault = wheel(&s->right, rt, rm, dt, &s->right_stall_s, reverse_brake, &r);
+        fault = wheel(&s->right, rt, rm, lt, dt, &s->right_stall_s, reverse_brake, decel_engaged, &r);
         failed_wheel = 2;
     }
     if (fault != SPEED_FAULT_NONE) {
@@ -135,6 +153,12 @@ bool speed_control_update_braking(SpeedControl *s, float lt, float rt, float lm,
     }
     *command = (MotorCommand){l, r, lt > 0.0f || rt > 0.0f};
     return true;
+}
+
+bool speed_control_update_braking(SpeedControl *s, float lt, float rt, float lm, float rm,
+                          float dt, bool reverse_brake, MotorCommand *command)
+{
+    return speed_control_update_decel(s, lt, rt, lm, rm, dt, reverse_brake, false, command);
 }
 
 

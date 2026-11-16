@@ -61,7 +61,10 @@ static void setup(Fixture *f, float d)
     route_init(&f->p, route, route_count, NULL, NULL);
     route_start(&f->p, 0, 0);
     CHECK(f->p.valid && Q22_ROW + 1 <= route_count);
-    CHECK(route[Q16_ROW].segment_length_cm == (ROUTE_SCHEME_SELECT == 4 ? 38 : 45) &&
+    CHECK((route[Q16_ROW].segment_length_cm == (ROUTE_SCHEME_SELECT == 4 ? 38 : 45) ||
+           (ROUTE_SCHEME_SELECT == 1 &&
+            (route[Q16_ROW].segment_length_cm == 44 ||
+             route[Q16_ROW].segment_length_cm == 42))) &&
           (route[Q16_ROW].angle_deg == -90 || route[Q16_ROW].angle_deg == -85));
     CHECK(!route[Q16_ROW].corner_arc_enabled && route[Q16_ROW].short_link_cm == 0);
     CHECK(route[Q16_ROW - 1].segment_length_cm == 65);

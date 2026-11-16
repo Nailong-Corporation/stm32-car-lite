@@ -555,7 +555,13 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
     /* Pose mode: a printed component hides the wire for up to ~10 cm along the
      * segment and the pose says the car is still on it, so reuse the bounded
      * component-crossing window instead of the plain 400 ms / 8 cm cut. */
-    bool pose_bounded_loss=f->route.pose_mode &&
+#if PRESET_ROUTE_ENABLED
+    bool bar_hold_loss=f->route.bar_hold_state!=ROUTE_BAR_HOLD_NONE &&
+        f->route.bar_hold_index==f->route.index;
+#else
+    bool bar_hold_loss=false;
+#endif
+    bool pose_bounded_loss=(f->route.pose_mode || bar_hold_loss) &&
         (f->route.state==ROUTE_FOLLOW || f->route.state==ROUTE_CANDIDATE);
     /* 虚线行（用户 2026-11-12 实车）：24 cm 前伸杆常正好落在短划之间的空白上，
      * 那是虚线本身的结构，不是丢线。虚线行（含进入它的那一弯）按位姿航向
@@ -683,23 +689,27 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
     }
     RouteStep step = f->route.steps[f->route.index];
     float entry_speed_limit = route_entry_speed_limit(&f->route);
-    float base_speed = route_cruise_speed(&f->route);
+    float raw_cruise_speed = route_cruise_speed(&f->route);
+    float base_speed = raw_cruise_speed;
     RouteStep planning_step=f->route.steps[route_planning_index(&f->route)];
     float planning_origin=route_planning_origin(&f->route);
     float planning_entry_speed=route_planning_entry_speed_limit(&f->route);
     float navigation_wheel_cap=WHEEL_TARGET_MAX_CM_S;
+    bool fast_straight = step.junction_count >= ROUTE_FAST_STRAIGHT_MIN_JUNCTIONS;
+    float envelope_cap = raw_cruise_speed;
     /* No unconditional slow-down before known nodes. Distance-envelope
      * planning decelerates from measured speed; the node's 16 cm/s gate
      * prevents a turn until actually reached. */
-    /* A graphic cannot authorize segment-speed blind passage. Only reliable
-     * centered exit evidence restores the unchanged distance envelope. */
-    bool passing_without_exit=(f->route.passing_junction &&
+    /* A graphic cannot authorize segment-speed blind passage on <3-junction rows.
+     * On >=3-junction fast straights, intermediate components and passed junctions
+     * keep segment cruise without dropping to COMPONENT_RECOVERY_SPEED_CM_S. */
+    bool passing_without_exit=!fast_straight && ((f->route.passing_junction &&
         f->route.state==ROUTE_CLEARING &&
         (f->route.component_recovery_active || !stable ||
          !route_is_clear_line(&f->route,obs) || f->route.exit_count<LINE_CONFIRM_SAMPLES)) ||
         (f->route.state==ROUTE_CANDIDATE &&
          !route_target_ready(&f->route,f->odometry.distance_cm,true) &&
-         (!narrow || fabsf(obs.position)>JUNCTION_CENTER_LIMIT));
+         (!narrow || fabsf(obs.position)>JUNCTION_CENTER_LIMIT)));
     if(passing_without_exit) {
         base_speed=fminf(base_speed,COMPONENT_RECOVERY_SPEED_CM_S);
         navigation_wheel_cap=fminf(navigation_wheel_cap,COMPONENT_RECOVERY_SPEED_CM_S);
@@ -739,6 +749,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             BRAKING_SAFE_DECEL_CM_S2, BRAKING_DISTANCE_MARGIN_CM, BRAKING_CALIBRATION_CONFIRMED);
         if (!plan.valid) { line_follow_stop(f,LINE_STOP_ROUTE); return; }
         navigation_wheel_cap=fminf(navigation_wheel_cap,plan.allowed_speed);
+        envelope_cap=fminf(envelope_cap,plan.allowed_speed);
         /* 标定用（不参与决策）：包络上限低于路段巡航速度时，车确实在减速，
          * 记录这一轮观测到的最负实测减速度，供 BRAKING_SAFE_DECEL_CM_S2 标定。
          * 只在速度高于量化噪声区（>20 cm/s）时记录。 */
@@ -775,8 +786,10 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                                    TARGET_RISE_CM_S2,BRAKING_TARGET_JERK_CM_S3);
     }
     else {f->braking_active=false;f->braking_reverse_active=false;}
-    if (f->route.search_pending && planning_step.segment_length_cm>0)
+    if (f->route.search_pending && planning_step.segment_length_cm>0) {
         base_speed=fminf(base_speed,planning_entry_speed);
+        envelope_cap=fminf(envelope_cap,planning_entry_speed);
+    }
     /* Pose mode: keep exit speed until the outgoing line is re-centred, and
      * pre-slow before the known corner so the brake phase does not eat the
      * pivot approach distance. The window grows with v^2/(2*a_safe). */
@@ -802,6 +815,9 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             float envelope=sqrtf(entry_speed_limit*entry_speed_limit+
                 2.0f*BRAKING_SAFE_DECEL_CM_S2*envelope_travel);
             base_speed=fminf(base_speed,envelope);
+            if(envelope_travel<=0.0f) envelope=fminf(envelope,entry_speed_limit);
+            if(f->route.index==route_planning_index(&f->route))
+                envelope_cap=fminf(envelope_cap,envelope);
             if(envelope_travel<=0.0f) base_speed=fminf(base_speed,entry_speed_limit);
         }
     }
@@ -855,14 +871,18 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         straight_targets(f,base_speed,correction,dt);
     } else if(route_bar_hold_active(&f->route,f->odometry.distance_cm)) {
         /* A transistor stroke must not regain the position PID merely because
-         * a non-target node cleared after 2 cm or its candidate was cancelled. */
+         * a non-target node cleared after 2 cm or its candidate was cancelled.
+         * On >=3-junction fast straights, mid-row pass/side bar holds freeze
+         * steering without dropping cruise speed to step.turn_speed. */
         f->state=LINE_JUNCTION;pid_reset(&f->pid);
         if(!f->abnormal) {
             f->abnormal=true;f->abnormal_origin_cm=f->odometry.distance_cm;
         }
+        bool cap_to_turn=f->route.state==ROUTE_EXECUTING ||
+            route_bar_hold_caps_speed(&f->route,f->odometry.distance_cm);
         float cap=f->route.state==ROUTE_EXECUTING
             ? fminf(step.turn_speed,WHEEL_TARGET_MAX_CM_S)
-            : fminf(base_speed,step.turn_speed);
+            : (cap_to_turn ? fminf(base_speed,step.turn_speed) : base_speed);
         float correction=HEADING_KP_CM_S_PER_RAD*
             (f->route.bar_hold_heading_rad-f->odometry.heading_rad)-
             JUNCTION_YAW_DAMPING*f->turn_yaw_rate_rad_s;
@@ -900,7 +920,12 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                 f->have_reliable=true;f->last_reliable_ms=now_ms;
                 f->reliable_position=obs.position;
             }
-            if(f->abnormal) { pid_reset(&f->pid); speed_control_reset(&f->speed); }
+            if(f->abnormal) {
+                pid_reset(&f->pid);
+                if(!(fast_straight && f->odometry.left_speed_cm_s>20.0f &&
+                     f->odometry.right_speed_cm_s>20.0f))
+                    speed_control_reset(&f->speed);
+            }
             f->abnormal=false;
         } else if(!f->abnormal &&
                   (obs.line_mask==0U || fabsf(f->route.pose_cross_cm)>ROUTE_WAYPOINT_GATE_CM)) {
@@ -1169,7 +1194,14 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
     ) {
         if (f->abnormal) {
             pid_reset(&f->pid);
-            speed_control_reset(&f->speed);
+#if PRESET_ROUTE_ENABLED
+            if (!(fast_straight &&
+                  (f->route.state == ROUTE_FOLLOW ||
+                   (f->route.state == ROUTE_CLEARING && f->route.passing_junction)) &&
+                  f->odometry.left_speed_cm_s > 20.0f &&
+                  f->odometry.right_speed_cm_s > 20.0f))
+#endif
+                speed_control_reset(&f->speed);
             f->abnormal = false;
             f->component_cross_latched=false;
         }
@@ -1223,9 +1255,17 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             f->abnormal_origin_cm = f->odometry.distance_cm;
         }
         f->state = LINE_GAP_HOLD;
-        /* 完全丢线按保持上限；宽线/多区域歧义按 AMBIGUOUS_SPEED_CM_S 限速盲行。 */
+        /* 完全丢线按保持上限；宽线/多区域歧义按 AMBIGUOUS_SPEED_CM_S 限速盲行；
+         * >=3 口竞速长直行经过中间元件图形时不压低基础速度。 */
         float base = obs.kind == GRAY_NONE ? fminf(base_speed, HOLD_SPEED_CM_S) :
-                                            fminf(base_speed, AMBIGUOUS_SPEED_CM_S);
+#if PRESET_ROUTE_ENABLED
+            ((fast_straight &&
+              (f->route.state == ROUTE_FOLLOW ||
+               (f->route.state == ROUTE_CLEARING && f->route.passing_junction)))
+             ? base_speed : fminf(base_speed, AMBIGUOUS_SPEED_CM_S));
+#else
+            fminf(base_speed, AMBIGUOUS_SPEED_CM_S);
+#endif
         float correction=HEADING_KP_CM_S_PER_RAD*(f->hold_heading_rad-f->odometry.heading_rad);
 #if PRESET_ROUTE_ENABLED
         /* Pose-mode cross-track hold: a heading-only hold drives parallel to the
@@ -1292,7 +1332,18 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         f->braking_reverse_active=false;
     if(f->braking_reverse_active)
         f->braking_reverse_ms+=(uint32_t)(dt*1000.0f+0.5f);
-    if (!speed_control_update_braking(&f->speed, f->left_target_cm_s, f->right_target_cm_s,
+#if PRESET_ROUTE_ENABLED
+    float fast_measured=fmaxf(0.0f,fmaxf(f->odometry.left_speed_cm_s,
+                                         f->odometry.right_speed_cm_s));
+    bool decel_engaged=planning_step.junction_count>=ROUTE_FAST_STRAIGHT_MIN_JUNCTIONS &&
+        (f->route.state==ROUTE_FOLLOW || f->route.state==ROUTE_CANDIDATE ||
+         (f->route.state==ROUTE_CLEARING && f->route.passing_junction)) &&
+        envelope_cap<raw_cruise_speed-0.5f &&
+        fast_measured+BRAKING_DECEL_ENGAGE_LEAD_CM_S>=envelope_cap;
+#else
+    bool decel_engaged=false;
+#endif
+    if (!speed_control_update_decel(&f->speed, f->left_target_cm_s, f->right_target_cm_s,
                               f->odometry.left_speed_cm_s, f->odometry.right_speed_cm_s,
                               dt,
 #if PRESET_ROUTE_ENABLED
@@ -1300,7 +1351,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
 #else
                               false,
 #endif
-                              &f->command)) line_follow_stop(f, LINE_STOP_ENCODER);
+                              decel_engaged, &f->command)) line_follow_stop(f, LINE_STOP_ENCODER);
 #if PRESET_ROUTE_ENABLED
 #endif
 #endif

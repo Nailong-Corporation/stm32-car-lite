@@ -3,7 +3,7 @@
 STM32F103C8T6 + TB6612FNG + 八路 GPIO 数字灰度，C / STM32Cube HAL，HSI/2 × PLL16 = 64 MHz。
 唯一 PlatformIO 环境 `genericSTM32F103C8`。
 
-当前默认方案 **4**（走虚线、不进环岛，29 步）。导航核心是一条硬约束：
+当前默认方案 **1**（全元件 30 步，走虚线 + 环岛；方案 4 为 29 步不进环岛）。导航核心是一条硬约束：
 
 > **正段距必须先达到，再由随后确认的灰度节点授权动作。** 计数先满不能放行，位姿到达计算角点也不能授权。
 
@@ -14,6 +14,12 @@ STM32F103C8T6 + TB6612FNG + 八路 GPIO 数字灰度，C / STM32Cube HAL，HSI/2
 ---
 
 ## 1. 当前状态与边界
+
+**2026-11-16（`opt/speed`：`>=3` 口长直行过元件/路口不降速 + 提速 `160 cm/s` + 弯前闭环撤前馈刹停）**
+
+- **`>=3` 口长直行不降速与提速**：`junction_count >= ROUTE_FAST_STRAIGHT_MIN_JUNCTIONS(3)` 的长直行行（方案 1/4/8/9）表内 `cruise_speed` 提升至 `160 cm/s`（控制与制动链路同时兼容 `190 cm/s`）。行中经过印刷元件（空心电阻、侧卧三极管等）与非目标路口/横杠时**不压低速度**：不套用 `COMPONENT_RECOVERY_SPEED_CM_S(60)` 与 `braking_slew` 重置、中段非角点 `bar_hold`（`route_bar_hold_caps_speed() == false`）只锁航向不封 `turn_speed`、非目标过口 `enter_clear` 不置 `post_turn_slow`（消除离口 2 cm 后跌至 `20 cm/s`）、退出短暂异常窗口保留速度环积分、非位姿宽线/多区域保持 `base_speed`。
+- **`<3` 口行与转弯速度原样保留**：`junction_count < 3`（1 或 2）的路径行表内速度与遇元件/路口/横杠降速恢复行为完全不变；所有方案各行 `turn_speed` 未改动。
+- **弯前可靠刹停**：在 `>=3` 口行进入弯前减速包络且实测轮速接近/高于包络上限（`decel_engaged`）时，`speed_control_update_decel()` 清除速度环正向积分饱和并撤去共模巡航前馈（贴近目标时保留 `0.22` 过渡前馈与 `diff > 1.2 cm/s` 的转向外轮差速前馈），利用被动滑行减速度紧跟 `115 cm/s²` 包络，确保 `160 / 190 cm/s` 在转弯路口前降到 `≤ turn_speed`。
 
 **2026-11-15（`feat/INS-hexagon`：HEXAGON 惯导 `R = 32.5 cm` 匀速圆弧重构）**
 
@@ -69,12 +75,12 @@ git diff --check               # 空白检查
 
 - 主机套件使用 C11、`-Werror`、ASan/UBSan，覆盖两极性、三种控制模式、HAL 假件、真实 IMU 驱动与故障注入。
   它**当前会在既有红测处中断**，不能宣称全绿；报告时给出中断点与已完成项。
-- 本轮实测（`feat/INS-hexagon`）：`pio run` SUCCESS（Flash 58000 B / RAM 11288 B）；
-  `sh test/run_ins_hexagon_tests.sh` 12 组全 PASS（`invert=0/1 × imu=0/1 × {test_hexagon(0.748), test_hexagon(1.0), test_ins_hexagon_schemes}`）；
-  `sh test/run_host_tests.sh` 跑过 `run_timing_guard_tests.sh`、`run_control_schedule_tests.sh`、
-  `run_status_led_tests.sh`、`run_imu_sample_stability_tests.sh` 与 `run_ins_hexagon_tests.sh` 后，
+- 本轮实测（`opt/speed`）：`pio run` SUCCESS（Flash 58892 B / RAM 11288 B）；
+  `sh test/run_fast_straight_tests.sh` 8 组全 PASS（`invert=0/1 × imu=0/1 × pose=1/0`，覆盖表约束、`160/190 cm/s` 过元件/路口零降速、`<3` 口行保留行为及全长段弯前刹停）；
+  `sh test/run_host_tests.sh` 依次跑过 `run_timing_guard_tests.sh`、`run_control_schedule_tests.sh`、
+  `run_status_led_tests.sh`、`run_imu_sample_stability_tests.sh`、`run_ins_hexagon_tests.sh` 与 `run_fast_straight_tests.sh` 后，
   退出 1 并停在既有红测 `run_turn_speed_unlock_tests.sh`（`FAIL test_planner_entry_speed_limits:143`）。
-- 定向脚本按改动选择（已接入聚合入口）：`run_ins_hexagon_tests.sh`、`run_turn_speed_unlock_tests.sh`、`run_dashed_hold_tests.sh`、
+- 定向脚本按改动选择（已接入聚合入口）：`run_fast_straight_tests.sh`、`run_ins_hexagon_tests.sh`、`run_turn_speed_unlock_tests.sh`、`run_dashed_hold_tests.sh`、
   `run_scheme9_q4_approach_tests.sh`、`run_r17_turn_origin_tests.sh`、`run_close_resistor_corner_tests.sh`、
   `run_transistor_corner_origin_tests.sh`、`run_q16_pivot_center_tests.sh`、`run_r25_wide_exit_tests.sh`、
   `run_transverse_bar_hold_tests.sh`、`run_passing_corner_handoff_tests.sh`、`run_bottom_right_turn_tests.sh`、
@@ -246,7 +252,8 @@ right_pwm = base_pwm - correction_pwm
 ### 7.4 三类特殊行
 
 1. **全排横线保持** `bar_hold`：`line_mask == 0xFF`（或门禁前 ≥4 路分支）首帧锁航向+里程，暂停位置 PID，
-   按本行 `turn_approach_cm` 直走。跨候选取消 / 非目标过口 / 2 cm 后 FOLLOW 都继续；**EXECUTING 内不能新建**。
+   按本行 `turn_approach_cm` 直走。`<3` 口行及角点横杠封 `turn_speed`，`>=3` 口行中段非角点保持只锁航向不封速（`route_bar_hold_caps_speed()`）；
+   跨候选取消 / 非目标过口 / 2 cm 后 FOLLOW 都继续；**EXECUTING 内不能新建**。
 2. **虚线行**：入口 CLEARING 与整行 FOLLOW/候选/非目标 CLEARING 固定轴，冻结 PID；
    丢线窗口 `3200 ms / 50 cm`；末端横杠 ≥6 路且仍须连续帧/位移/段距门禁。
 3. **R25 宽线**：宽线 + 航向与出口轴对齐 → 按“出口已过”交棒；只放宽上限（`+1000 ms / 20 cm`），
@@ -257,11 +264,11 @@ right_pwm = base_pwm - correction_pwm
 | 量 | 值 |
 |---|---|
 | 短段（`≤100 cm`） | `ROUTE_SHORT_SPEED_CM_S = 60` |
-| 长段 | 表内 `cruise_speed`（方案 4：80 / 120 / 160） |
-| 弯前包络 | `base ≤ sqrt(v_entry² + 2·115·d)`，末 4 cm 硬压到入口速度 |
+| 长段 | 表内 `cruise_speed`（方案 1/4/8/9 中 `junction_count >= 3` 行统一 `160`；`<3` 口行保持 `80 / 120`） |
+| 弯前包络 | `base ≤ sqrt(v_entry² + 2·115·d)`，末 4 cm 硬压到入口速度；`>=3` 口行进入包络后激活 `decel_engaged` 撤共模巡航前馈并清正向积分 |
 | 入弯上限 / 转弯外轮 / 滚动圆弧 / 环岛圆弧轴速 | 表内 `turn_speed`（已解除 28/45 cm/s 固定钳制，受 `WHEEL_TARGET_MAX_CM_S` 保护） |
 | 出弯 CLEARING | 非圆弧 `min(turn_speed, JUNCTION_EXIT_SPEED_CM_S = 20)`；滚动圆弧保持 `turn_speed` |
-| 通过型节点 | `COMPONENT_RECOVERY_SPEED_CM_S = 60` |
+| 通过型节点 | `<3` 口行 `COMPONENT_RECOVERY_SPEED_CM_S = 60`；`>=3` 口行不降速且非目标过口不置 `post_turn_slow` |
 | 满速 / 前馈 | 190 cm/s、`255/190` |
 | 单轮天花板 | 500 cm/s |
 
@@ -272,7 +279,7 @@ right_pwm = base_pwm - correction_pwm
 | 场景 | 界限 |
 |---|---|
 | 普通 FOLLOW / 未确认候选 | 400 ms / 8 cm → `LINE_STOP_LOST` |
-| 位姿模式直行 | 2000 ms / 30 cm；`line_mask==0` 无条件 arm |
+| 位姿模式直行 / `bar_hold` 期间 | 2000 ms / 30 cm；`line_mask==0` 无条件 arm |
 | 普通 EXECUTING / CLEARING | 由阶段时距接管，转 `RECOVERING` |
 | 图形单次恢复 | 12 cm / 1200 ms，每次动作一次 |
 | `RECOVERING` | 从最后 3 帧可靠窄线起 1200 ms / 12 cm，≤16 cm/s |
@@ -317,15 +324,15 @@ SysTick 只做 1 ms 计数 + 置标志，判定与相位在控制循环 `status_
   未标定行 = 图纸几何 − 5 cm；实车标定例外见逐行注释。
 - 末项必须 `STOP`，中途不得 `STOP`；`turn_speed ≤ cruise_speed`；行数上限 `ROUTE_MAX_STEPS = 64`。
 
-`ROUTE_SCHEME_SELECT` 默认 **4**：
+`ROUTE_SCHEME_SELECT` 源码默认 **1**（可选 0~10）：
 
 | 方案 | 内容 |
 |---|---|
 | 0 | 4 行调试表（手工 234 cm） |
-| 1 | 全元件 30 步（走虚线 + 环岛） |
+| 1 | 全元件 30 步（走虚线 + 环岛，**当前默认**） |
 | 2 | 不走虚线 28 步 |
 | 3 | 外框测试圈 5 步 |
-| 4 | 走虚线、不进环岛 29 步（**默认**） |
+| 4 | 走虚线、不进环岛 29 步 |
 | 5 | 1 的快速版 30 步（220/64） |
 | 6 | 2 的快速版 28 步（160/28） |
 | 7 | 3 的快速版 5 步（260/64） |
@@ -420,7 +427,8 @@ flowchart LR
     ODO --> PLAN[弯前减速包络 / 短段限速]
     TABLE --> PLAN
     PLAN --> MIX[非负双轮目标 / 限速保差速]
-    MIX --> SPEED[双轮速度 PID]
+    PLAN --> SPEED[双轮速度 PID / 弯前撤前馈]
+    MIX --> SPEED
     ODO --> SPEED
     SPEED --> MOTOR[TB6612 PWM]
     ODO --> GUARD[堵转 / 反向 / 计数跳变]

@@ -237,6 +237,7 @@ bool route_dashed_hold(const RoutePlanner *planner);
 void route_set_speed(RoutePlanner *planner, float left_cm_s, float right_cm_s);
 bool route_target_ready(const RoutePlanner *planner, float distance_cm, bool next_junction);
 bool route_bar_hold_active(const RoutePlanner *planner, float distance_cm);
+bool route_bar_hold_caps_speed(const RoutePlanner *planner, float distance_cm);
 /* Start a bounded soft recovery; false means a hard safety/loss fault. */
 bool route_recover_navigation(RoutePlanner *planner, float distance_cm, float heading_rad, uint32_t now_ms);
 size_t route_planning_index(const RoutePlanner *planner);

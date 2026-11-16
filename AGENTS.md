@@ -85,8 +85,10 @@
 ## 5. 三类特殊行（都属于“用户授权的特例”）
 
 1. **全排横线保持** `bar_hold`：滤波后 `line_mask == 0xFF`（或门禁前 ≥4 路分支）首帧锁航向+里程，
-   暂停灰度 PID，按本行 `turn_approach_cm` 直走。跨候选取消、非目标过口、2 cm 后 FOLLOW 都继续；
-   斜笔画/短暂居中/多区域/无线都不提前恢复 PID。**EXECUTING 内不能新建**保持。
+   暂停灰度 PID，按本行 `turn_approach_cm` 直走。`route_bar_hold_caps_speed()` 对 `junction_count < 3` 行及角点横杠
+   仍封 `turn_speed`，对 `junction_count >= 3` 行中段非角点保持（`PASS/SIDE` 及门禁前非角点横杠）只锁航向不封速。
+   跨候选取消、非目标过口、2 cm 后 FOLLOW 都继续；斜笔画/短暂居中/多区域/无线都不提前恢复 PID。
+   **EXECUTING 内不能新建**保持。
 2. **虚线行**（`route_scenario_dashed_row()`：前一行 35 cm 且 `short_link_cm>0`，本行 75 cm/+90°）：
    入口 CLEARING 与整行 FOLLOW/候选/非目标 CLEARING 都固定出口轴/本行轴，冻结 PID；
    丢线窗口放宽到 `DASHED_HOLD_LOSS_MS/CM = 3200 ms / 50 cm`；末端横杠要求 ≥`DASHED_NODE_MIN_WHITE`(6) 路
@@ -100,17 +102,19 @@
 | 量 | 值（源码 `include/motion_config.h`） |
 |---|---|
 | `segment_length_cm ≤ ROUTE_LONG_SEGMENT_CM`(100) | `ROUTE_SHORT_SPEED_CM_S = 60` |
-| 长段 | 表内 `cruise_speed`（方案 4 = 80/120/160） |
+| 长段 | 表内 `cruise_speed`（方案 1/4/8/9 中 `junction_count >= ROUTE_FAST_STRAIGHT_MIN_JUNCTIONS(3)` 行统一 `160`，`<3` 行保持 `80/120`） |
 | 弯前包络 | `base ≤ sqrt(v_entry² + 2·a_safe·d)`，末 `BRAKING_ENVELOPE_MARGIN_CM = 4` 硬压到入口速度 |
 | `a_safe` | `BRAKING_SAFE_DECEL_CM_S2 = 115`（9 组滑行标定取 0.8×min） |
-| 入口速度上限 / 转弯外轮 / 横线保持 / 环岛圆弧轴速 | 表内 `turn_speed`（≤ `WHEEL_TARGET_MAX_CM_S`，已解除 28 cm/s 钳制）；实测轮速超限 → `ROUTE_BRAKING`（双轮 0） |
+| 弯前撤前馈减速 | `>=3` 口行包络生效且 `fast_measured + BRAKING_DECEL_ENGAGE_LEAD_CM_S(4) >= envelope_cap` 时激活 `decel_engaged`：`speed_control_update_decel()` 清正向速度积分并撤共模巡航前馈（贴近目标保留 `BRAKING_DECEL_FF_SCALE = 0.22` 平滑过渡及 `diff > BRAKING_DECEL_STEER_MIN_CM_S(1.2)` 外轮差速前馈） |
+| 入口速度上限 / 转弯外轮 / 角点横线保持 / 环岛圆弧轴速 | 表内 `turn_speed`（≤ `WHEEL_TARGET_MAX_CM_S`，已解除 28 cm/s 钳制，本轮未改动各行 `turn_speed`）；实测轮速超限 → `ROUTE_BRAKING`（双轮 0） |
 | 入口 BRAKING 界限 | `2000 ms` / `24 cm` / 航向变化超限 → 转 `RECOVERING`（**不是**无线起转） |
 | 出弯 CLEARING | 非圆弧 `min(turn_speed, JUNCTION_EXIT_SPEED_CM_S = 20)`（滚动圆弧保持 `turn_speed`），完成离口去重才恢复下一段 |
-| 通过型节点 | `COMPONENT_RECOVERY_SPEED_CM_S = 60` |
+| 通过型节点 | `<3` 口行 `COMPONENT_RECOVERY_SPEED_CM_S = 60`；`>=3` 口行不降速、不重置 `braking_slew`、非目标过口 `enter_clear` 不置 `post_turn_slow` |
 | 满速 / 前馈 | `VEHICLE_MAX_SPEED_CM_S = 190`，`SPEED_FEEDFORWARD = 255/190` |
 | 单轮天花板 | `WHEEL_TARGET_MAX_CM_S = 500`（表值不得超过） |
 
 - 目标不是实测。降目标不等于已降速；堵转/反向/速度 PID 保护照旧。
+- `junction_count < 3`（1 或 2）的行**完全保持原样**（表内速度与遇元件/路口/横杠降速恢复均不变）。
 - `TURN_APPROACH_SLOWDOWN_ENABLED=1` 时短段转弯从 START 起就限到入口上限；通过型节点**不再**用 16 cm/s 爬行。
 - `TRACKING_SPEED_LEAD_CM_S=10`：正常 TRACKING 时共同外轮目标最多领先较快实测轮 10 cm/s（抑制混速突变）。
 - 反向制动默认关闭（`MOTOR_REVERSE_BRAKE_ENABLED=0`、`BRAKING_REVERSE_HARDWARE_CONFIRMED=0`），
@@ -121,7 +125,7 @@
 | 场景 | 界限 |
 |---|---|
 | 普通 FOLLOW / 未确认候选 | `400 ms / 8 cm` → `LINE_STOP_LOST` |
-| 位姿模式直行（`pose_mode`） | `2000 ms / 30 cm`（`POSE_BOUNDED_LOSS_MS/CM`）；**`line_mask==0` 无条件 arm**，不以位姿横偏为前提 |
+| 位姿模式直行（`pose_mode`） / `bar_hold` 期间 | `2000 ms / 30 cm`（`POSE_BOUNDED_LOSS_MS/CM`）；**`line_mask==0` 无条件 arm**，不以位姿横偏为前提 |
 | 普通 EXECUTING/CLEARING | 由阶段时距接管（不是立即停车）；转 `RECOVERING` |
 | 图形单次恢复 | `12 cm / 1200 ms` / 每次动作一次，超限回原控制（不再直接 `EXIT_RECAPTURE`） |
 | `RECOVERING` | 从最后连续 3 帧可靠窄线起算 `1200 ms / 12 cm`；持续有线会刷新；`NAVIGATION_RECOVERY_SPEED_CM_S`(16) 上限 |
@@ -197,14 +201,14 @@
   - `segment_length_cm`：START/上次动作完成点 → 目标灰度触发点的**总长**，中间节点不重建；
     未标定行 = 图纸几何 − 5 cm；**实车标定例外见逐行注释**（例：方案 4 索引 7 = 265）。
   - 末项必须 `STOP`，中途不得 `STOP`；`turn_speed ≤ cruise_speed`。
-- `ROUTE_SCHEME_SELECT`：默认 **4**，可选 0~9（`#if` 只编译一张）。
+- `ROUTE_SCHEME_SELECT`：源码当前默认 **1**，可选 0~10（`#if` 只编译一张）。
   | 方案 | 内容 |
   |---|---|
   | 0 | 4 行调试表（含一处手工 234 cm 标定） |
-  | 1 | 全元件 30 步（走虚线 + 环岛） |
+  | 1 | 全元件 30 步（走虚线 + 环岛，当前默认） |
   | 2 | 不走虚线 28 步 |
   | 3 | 外框测试圈 5 步 |
-  | 4 | 走虚线、不进环岛 29 步（当前默认） |
+  | 4 | 走虚线、不进环岛 29 步 |
   | 5 | 1 的快速版 30 步（220/64） |
   | 6 | 2 的快速版 28 步（160/28） |
   | 7 | 3 的快速版 5 步（260/64） |
@@ -272,7 +276,7 @@ git diff --check               # 空白检查
   之后尚有 `run_scheme9_q4_approach_tests.sh`、`run_q22_turn_origin_tests.sh`、`run_pose_clear_anchor_tests.sh`、
   `run_hexagon_entry_tests.sh` 等既有红测）；**不能宣称全绿**。报结果时给出中断点与已完成项。
 - 定向脚本（按改动选择，均已接入 `run_host_tests.sh`，除注明外）：
-  `run_ins_hexagon_tests.sh`、`run_dashed_hold_tests.sh`、`run_scheme9_q4_approach_tests.sh`、`run_scheme9_start_tests.sh`、
+  `run_fast_straight_tests.sh`、`run_ins_hexagon_tests.sh`、`run_dashed_hold_tests.sh`、`run_scheme9_q4_approach_tests.sh`、`run_scheme9_start_tests.sh`、
   `run_r17_turn_origin_tests.sh`、`run_close_resistor_corner_tests.sh`、
   `run_transistor_corner_origin_tests.sh`、`run_q16_pivot_center_tests.sh`、`run_q22_turn_origin_tests.sh`（红）、
   `run_r25_wide_exit_tests.sh`、`run_transverse_bar_hold_tests.sh`、`run_passing_corner_handoff_tests.sh`、

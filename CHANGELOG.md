@@ -6,6 +6,22 @@
 
 ---
 
+## 2026-11-16
+
+### 竞速直线优化（`opt/speed`）：`>=3` 口长直行过元件与路口不降速、提速 `160 cm/s` 及弯前闭环刹停
+- 根因：
+  1. 长直行过印刷元件与中间路口会依次触发多处降速：`passing_without_exit` 把目标与 `braking_slew` 压到 `COMPONENT_RECOVERY_SPEED_CM_S(60)`、中段 `bar_hold` 把双轮封到 `step.turn_speed`（28/50 cm/s）、`enter_clear` 对非目标过口也置 `post_turn_slow = p->pose_mode` 导致离口 2 cm 后速度跌至 `JUNCTION_EXIT_SPEED_CM_S(20)`、退出 `abnormal` 清零速度环积分、非位姿宽线/多区域按 `AMBIGUOUS_SPEED_CM_S(80)` 限速。
+  2. 提速至 `160 / 190 cm/s` 后，原速度环在弯前减速段仍持续叠加稳态巡航前馈 `target * SPEED_FEEDFORWARD` 与加速段积累的正向积分，抵消了标定 `BRAKING_SAFE_DECEL_CM_S2(115)` 所依赖的无驱动滑行减速度，导致到角点实测轮速高出 `turn_speed` 数十 cm/s。
+- 改动：
+  - [`include/motion_config.h`](include/motion_config.h)：新增 `ROUTE_FAST_STRAIGHT_MIN_JUNCTIONS(3U)` 及弯前撤前馈参数 `BRAKING_DECEL_ENGAGE_LEAD_CM_S(4.0f)`、`BRAKING_DECEL_FF_SCALE(0.22f)`、`BRAKING_DECEL_STEER_MIN_CM_S(1.2f)`。
+  - [`include/route.h`](include/route.h) 与 [`src/route.c`](src/route.c)：新增 `route_bar_hold_caps_speed()` 区分角点横杠与 `>=3` 口中段非角点保持；修复 `enter_clear` 在 `passing_junction && junction_count >= 3` 时不再置 `post_turn_slow`。
+  - [`include/speed_control.h`](include/speed_control.h) 与 [`src/speed_control.c`](src/speed_control.c)：新增 `speed_control_update_decel(..., decel_engaged, ...)`，弯前减速激活时清正向积分并撤共模巡航前馈（贴近目标保留 `0.22` 平滑前馈及 `diff > 1.2 cm/s` 转向外轮差速前馈，避免微小偏航噪声触发 TB6612 单轮短刹）。
+  - [`src/line_follow.c`](src/line_follow.c)：对 `junction_count >= 3` 行跳过中间过口 `60` 限速与中段 `bar_hold` `turn_speed` 限速、保留滚动过元件的速度环积分及非位姿歧义段 `base_speed`、在弯前包络生效且实测轮速接近/高于包络时置 `decel_engaged`，并让 `bar_hold` 在非位姿编译下共用有界失线窗口。
+  - [`src/route_table.c`](src/route_table.c)：仅将方案 1/4/8/9 中 `junction_count >= 3` 的长直行 `cruise_speed` 升至 `160`；所有 `junction_count < 3` 行与全部 `turn_speed` 原样保留。
+- 验证与边界：新增 [`test/test_fast_straight_no_slowdown.c`](test/test_fast_straight_no_slowdown.c) 与 [`test/run_fast_straight_tests.sh`](test/run_fast_straight_tests.sh)（接入 `test/run_host_tests.sh`），`invert=0/1 × imu=0/1 × pose=1/0` 共 8 组 ASan/UBSan 全 PASS（覆盖 `160` 与 `190 cm/s` 过元件/路口零降速、`<3` 口原样保留、全几何弯前刹停）；更新 [`test/test_transverse_bar_hold.c`](test/test_transverse_bar_hold.c) `side_pass` 断言（42/44 PASS，仅既有 `loss_guard` 红测未变）；19 个定向套件全 PASS；`sh test/run_host_tests.sh` 跑通前 6 组（含 `run_fast_straight_tests.sh`）后停在既有红测 `run_turn_speed_unlock_tests.sh:143`；`pio run` SUCCESS（Flash 58892 B / RAM 11288 B）。未烧录、未实车验证。
+
+---
+
 ## 2026-11-15
 
 ### INS `R = 32.5 cm` 匀速圆弧重构 `HEXAGON` 环岛通行（`feat/INS-hexagon`）
