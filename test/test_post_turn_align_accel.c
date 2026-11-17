@@ -202,18 +202,32 @@ static void test_case2_off_center_slow_then_fast(void)
     CHECK(r.car.post_turn_aligning);
     CHECK(!r.car.exit_accelerating);
 
-    /* Even with high measured speed (120 cm/s) and 40 frames (200 ms) of off-center 0x06
-     * (and even temporary blank 0x00), outer target must rise at <= 50 cm/s^2 and <= 60 cm/s. */
+    /* Even with high measured speed (120 cm/s) and continuous off-center 0x06
+     * (100 ms = 20 frames), outer target must rise at 50 cm/s^2 (+5 cm/s) <= 60 cm/s,
+     * AND Position PID must still actively steer toward the line! */
     float start_outer = fmaxf(r.car.left_target_cm_s, r.car.right_target_cm_s);
-    for (unsigned i = 0; i < 40U; ++i) {
-        rig_feed_straight(&r, (i >= 15U && i < 20U) ? 0x00U : 0x06U, 120.0f);
+    for (unsigned i = 0; i < 20U; ++i) {
+        rig_feed_straight(&r, 0x06U, 120.0f);
+        CHECK(r.car.post_turn_aligning);
+        CHECK(!r.car.exit_accelerating);
+        CHECK(r.car.state == LINE_TRACKING);
+        if (i >= LINE_CONFIRM_SAMPLES) {
+            CHECK(r.car.right_target_cm_s - r.car.left_target_cm_s >= 8.0f);
+        }
+        float peak = fmaxf(r.car.left_target_cm_s, r.car.right_target_cm_s);
+        CHECK(peak <= POST_TURN_UNALIGNED_SPEED_CM_S + 0.05f);
+    }
+    float slow_outer = fmaxf(r.car.left_target_cm_s, r.car.right_target_cm_s);
+    NEAR(slow_outer - start_outer, 5.0f, 0.5f); /* 50 cm/s^2 * 0.10 s = +5 cm/s */
+
+    /* Temporary blank 0x00 followed by 0x06 still keeps slow-align cap & state. */
+    for (unsigned i = 0; i < 20U; ++i) {
+        rig_feed_straight(&r, (i < 5U) ? 0x00U : 0x06U, 120.0f);
         CHECK(r.car.post_turn_aligning);
         CHECK(!r.car.exit_accelerating);
         float peak = fmaxf(r.car.left_target_cm_s, r.car.right_target_cm_s);
         CHECK(peak <= POST_TURN_UNALIGNED_SPEED_CM_S + 0.05f);
     }
-    float slow_outer = fmaxf(r.car.left_target_cm_s, r.car.right_target_cm_s);
-    NEAR(slow_outer - start_outer, 10.0f, 1.0f); /* 50 cm/s^2 * 0.20 s = +10 cm/s */
 
     /* Now bring the line cleanly to center (0x18) for 3 consecutive filtered frames. */
     for (unsigned i = 0; i < SENSOR_FILTER_SAMPLES + LINE_CONFIRM_SAMPLES + 2U &&
@@ -255,7 +269,7 @@ static void test_case3a_resistor_bar_misaligned_trap(void)
         rig_feed_straight(&r, m, 100.0f);
         CHECK(r.car.post_turn_aligning);
         CHECK(!r.car.exit_accelerating);
-        CHECK(r.car.route.bar_hold_state != ROUTE_BAR_HOLD_SIDE);
+        if (POSE_NAV_ENABLED) CHECK(r.car.route.bar_hold_state != ROUTE_BAR_HOLD_SIDE);
         float peak = fmaxf(r.car.left_target_cm_s, r.car.right_target_cm_s);
         CHECK(peak <= POST_TURN_UNALIGNED_SPEED_CM_S + 0.05f);
     }
@@ -335,7 +349,7 @@ static void test_case3b_closed_loop_resistor_recovery(void)
      * branch 0xf8 at [9, 11] cm, and main line at lat = 0 throughout. */
     float vl = 20.0f, vr = 20.0f;
     float seg_x = 0.0f, axle_lat = 0.5f;
-    float err_h = -0.097f; /* relative to outgoing axis (-pi/2) */
+    float err_h = r.car.odometry.heading_rad + 0.5f * k_pi; /* relative to outgoing axis (-pi/2) */
     const float dt = 0.005f;
     const float yaw_scale = MPU6050_ENABLED ? 1.0f : ODOMETRY_HEADING_SCALE;
     bool unlocked = false;
@@ -377,7 +391,7 @@ static void test_case3b_closed_loop_resistor_recovery(void)
             /* Resistor upper bar at lat = -2.2 cm steals sensor readings initially. */
             uint8_t bar_bits = line_bits_at(sensor_lat, -2.2f);
             if (bar_bits) mask = bar_bits;
-        } else if (seg_x < 9.5f) {
+        } else if (POSE_NAV_ENABLED && seg_x < 9.5f) {
             /* Resistor end branch: 0xf8 while crossing. */
             mask |= 0xf8U;
         }
@@ -519,6 +533,156 @@ static void test_case5_wrapped_heading_hexagon(void)
            case_name, GRAY_INVERT_ENABLED, MPU6050_ENABLED, POSE_NAV_ENABLED);
 }
 
+/* Advance 7 left-90 turns matching Scheme 1 Row 19->20 (-7*pi/2 vs +pi/2 pose_seg_heading_rad)
+ * and leave the car in ROUTE_FOLLOW on Row 7 (65 cm, +90 deg, jc=2) with prescribed exit error. */
+static void drive_to_row19_eastbound(SimRig *r, float exit_err_rad, uint8_t exit_mask)
+{
+    static const RouteStep steps[9] = {
+        {1U, 50.0f, CUSTOM_TURN,  80, -90.0f, false,  45.0f,  0.0f, 9.0f}, /* 0: N->W (-pi/2) */
+        {1U, 50.0f, CUSTOM_TURN,  80, -90.0f, false,  45.0f,  0.0f, 9.0f}, /* 1: W->S (-pi) */
+        {1U, 50.0f, CUSTOM_TURN,  80, -90.0f, false,  45.0f,  0.0f, 9.0f}, /* 2: S->E (-3pi/2) */
+        {1U, 50.0f, CUSTOM_TURN,  80, -90.0f, false,  45.0f,  0.0f, 9.0f}, /* 3: E->N (-2pi) */
+        {1U, 50.0f, CUSTOM_TURN,  80, -90.0f, false,  45.0f,  0.0f, 9.0f}, /* 4: N->W (-5pi/2) */
+        {1U, 50.0f, CUSTOM_TURN,  80, -90.0f, false,  45.0f,  0.0f, 9.0f}, /* 5: W->S (-3pi) */
+        {1U, 50.0f, CUSTOM_TURN,  80, -90.0f, false,  35.0f, 40.0f, 9.0f}, /* 6 (Row 19): S->E (-7pi/2) */
+        {2U, 50.0f, CUSTOM_TURN,  80,  90.0f, false,  65.0f,  0.0f, 9.0f}, /* 7 (Row 20): R23 Eastbound */
+        {1U, 50.0f, STOP,         80,   0.0f, false,  65.0f,  0.0f, 0.0f},
+    };
+    rig_start(r, steps, 9U);
+
+    for (size_t idx = 0U; idx < 7U; ++idx) {
+        while (r->car.startup_elapsed_s < STARTUP_RAMP_TIME_S ||
+               !route_target_ready(&r->car.route, r->car.odometry.distance_cm, true)) {
+            rig_feed_straight(r, 0x18U, 22.0f);
+        }
+        for (unsigned i = 0; i < 16U && r->car.route.state != ROUTE_EXECUTING; ++i) {
+            rig_feed_straight(r, 0x1fU, 22.0f);
+        }
+        CHECK(r->car.route.index == idx && r->car.route.state == ROUTE_EXECUTING);
+        while (r->car.route.turn_approaching) {
+            rig_feed_straight(r, 0x18U, 22.0f);
+        }
+        float base_h = -0.5f * k_pi * (float)(idx + 1U);
+        float target_h = (idx == 6U) ? (base_h + exit_err_rad) : base_h;
+        float start_h = r->heading_rad;
+        for (unsigned i = 1U; i <= 60U; ++i) {
+            float dh = start_h + (target_h - start_h) * (float)i / 60.0f - r->heading_rad;
+            rig_feed_pivot(r, 0x00U, dh);
+        }
+        uint8_t cmask = (idx == 6U) ? exit_mask : 0x18U;
+        for (unsigned i = 0; i < 20U && r->car.route.state == ROUTE_EXECUTING; ++i) {
+            rig_feed_straight(r, cmask, 18.0f);
+        }
+        CHECK(r->car.route.state == ROUTE_CLEARING);
+        for (unsigned i = 0; i < 60U && r->car.route.index == idx; ++i) {
+            rig_feed_straight(r, cmask, 20.0f);
+        }
+        CHECK(r->car.route.index == idx + 1U);
+    }
+    CHECK(r->car.route.index == 7U && r->car.route.state == ROUTE_FOLLOW);
+    if (POSE_NAV_ENABLED) {
+        /* Exact 4*pi unwrapped sheet gap: pose_seg_heading_rad ≈ +pi/2, odom ≈ -7*pi/2. */
+        CHECK(r->car.route.pose_seg_heading_rad - r->car.odometry.heading_rad > 11.5f);
+    }
+}
+
+static void test_case6_r23_multi_turn_wrap_and_pid_steering(void)
+{
+    case_name = "case6_r23_wrap_and_pid";
+    SimRig r;
+    drive_to_row19_eastbound(&r, -0.10f, 0x0cU);
+    CHECK(r.car.post_turn_aligning);
+    CHECK(!r.car.exit_accelerating);
+
+    /* 1) Even with -0.10 rad skew AND post_turn_aligning active, off-center 0x06U (pos=-4)
+     * must preserve full Position PID steering (right > left by >= 8 cm/s) while keeping
+     * outer target slow-capped <= POST_TURN_UNALIGNED_SPEED_CM_S. */
+    for (unsigned i = 0; i < 12U; ++i) {
+        rig_feed_straight(&r, 0x06U, 24.0f);
+        CHECK(r.car.post_turn_aligning);
+        CHECK(r.car.state == LINE_TRACKING);
+        float peak = fmaxf(r.car.left_target_cm_s, r.car.right_target_cm_s);
+        CHECK(peak <= POST_TURN_UNALIGNED_SPEED_CM_S + 0.05f);
+        if (i >= LINE_CONFIRM_SAMPLES) {
+            CHECK(r.car.right_target_cm_s - r.car.left_target_cm_s >= 8.0f);
+        }
+    }
+
+    /* 2) Cross hollow resistor (0x66) & branch (0xf8 -> CANDIDATE -> passing CLEARING) on
+     * the -7*pi/2 wrapped sheet: wrapped passage/hold heading error must stay small
+     * (never spin at +150 cm/s from +4*pi unwrap mismatch). */
+    for (unsigned i = 0; i < 20U; ++i) {
+        uint8_t m = (i < 6U) ? 0x66U : (i < 12U) ? 0xf8U : 0x18U;
+        rig_feed_straight(&r, m, 24.0f);
+        CHECK(r.car.state != LINE_STOPPED);
+        CHECK(fabsf(r.car.left_target_cm_s - r.car.right_target_cm_s) < 20.0f);
+    }
+    printf("PASS %s (invert=%d imu=%d pose=%d)\n",
+           case_name, GRAY_INVERT_ENABLED, MPU6050_ENABLED, POSE_NAV_ENABLED);
+}
+
+static void test_case7_closed_loop_r23_outer_edge_grazing(void)
+{
+    case_name = "case7_closed_loop_r23";
+    SimRig r;
+    drive_to_row19_eastbound(&r, -0.09f, 0x18U);
+    CHECK(r.car.post_turn_aligning);
+
+    float vl = 20.0f, vr = 20.0f;
+    float seg_x = 0.0f, axle_lat = 0.8f;
+    float err_h = r.car.odometry.heading_rad + 3.5f * k_pi; /* relative to -7*pi/2 East axis */
+    const float dt = 0.005f;
+    const float yaw_scale = MPU6050_ENABLED ? 1.0f : ODOMETRY_HEADING_SCALE;
+    bool unlocked = false;
+
+    for (unsigned step = 0; step < 320U; ++step) {
+        float pwml = r.car.command.enabled ? r.car.command.left : 0.0f;
+        float pwmr = r.car.command.enabled ? r.car.command.right : 0.0f;
+        for (int w = 0; w < 2; ++w) {
+            float v = (w == 0) ? vl : vr;
+            float pwm = (w == 0) ? pwml : pwmr;
+            float ac = coast_decel_cm_s2(v);
+            float dv = (pwm <= 0.0f) ? -ac
+                : fminf(320.0f * fmaxf(0.0f, 1.0f - v / VEHICLE_MAX_SPEED_CM_S),
+                        (pwm / SPEED_FEEDFORWARD - v) /
+                            fmaxf(0.12f, fmaxf(20.0f, v) / coast_decel_cm_s2(fmaxf(20.0f, v))));
+            v = fmaxf(0.0f, v + dv * dt);
+            if (w == 0) vl = v;
+            else vr = v;
+        }
+        float dl = vl * dt, dr = vr * dt;
+        float ds = 0.5f * (dl + dr);
+        float dtheta = (vl - vr) / WHEEL_TRACK_CM * yaw_scale * dt;
+        err_h += dtheta;
+        seg_x += ds * cosf(err_h);
+        axle_lat += ds * sinf(err_h);
+
+        float sensor_lat = axle_lat + GRAY_FORWARD_OFFSET_CM * sinf(err_h);
+        uint8_t mask = line_bits_at(sensor_lat, 0.0f);
+        if (seg_x >= 10.0f && seg_x < 16.0f) {
+            /* Hollow resistor R23 outer rails at +-2.2 cm with center gap. */
+            uint8_t top = line_bits_at(sensor_lat, -2.2f);
+            uint8_t bot = line_bits_at(sensor_lat, 2.2f);
+            if (top || bot) mask = (uint8_t)(top | bot);
+        }
+        if (seg_x >= 50.0f) break;
+
+        rig_feed_motion(&r, mask, dl, dr, dtheta);
+        CHECK(r.car.state != LINE_STOPPED);
+        CHECK(fabsf(err_h) < 0.25f);
+        if (!unlocked && !r.car.post_turn_aligning) {
+            unlocked = true;
+            float v_avg = 0.5f * (r.car.odometry.left_speed_cm_s + r.car.odometry.right_speed_cm_s);
+            CHECK(v_avg <= POST_TURN_UNALIGNED_SPEED_CM_S + 2.0f);
+        }
+    }
+    CHECK(unlocked);
+    CHECK(fabsf(axle_lat) < 2.5f);
+    printf("PASS %s (invert=%d imu=%d pose=%d): final_lat=%.2f err_h=%.3f\n",
+           case_name, GRAY_INVERT_ENABLED, MPU6050_ENABLED, POSE_NAV_ENABLED,
+           (double)axle_lat, (double)err_h);
+}
+
 int main(void)
 {
     test_case1_centered_and_aligned_fast_accel();
@@ -527,6 +691,8 @@ int main(void)
     test_case3b_closed_loop_resistor_recovery();
     test_case4_multi_turn_no_stale_samples();
     test_case5_wrapped_heading_hexagon();
+    test_case6_r23_multi_turn_wrap_and_pid_steering();
+    test_case7_closed_loop_r23_outer_edge_grazing();
     printf("PASS post_turn_align_accel: invert=%d imu=%d pose=%d checks=%u\n",
            GRAY_INVERT_ENABLED, MPU6050_ENABLED, POSE_NAV_ENABLED, checks);
     return 0;

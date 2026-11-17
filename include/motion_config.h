@@ -321,16 +321,6 @@
 #ifndef POST_TURN_ALIGNED_YAW_RATE_RAD_S
 #define POST_TURN_ALIGNED_YAW_RATE_RAD_S  0.40f
 #endif
-/* 转弯后电阻边缘防护（2026-11-17）：出弯后探头若偏扫在 R23/R25 等空心电阻单侧横边上，
- * 允许灰度 PID 按出口走廊最大侧倾角 POST_TURN_MAX_APPROACH_RAD（~9.17° ≈ 3.85/24）向主线
- * 两侧扫线与回正，但限制向远离本行期望轴的一侧继续拉偏；在未对准期间见到元件/多区图形后的
- * POST_TURN_COMPONENT_EDGE_CM 内及细缝滤除边缘帧也屏蔽外侧电阻单边误导。 */
-#ifndef POST_TURN_MAX_APPROACH_RAD
-#define POST_TURN_MAX_APPROACH_RAD        0.16f
-#endif
-#ifndef POST_TURN_COMPONENT_EDGE_CM
-#define POST_TURN_COMPONENT_EDGE_CM       6.0f
-#endif
 #define REVERSE_BRAKE_MARGIN_CM_S      3.0f /* 实测高于目标此值才施加反向力矩。 */
 #define REVERSE_BRAKE_KP              4.0f /* 超速差映射到反向PWM，非倒车目标。 */
 #define REVERSE_BRAKE_MAX_PWM        60.0f /* 255标尺下的反向指令上限。 */
