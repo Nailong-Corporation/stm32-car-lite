@@ -301,7 +301,36 @@
     (MOTOR_REVERSE_BRAKE_ENABLED != 0 && MOTOR_REVERSE_BRAKE_ENABLED != 1)
 #error "Turn speed switches must be 0 or 1"
 #endif
-#define TURN_EXIT_ACCEL_CM_S2        400.0f /* 出口确认后跨切段快速提速；原普通斜率160。 */
+#define TURN_EXIT_ACCEL_CM_S2        400.0f /* 出口确认且线居中、实际航向对齐后的跨切段快速提速斜率。 */
+/* 出弯对准缓冲（2026-11-17）：转弯后若线未在灰度中央，或实际航向相对出弯方向仍有偏差
+ * （例如压在空心电阻上、下横边被误判为窄线居中），先按 POST_TURN_SLOW_ACCEL_CM_S2 缓慢提速
+ * 并封顶 POST_TURN_UNALIGNED_SPEED_CM_S；直至连续 LINE_CONFIRM_SAMPLES 帧同时满足窄线居中与
+ * 实际航向达标后再按 TURN_EXIT_ACCEL_CM_S2 快速提速。出弯即同时达标则零延迟直接快速提速。 */
+#ifndef POST_TURN_SLOW_ACCEL_CM_S2
+#define POST_TURN_SLOW_ACCEL_CM_S2       50.0f
+#endif
+#ifndef POST_TURN_UNALIGNED_SPEED_CM_S
+#define POST_TURN_UNALIGNED_SPEED_CM_S   60.0f
+#endif
+#ifndef POST_TURN_CENTER_LIMIT
+#define POST_TURN_CENTER_LIMIT            1.5f
+#endif
+#ifndef POST_TURN_ALIGNED_HEADING_RAD
+#define POST_TURN_ALIGNED_HEADING_RAD     0.05f /* ~2.86°：防止 ~5° 偏航压电阻横边时误加速 */
+#endif
+#ifndef POST_TURN_ALIGNED_YAW_RATE_RAD_S
+#define POST_TURN_ALIGNED_YAW_RATE_RAD_S  0.40f
+#endif
+/* 转弯后电阻边缘防护（2026-11-17）：出弯后探头若偏扫在 R23/R25 等空心电阻单侧横边上，
+ * 允许灰度 PID 按出口走廊最大侧倾角 POST_TURN_MAX_APPROACH_RAD（~9.17° ≈ 3.85/24）向主线
+ * 两侧扫线与回正，但限制向远离本行期望轴的一侧继续拉偏；在未对准期间见到元件/多区图形后的
+ * POST_TURN_COMPONENT_EDGE_CM 内及细缝滤除边缘帧也屏蔽外侧电阻单边误导。 */
+#ifndef POST_TURN_MAX_APPROACH_RAD
+#define POST_TURN_MAX_APPROACH_RAD        0.16f
+#endif
+#ifndef POST_TURN_COMPONENT_EDGE_CM
+#define POST_TURN_COMPONENT_EDGE_CM       6.0f
+#endif
 #define REVERSE_BRAKE_MARGIN_CM_S      3.0f /* 实测高于目标此值才施加反向力矩。 */
 #define REVERSE_BRAKE_KP              4.0f /* 超速差映射到反向PWM，非倒车目标。 */
 #define REVERSE_BRAKE_MAX_PWM        60.0f /* 255标尺下的反向指令上限。 */

@@ -159,6 +159,11 @@ typedef struct {
     bool exit_anchor_valid, exit_recovery_active;
     float exit_anchor_x_cm, exit_anchor_y_cm, exit_axis_rad, exit_lateral_error_cm;
     bool exit_accelerating; /* 低速离口完成后快速加速，达到规划目标后清除。 */
+    bool post_turn_aligning; /* 出弯未完成灰度居中+实际航向对准：期间缓慢提速，达标后切快速提速。 */
+    bool post_turn_component_seen; /* 刚出弯在未对准期间已压过元件/多区图形：短窗口内屏蔽外侧电阻单边误导。 */
+    uint8_t post_turn_align_samples;
+    float post_turn_heading_rad; /* 本次转弯期望出弯航向（供非位姿或编码器降级对准判据使用）。 */
+    float post_turn_component_cm;
     float startup_elapsed_s; /* 每次明确 START 重新计时，两种模式均使用 1 s 启动包络。 */
     uint32_t last_reliable_ms;
     uint32_t sample_ms;
