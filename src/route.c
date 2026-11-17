@@ -143,7 +143,7 @@ static void update_bar_hold(RoutePlanner *p,GrayObservation o,float d,float h,ui
     /* A side-on transistor first covers only part of the bar (field: 0x1f,
      * then 0x0f). Hold before its V arm becomes an ordinary narrow line.
      * This partial observation can only grant passage, never a corner anchor. */
-    bool pass_branch=!route_target_ready(p,d,true) &&
+    bool pass_branch=!p->post_turn_slow && !route_target_ready(p,d,true) &&
         o.white_count>=4 && route_gray_shows_branch(o);
     if(!full_bar && !pass_branch) return;
     p->bar_hold_index=p->index;p->bar_hold_origin_cm=d;p->bar_hold_heading_rad=h;
@@ -468,6 +468,10 @@ static void begin_action(RoutePlanner *p,float d,float h,uint32_t now)
         route_current_action(p)!=STRAIGHT && route_current_action(p)!=STOP &&
         (configured || fabsf(fabsf(route_turn_target_rad(p))-JUNCTION_TURN_TARGET_RAD)<0.0001f);
     reset_evidence(p,now);
+    if(!p->passing_junction) {
+        p->post_turn_slow=false;
+        p->post_turn_samples=0;
+    }
     p->last_arc_ms=now;p->arc_just_exited=false;
     if(p->steps[p->index].action==HEXAGON && !p->passing_junction) {
         p->hexagon=(HexagonNavigation){.state=HEXAGON_ENTERING,
@@ -544,7 +548,7 @@ static void enter_clear(RoutePlanner *p,float d,uint32_t now)
         if(p->exit_count<LINE_CONFIRM_SAMPLES) {
             begin_turn_exit_search(p,d,now);return;
         }
-        if(fabsf(p->line_exit_heading_rad-p->short_link_heading)>SHORT_LINK_MAX_HEADING_RAD) {
+        if(fabsf(wrap_rad(p->line_exit_heading_rad-p->short_link_heading))>SHORT_LINK_MAX_HEADING_RAD) {
             p->short_link_tracking=false;
         } else {
             /* The preceding pivot's lateral motion measures its effective
@@ -574,8 +578,13 @@ static void enter_clear(RoutePlanner *p,float d,uint32_t now)
         }
     }
     p->state=ROUTE_CLEARING;
-    if(!p->passing_junction || p->steps[p->index].junction_count<ROUTE_FAST_STRAIGHT_MIN_JUNCTIONS)
+    if(!p->passing_junction && route_current_action(p)!=STRAIGHT) {
         p->post_turn_slow=p->pose_mode;
+        p->post_turn_samples=0;
+    } else if(!p->passing_junction) {
+        p->post_turn_slow=false;
+        p->post_turn_samples=0;
+    }
     p->phase_ms=now;p->clear_cm=d;
     p->exit_count=0;p->exit_candidate_pending=false;
     p->turn_capturing=false;p->turn_ended_on_line=true;
@@ -603,7 +612,8 @@ static bool exit_component_row(const RoutePlanner *p)
     if(p->index+1>=p->count) return false;
     float next_len=p->steps[p->index+1].segment_length_cm;
     return next_len==145.0f || next_len==142.0f ||
-           (p->steps[p->index].short_link_cm>0.0f && next_len==65.0f);
+           (p->steps[p->index].short_link_cm>0.0f &&
+            (next_len==135.0f || next_len==65.0f));
 }
 static void update_turn_exit_search(RoutePlanner *p,GrayObservation o,float d,float h,
                                     uint32_t now,bool adjacent)
@@ -715,7 +725,52 @@ static void update_turn_exit_search(RoutePlanner *p,GrayObservation o,float d,fl
     p->line_exit_confirmed=true;p->line_exit_heading_rad=h;
     enter_clear(p,d,now);
 }
-static bool complete_clear(RoutePlanner *p,float d,uint32_t now)
+static void refresh_pose_segment(RoutePlanner *p,float h)
+{
+    if(p->pose_valid && p->index<p->count) {
+        /* h 是相对 START 的里程航向（START 对齐 0），世界航向 = 起点航向 + h。
+         * 旧实现写死 `h - π/2`（= P 点朝北的起点），对方案 8 这种朝南起跑的
+         * 场景会把探头位置算到车后 24 cm、把线段期望航向算反 180°。改成按
+         * 实际 start_heading_rad 换算；生产 P 点朝北时 -π/2 与旧值完全相同。 */
+        float wh=h+p->start_heading_rad;
+        float sx=p->pose_axle_x_cm+GRAY_FORWARD_OFFSET_CM*cosf(wh);
+        float sy=p->pose_axle_y_cm+GRAY_FORWARD_OFFSET_CM*sinf(wh);
+        p->pose_gap_bar_cm=hypotf(sx-p->waypoint_x_cm[p->index],sy-p->waypoint_y_cm[p->index]);
+        p->pose_bearing_rad=atan2f(p->waypoint_y_cm[p->index]-p->pose_axle_y_cm,
+            p->waypoint_x_cm[p->index]-p->pose_axle_x_cm)-p->start_heading_rad;
+        float px=p->index>0?p->waypoint_x_cm[p->index-1]:p->start_x_cm;
+        float py=p->index>0?p->waypoint_y_cm[p->index-1]:p->start_y_cm;
+        float dx=p->waypoint_x_cm[p->index]-px,dy=p->waypoint_y_cm[p->index]-py;
+        float len=hypotf(dx,dy);
+        if(len>1e-3f) {
+            p->pose_cross_cm=(-(p->pose_axle_x_cm-px)*dy+(p->pose_axle_y_cm-py)*dx)/len;
+            p->pose_cross_bar_cm=p->pose_cross_cm+
+                GRAY_FORWARD_OFFSET_CM*sinf(wh-atan2f(dy,dx));
+            /* 世界方向 -> 里程相对航向（0 = 起点车头方向）。 */
+            p->pose_seg_heading_rad=atan2f(dy,dx)-p->start_heading_rad;
+            p->pose_cross_valid=true;
+        } else {
+            /* Degenerate (zero-length) row: there is no segment line, so hold
+             * the row's entry heading instead of bearing back to the corner. */
+            p->pose_cross_valid=false;p->pose_cross_cm=0.0f;p->pose_cross_bar_cm=0.0f;
+            p->pose_bearing_rad=p->entry_heading;p->pose_seg_heading_rad=p->entry_heading;
+        }
+    } else {
+        p->pose_gap_bar_cm=INFINITY;p->pose_cross_valid=false;
+        p->pose_cross_cm=0.0f;p->pose_cross_bar_cm=0.0f;
+    }
+}
+static bool post_turn_sample_ok(const RoutePlanner *p,GrayObservation o,float h,
+                                float ref_heading,bool dashed_row)
+{
+    (void)p;
+    bool heading_ok=fabsf(wrap_rad(ref_heading-h))<=POST_TURN_ALIGNED_HEADING_RAD;
+    bool line_ok=dashed_row ||
+        (route_is_narrow_line(o) && o.white_count<=JUNCTION_STRAIGHT_EXIT_MAX_WIDTH &&
+         !route_gray_shows_branch(o) && fabsf(o.position)<=POST_TURN_CENTER_LIMIT);
+    return heading_ok && line_ok;
+}
+static bool complete_clear(RoutePlanner *p,float d,float h,uint32_t now)
 {
     bool passed=p->passing_junction;
     if(passed) p->passing_junction=false;
@@ -723,6 +778,8 @@ static bool complete_clear(RoutePlanner *p,float d,uint32_t now)
         p->index=p->lap_boundary?0:p->index+1;p->lap_boundary=false;
         if(p->index>=p->count) {fail(p,ROUTE_FAILURE_INVALID);return false;}
         p->junctions_seen=0;
+        refresh_pose_segment(p,h);
+        if(p->post_turn_samples>=LINE_CONFIRM_SAMPLES) p->post_turn_slow=false;
     }
     /* Passing an intermediate junction must not reset total segment progress. */
     if(!passed) {
@@ -1012,6 +1069,7 @@ bool route_recover_navigation(RoutePlanner *p,float d,float h,uint32_t now)
     p->close_corner_tracking=false;
     p->short_link_tracking=p->short_link_active=p->turn_approaching=false;
     p->bar_hold_state=ROUTE_BAR_HOLD_NONE;p->bar_hold_clear_count=0;
+    p->post_turn_slow=false;p->post_turn_samples=0;
     p->navigation_warning=p->failure;
     if(p->navigation_recoveries<UINT32_MAX) ++p->navigation_recoveries;
     p->failure=ROUTE_FAILURE_NONE;
@@ -1103,38 +1161,7 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
                     p->count>0 && p->count<=ROUTE_MAX_STEPS;
     p->pose_mode = p->pose_valid;
     p->pose_axle_x_cm=axle_x_cm;p->pose_axle_y_cm=axle_y_cm;
-    if(p->pose_valid && p->index<p->count) {
-        /* h 是相对 START 的里程航向（START 对齐 0），世界航向 = 起点航向 + h。
-         * 旧实现写死 `h - π/2`（= P 点朝北的起点），对方案 8 这种朝南起跑的
-         * 场景会把探头位置算到车后 24 cm、把线段期望航向算反 180°。改成按
-         * 实际 start_heading_rad 换算；生产 P 点朝北时 -π/2 与旧值完全相同。 */
-        float wh=h+p->start_heading_rad;
-        float sx=axle_x_cm+GRAY_FORWARD_OFFSET_CM*cosf(wh);
-        float sy=axle_y_cm+GRAY_FORWARD_OFFSET_CM*sinf(wh);
-        p->pose_gap_bar_cm=hypotf(sx-p->waypoint_x_cm[p->index],sy-p->waypoint_y_cm[p->index]);
-        p->pose_bearing_rad=atan2f(p->waypoint_y_cm[p->index]-axle_y_cm,
-            p->waypoint_x_cm[p->index]-axle_x_cm)-p->start_heading_rad;
-        float px=p->index>0?p->waypoint_x_cm[p->index-1]:p->start_x_cm;
-        float py=p->index>0?p->waypoint_y_cm[p->index-1]:p->start_y_cm;
-        float dx=p->waypoint_x_cm[p->index]-px,dy=p->waypoint_y_cm[p->index]-py;
-        float len=hypotf(dx,dy);
-        if(len>1e-3f) {
-            p->pose_cross_cm=(-(axle_x_cm-px)*dy+(axle_y_cm-py)*dx)/len;
-            p->pose_cross_bar_cm=p->pose_cross_cm+
-                GRAY_FORWARD_OFFSET_CM*sinf(wh-atan2f(dy,dx));
-            /* 世界方向 -> 里程相对航向（0 = 起点车头方向）。 */
-            p->pose_seg_heading_rad=atan2f(dy,dx)-p->start_heading_rad;
-            p->pose_cross_valid=true;
-        } else {
-            /* Degenerate (zero-length) row: there is no segment line, so hold
-             * the row's entry heading instead of bearing back to the corner. */
-            p->pose_cross_valid=false;p->pose_cross_cm=0.0f;p->pose_cross_bar_cm=0.0f;
-            p->pose_bearing_rad=p->entry_heading;p->pose_seg_heading_rad=p->entry_heading;
-        }
-    } else {
-        p->pose_gap_bar_cm=INFINITY;p->pose_cross_valid=false;
-        p->pose_cross_cm=0.0f;p->pose_cross_bar_cm=0.0f;
-    }
+    refresh_pose_segment(p,h);
     RouteStep s=p->steps[p->index];
     update_bar_hold(p,o,d,h,now);
     if(p->state==ROUTE_FAILED) return;
@@ -1193,13 +1220,20 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
         /* Pose predicts speed and geometry; only grey evidence authorizes a node. */
         bool narrow=route_is_narrow_line(o);
         bool center=narrow && fabsf(o.position)<=JUNCTION_CENTER_LIMIT;
-        /* Post-turn slow ends as soon as the outgoing line is re-centred: the
-         * pivot's yaw residual is gone and the next corner can be planned at
-         * normal speed again (mirror of the simulator). */
-        if(p->post_turn_slow && narrow && center && adjacent) {
-            if(++p->post_turn_samples>=LINE_CONFIRM_SAMPLES) p->post_turn_slow=false;
-        } else if(p->post_turn_slow && (!narrow || !center)) {
-            p->post_turn_samples=0;
+        /* Post-turn slow ends only once narrow centering AND actual heading alignment
+         * are both confirmed consecutively, avoiding false unlock on resistor bars. */
+        if(p->post_turn_slow) {
+            if(p->state==ROUTE_FOLLOW && p->bar_hold_state==ROUTE_BAR_HOLD_NONE) {
+                float ref_h=p->pose_cross_valid?p->pose_seg_heading_rad:p->line_exit_heading_rad;
+                bool dashed=route_scenario_dashed_row(&p->steps[p->index]);
+                if(adjacent && post_turn_sample_ok(p,o,h,ref_h,dashed)) {
+                    if(++p->post_turn_samples>=LINE_CONFIRM_SAMPLES) p->post_turn_slow=false;
+                } else {
+                    p->post_turn_samples=0;
+                }
+            } else {
+                p->post_turn_samples=0;
+            }
         }
         /* A continuous overlapping narrow line sliding to one edge is curve
          * evidence, not a newly appearing branch. Latch until stable center
@@ -1584,14 +1618,30 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
         if(p->bar_hold_state==ROUTE_BAR_HOLD_PASS &&
            (close_row || (history && (branch || route_target_ready(p,d,false)))))
             p->bar_hold_state=ROUTE_BAR_HOLD_NONE;
-        if(!complete_clear(p,d,now) || !history) return;
+        if(!complete_clear(p,d,h,now) || !history) return;
         p->have_approach_center=true;p->approach_center_count=LINE_CONFIRM_SAMPLES;
         p->approach_center_ms=center_ms;p->approach_center_cm=center_cm;
         route_update_pose(p,o,d,h,now,axle_x_cm,axle_y_cm);return;
     }
+    if(p->post_turn_slow && !p->passing_junction && route_current_action(p)!=STRAIGHT) {
+        size_t next_idx=p->lap_boundary?0U:p->index+1U;
+        float ref_h=(s.action==HEXAGON)?p->line_exit_heading_rad:(p->entry_heading+route_turn_target_rad(p));
+        if(p->pose_valid && next_idx<p->count && p->steps[next_idx].segment_length_cm>0.0f) {
+            float px=next_idx>0U?p->waypoint_x_cm[next_idx-1U]:p->start_x_cm;
+            float py=next_idx>0U?p->waypoint_y_cm[next_idx-1U]:p->start_y_cm;
+            float dx=p->waypoint_x_cm[next_idx]-px,dy=p->waypoint_y_cm[next_idx]-py;
+            if(hypotf(dx,dy)>1e-3f) ref_h=atan2f(dy,dx)-p->start_heading_rad;
+        }
+        bool next_dashed=next_idx<p->count && route_scenario_dashed_row(&p->steps[next_idx]);
+        if(adjacent && post_turn_sample_ok(p,o,h,ref_h,next_dashed)) {
+            if(p->post_turn_samples<LINE_CONFIRM_SAMPLES) ++p->post_turn_samples;
+        } else {
+            p->post_turn_samples=0;
+        }
+    }
     /* Target maneuvers retain their pose clearance and next-segment anchor. */
     if(p->pose_mode && d-p->clear_cm>=ROUTE_CLEAR_POSE_CM) {
-        complete_clear(p,d,now);return;
+        complete_clear(p,d,h,now);return;
     }
     if(p->pose_mode && s.action==HEXAGON && !p->passing_junction) return;
     /* A turn has already confirmed its exit, so lateral recovery is allowed.
@@ -1639,7 +1689,7 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
                d-p->next_junction_cm>=JUNCTION_CONFIRM_DISTANCE_CM) {
                 uint32_t candidate_ms=p->next_junction_ms;float candidate_cm=p->next_junction_cm;
                 uint8_t confirmed_sides=p->next_junction_sides;
-                if(!complete_clear(p,d,now)) return;
+                if(!complete_clear(p,d,h,now)) return;
                 p->state=ROUTE_CANDIDATE;p->phase_ms=candidate_ms;p->entry_cm=candidate_cm;
                 p->candidate_count=JUNCTION_CONFIRM_SAMPLES;
                 p->candidate_separated=adjacent_kind==JUNCTION_EVIDENCE_SEPARATED;
@@ -1678,7 +1728,7 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
     bool centered_exit=fabsf(o.position)<=JUNCTION_CENTER_LIMIT &&
         o.white_count<=JUNCTION_STRAIGHT_EXIT_MAX_WIDTH &&
         (straight || p->approach_center_count>=LINE_CONFIRM_SAMPLES);
-    if(complete_clear(p,d,now) && centered_exit) {
+    if(complete_clear(p,d,h,now) && centered_exit) {
         /* The confirmed exit already supplied real center history. Do not
          * demand three extra blank-corridor frames before the next graphic. */
         p->have_approach_center=true;p->approach_center_count=LINE_CONFIRM_SAMPLES;
