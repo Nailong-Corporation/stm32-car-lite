@@ -443,11 +443,12 @@
 #ifndef TRANSISTOR_PIVOT_APPROACH_MIN_CM
 #define TRANSISTOR_PIVOT_APPROACH_MIN_CM 12.0f
 #endif
-/* 滚动转弯（2026-11-08 原型）：90° 普通转角改为一条与两段相切的圆弧，
- * 内轮不再刹到 0：外轮 v*(1+track/2R)、内轮 v*(1-track/2R)。
- * 出弯切点 X = 角点 + R*出弯方向，出弯控制在到达切点前
- * CORNER_ARC_EXIT_LEAD_S 交出，由轮速回落自然走完最后几度。
- * CORNER_ARC_RADIUS_CM=0 关闭轴转；表内 corner_arc_enabled 逐行开启。 */
+/* 局部惯导滚动圆弧转弯（2026-11-18 重构）：
+ * 转弯前仍由弯前包络与实测轮速门禁降速至本行 turn_speed；
+ * 确认路口瞬间锁存局部 INS（里程/2D 位姿 + 陀螺仪航向），到入弯切点后按曲率圆弧行驶，
+ * 差速比受 CORNER_ARC_MAX_DIFF_RATIO 限制，保证内轮全程保持正转不停止。
+ * 退出不再提前预测交棒，统一由陀螺仪计算转角达到设定角后进入 CLEARING，
+ * 确认巡线居中与航向对齐后再由 post_turn_aligning 放行快速加速。 */
 #ifndef CORNER_ARC_RADIUS_CM
 #define CORNER_ARC_RADIUS_CM        13.0f
 #endif
@@ -471,23 +472,48 @@
 /* 2026-11-08：旧常量 CORNER_ENTRY_DECEL_CM_S2 从未被引用（注释说用 100、代码用 250），
  * 已删除；弯前窗口与距离包络统一使用 BRAKING_SAFE_DECEL_CM_S2。 */
 #ifndef CORNER_ARC_DIFF_SLEW_CM_S2
-#define CORNER_ARC_DIFF_SLEW_CM_S2  900.0f
+#define CORNER_ARC_DIFF_SLEW_CM_S2  1200.0f
 #endif
 #ifndef CORNER_ARC_ENTER_TOL_CM
 #define CORNER_ARC_ENTER_TOL_CM     2.0f
 #endif
+#ifndef CORNER_ARC_ENTRY_LEAD_S
+#define CORNER_ARC_ENTRY_LEAD_S     0.075f /* 按轴速前瞻补偿电机入弧滞后，实际入弧门限 = max(TOL, v*LEAD)。 */
+#endif
 #ifndef CORNER_ARC_MIN_LEG_MARGIN_CM
 #define CORNER_ARC_MIN_LEG_MARGIN_CM 4.0f
 #endif
+#ifndef CORNER_ARC_MAX_DIFF_RATIO
+#define CORNER_ARC_MAX_DIFF_RATIO   0.78f /* 最大差速占轴速比，保证内轮目标 >= 0.22*axle > 0。 */
+#endif
+#ifndef CORNER_ARC_MAX_EXTRA_DIFF_CM_S
+#define CORNER_ARC_MAX_EXTRA_DIFF_CM_S 10.0f /* 允许相对名义曲率前馈的最大正超调差速，防外轮失控拉高。 */
+#endif
+#ifndef CORNER_ARC_SETTLE_RAD
+#define CORNER_ARC_SETTLE_RAD       0.45f /* 收尾带下限，实际按角速度平方包络自适应扩展。 */
+#endif
+#ifndef CORNER_ARC_SETTLE_ACCEL_RAD_S2
+#define CORNER_ARC_SETTLE_ACCEL_RAD_S2 14.0f /* 收尾段角减速度包络基准（rad/s²）。 */
+#endif
+#ifndef CORNER_ARC_SETTLE_DAMPING
+#define CORNER_ARC_SETTLE_DAMPING   4.5f /* 收尾段横摆角速度阻尼，防止到达设定角后惯性过冲。 */
+#endif
+#ifndef CORNER_ARC_SETTLE_MIN_DIFF_CM_S
+#define CORNER_ARC_SETTLE_MIN_DIFF_CM_S 3.5f /* 收尾段到达设定角前的最小转向半差（cm/s）。 */
+#endif
+#ifndef CORNER_ARC_EXIT_TOL_RAD
+#define CORNER_ARC_EXIT_TOL_RAD     0.02f /* 陀螺仪达到设定角的完成容差（~1.15°）。 */
+#endif
+#ifndef CORNER_ARC_MIN_PROGRESS_RATIO
+#define CORNER_ARC_MIN_PROGRESS_RATIO 0.55f /* 判完成前的最小弧长进度比例，防入口噪声误触发。 */
+#endif
 #ifndef CORNER_ARC_EXIT_LEAD_S
-#define CORNER_ARC_EXIT_LEAD_S      0.05f
+#define CORNER_ARC_EXIT_LEAD_S      0.05f /* 兼容保留常量（现由陀螺仪达到设定角退出）。 */
 #endif
 #ifndef CORNER_ARC_EXIT_ANGLE_RAD
-#define CORNER_ARC_EXIT_ANGLE_RAD   0.05f
+#define CORNER_ARC_EXIT_ANGLE_RAD   0.05f /* 兼容保留常量（现使用 CORNER_ARC_EXIT_TOL_RAD）。 */
 #endif
-/* 2026-11-07 实车回放：真实轨迹在圆弧出弯侧外偏 7 cm（差速 slew + 速度环 + 5 ms
- * 延迟造成，不是噪声），3 cm 的横向门槛让几何出弯永远无法成立，只能退到
- * “航向过 90°”兜底 → 出弯已 +2.4°，再叠 2.1 rad/s 残余角速度 → 首弯过转 6.7°。 */
+/* 兼容保留常量：供旧夹具/仿真参考。 */
 #ifndef CORNER_ARC_EXIT_TOL_CM
 #define CORNER_ARC_EXIT_TOL_CM      6.0f
 #endif

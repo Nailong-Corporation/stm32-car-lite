@@ -15,6 +15,11 @@ STM32F103C8T6 + TB6612FNG + 八路 GPIO 数字灰度，C / STM32Cube HAL，HSI/2
 
 ## 1. 当前状态与边界
 
+**2026-11-18（局部惯导 INS 滚动圆弧重构：弯前降速、内轮不停转、陀螺仪达设定角退出、稳定后快速加速）**
+
+- **局部 INS 圆弧与内轮不停转**：当 `route_uses_corner_arc()` 为真（当前方案 1 第 0/1/5 行 `corner_arc_enabled = true`，适配 `LEFT`/`RIGHT`/`15°~180° CUSTOM_TURN`）时，在节点确认瞬间锁存局部 INS 状态（`arc_confirm_*`：里程/2D 位姿 + 航向），绕过全局累积 `waypoint` 漂移与 `ROUTE_BRAKING` 滑行影响并跳过 `turn_approaching`；按速度前瞻门限 `max(CORNER_ARC_ENTER_TOL_CM, v·CORNER_ARC_ENTRY_LEAD_S)` 切入 `R = 13 cm` 圆弧，正向差速受 `min(0.78·axle, nom_ff + 10)` 限制且清除减速轮负积分饱和，确保转弯全程内轮正转不停止。
+- **弯前降速、陀螺仪判角与稳定后快加速**：入弯前仍经弯前距离包络、`decel_engaged` 撤前馈与 `ROUTE_BRAKING` 实测轮速门禁降至本行 `turn_speed`；末段按角速度平方包络平滑衰减前馈、增强阻尼并撤前馈防过冲；取消提前预测角交棒，统一由陀螺仪计算累计转角达到设定角（`arc_turn >= target - CORNER_ARC_EXIT_TOL_RAD`）后进入 `ROUTE_CLEARING`，同时按 `extra_out = clamp(arc_out - track/2, 0, R + 4)` 回退下一段原点；与非圆弧转弯一致，离口经 `post_turn_aligning` 确认连续 3 帧窄线居中（`≤1.5`）、航向对齐（`≤0.05 rad`）及角速度收敛（`≤0.40 rad/s`）后，从 `50 cm/s²` 切换为 `400 cm/s²` 快速加速。
+
 **2026-11-16（`opt/speed`：`>=3` 口长直行过元件/路口不降速 + 提速 `160 cm/s` + 弯前闭环撤前馈刹停）**
 
 - **`>=3` 口长直行不降速与提速**：`junction_count >= ROUTE_FAST_STRAIGHT_MIN_JUNCTIONS(3)` 的长直行行（方案 1/4/8/9）表内 `cruise_speed` 提升至 `160 cm/s`（控制与制动链路同时兼容 `190 cm/s`）。行中经过印刷元件（空心电阻、侧卧三极管等）与非目标路口/横杠时**不压低速度**：不套用 `COMPONENT_RECOVERY_SPEED_CM_S(60)` 与 `braking_slew` 重置、中段非角点 `bar_hold`（`route_bar_hold_caps_speed() == false`）只锁航向不封 `turn_speed`、非目标过口 `enter_clear` 不置 `post_turn_slow`（消除离口 2 cm 后跌至 `20 cm/s`）、退出短暂异常窗口保留速度环积分、非位姿宽线/多区域保持 `base_speed`。
@@ -60,7 +65,7 @@ STM32F103C8T6 + TB6612FNG + 八路 GPIO 数字灰度，C / STM32Cube HAL，HSI/2
 | 环岛（`HEXAGON`） | `feat/INS-hexagon` 已重构为 INS `R = 32.5 cm` 匀速圆弧方案（方案 1/2/5/6/10 主机回归通过；方案 4 不进环岛；实车待验证） |
 | IMU 运行期自恢复 | **未实现**：头文件声明了 `mpu6050_recovery_probe()`，`src/` 无实现 |
 | 反向制动 | 默认关闭（硬件未确认），`motor_stop()` 是 STBY 待机不是短刹 |
-| 滚动圆弧（`corner_arc_enabled`） | 方案 1 第 0/1/5 行为 `true`（其余行与其它方案 `false`）；跳过 `turn_approaching`，切点入弯带径向纠偏与角点校准，实车待复测 |
+| 滚动圆弧（`corner_arc_enabled`） | 方案 1 第 0/1/5 行为 `true`（其余行与其它方案 `false`）；已重构为局部 INS 圆弧，含弯前降速、内轮正转不停转、陀螺仪达角退出、`extra_out` 原点补偿及出弯稳定后快速加速；`run_corner_arc_tests.sh` 8 组全 PASS，实车待复测 |
 | 生成器 | `test/sync_new_track_routes.py` **不要运行**，会覆盖手工实车标定 |
 
 ---
@@ -75,11 +80,9 @@ git diff --check               # 空白检查
 
 - 主机套件使用 C11、`-Werror`、ASan/UBSan，覆盖两极性、三种控制模式、HAL 假件、真实 IMU 驱动与故障注入。
   它**当前会在既有红测处中断**，不能宣称全绿；报告时给出中断点与已完成项。
-- 本轮实测（`opt/speed`）：`pio run` SUCCESS（Flash 58892 B / RAM 11288 B）；
-  `sh test/run_fast_straight_tests.sh` 8 组全 PASS（`invert=0/1 × imu=0/1 × pose=1/0`，覆盖表约束、`160/190 cm/s` 过元件/路口零降速、`<3` 口行保留行为及全长段弯前刹停）；
-  `sh test/run_host_tests.sh` 依次跑过 `run_timing_guard_tests.sh`、`run_control_schedule_tests.sh`、
-  `run_status_led_tests.sh`、`run_imu_sample_stability_tests.sh`、`run_ins_hexagon_tests.sh` 与 `run_fast_straight_tests.sh` 后，
-  退出 1 并停在既有红测 `run_turn_speed_unlock_tests.sh`（`FAIL test_planner_entry_speed_limits:143`）。
+- 本轮实测（局部 INS 滚动圆弧重构）：`pio run` SUCCESS（Flash 63680 B / RAM 11336 B）；
+  `sh test/run_corner_arc_tests.sh` 8 组 ASan/UBSan 全 PASS（`invert=0/1 × imu=0/1 × pose=0/1`，覆盖不进 `turn_approaching`、`ROUTE_BRAKING` 滑行保持确认锚点、100→50 / 160→64 / 自定义 60° 圆弧全程内轮 `>0`、陀螺仪达设定角退出、出弯电阻/偏线稳定后切换 `400 cm/s²` 快加速及方案 1 跨段门禁衔接）；`test_turn_speed_unlock.c` 第 2/3/4 节（含第 4b 节滚动圆弧轮速验证）8 组全 PASS；
+  `sh test/run_host_tests.sh` 依次通过 `run_timing_guard_tests.sh`、`run_control_schedule_tests.sh`、`run_corner_arc_tests.sh`、`run_status_led_tests.sh`、`run_imu_sample_stability_tests.sh` 及 `test_hexagon.c` 后，因 `13eb63e` 改动方案 1 第 1 行段长停在既有表值漂移红测 `run_ins_hexagon_tests.sh`（`test_ins_hexagon_schemes.c:369`，其后另有 `run_fast_straight_tests.sh:258`、`run_turn_speed_unlock_tests.sh:143` 等既有红测）。
 - 定向脚本按改动选择（已接入聚合入口）：`run_corner_arc_tests.sh`、`run_fast_straight_tests.sh`、`run_ins_hexagon_tests.sh`、`run_turn_speed_unlock_tests.sh`、`run_dashed_hold_tests.sh`、
   `run_scheme9_q4_approach_tests.sh`、`run_r17_turn_origin_tests.sh`、`run_close_resistor_corner_tests.sh`、
   `run_transistor_corner_origin_tests.sh`、`run_q16_pivot_center_tests.sh`、`run_r25_wide_exit_tests.sh`、
@@ -245,7 +248,7 @@ right_pwm = base_pwm - correction_pwm
 | 电阻紧接转角（95/45/245 链） | `route_scenario_close_corner()` 按表内容匹配 | 枢轴放到几何角点，保留前一弯出口轴位移 |
 | 显式短连接 | 表内 `short_link_cm > 0` | 前一口确认后的投影几何，再提前 `SHORT_LINK_TURN_EARLY_CM=1.0` |
 
-- 单轮枢轴的旋转中心在轮距中点，所以 90° 行在角点前 `track/2 = 7 cm` 起转。
+- 单轮枢轴的旋转中心在轮距中点，所以 90° 行在角点前 `track/2 = 7 cm` 起转；启用 `corner_arc_enabled` 且满足 `route_uses_corner_arc()` 的行改为在确认点重建局部 INS 圆弧（`R = 13 cm`、轴速 `turn_speed`、差速上限确保内轮持续正转），按陀螺仪到达设定角完成并按 `arc_out - track/2` 回退下一段原点。
 - 出口搜索 `turn_exit_search`：转满角仍无出口时冻结灰度 PID、按出口航向直行、双轮 ≤16，
   `1200 ms / 12 cm` 先到即停车。普通出口位置 ±2；显式短连接 ±3，且逐帧航向差 ≤0.30 rad、3 帧、50 ms / 0.5 cm。
 
@@ -265,9 +268,9 @@ right_pwm = base_pwm - correction_pwm
 |---|---|
 | 短段（`≤100 cm`） | `ROUTE_SHORT_SPEED_CM_S = 60` |
 | 长段 | 表内 `cruise_speed`（方案 1/4/8/9 中 `junction_count >= 3` 行统一 `160`；`<3` 口行保持 `80 / 120`） |
-| 弯前包络 | `base ≤ sqrt(v_entry² + 2·115·d)`，末 4 cm 硬压到入口速度；`>=3` 口行进入包络后激活 `decel_engaged` 撤共模巡航前馈并清正向积分 |
+| 弯前包络 | `base ≤ sqrt(v_entry² + 2·115·d)`，末 4 cm 硬压到入口速度；`>=3` 口行或 `corner_arc_enabled` 行进入包络后（及圆弧收尾 `in_settle`/刚出弯超速段）激活 `decel_engaged` 撤共模巡航前馈并清正向积分 |
 | 入弯上限 / 转弯外轮 / 滚动圆弧 / 环岛圆弧轴速 | 表内 `turn_speed`（已解除 28/45 cm/s 固定钳制，受 `WHEEL_TARGET_MAX_CM_S` 保护） |
-| 出弯 CLEARING | 非圆弧 `min(turn_speed, JUNCTION_EXIT_SPEED_CM_S = 20)`；滚动圆弧保持 `turn_speed` |
+| 出弯 CLEARING 与加速 | 非圆弧 `min(turn_speed, JUNCTION_EXIT_SPEED_CM_S = 20)`；滚动圆弧保持 `turn_speed`。两类转弯离口均须经 `post_turn_aligning` 确认窄线居中、航向对齐与角速度收敛后，由 `50 cm/s²` 切换为 `400 cm/s²` 快速加速 |
 | 通过型节点 | `<3` 口行 `COMPONENT_RECOVERY_SPEED_CM_S = 60`；`>=3` 口行不降速且非目标过口不置 `post_turn_slow` |
 | 满速 / 前馈 | 190 cm/s、`255/190` |
 | 单轮天花板 | 500 cm/s |

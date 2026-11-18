@@ -75,9 +75,11 @@
 
 - **不要为了修一行去改全局常数**：三极管行统一提前曾让 Q18 提前转；把出口投影扣进普通行原点曾让 R19 被拉进窗口。
 - 枢轴中心对齐的是**出弯轴**：单轮枢轴的旋转中心在轮距中点，所以 90° 行在角点前 `track/2`(7 cm) 起转。
-- 滚动圆弧：`CORNER_ARC_RADIUS_CM=13`、圆弧轴速直接取本行 `turn_speed`（旧 `CORNER_ARC_SPEED_CM_S=45` 仅保留缺省回退）；方案 1 当前第 0/1/5 行 `corner_arc_enabled=true`，其余行与其它方案 `false`。
-  满足 `route_uses_corner_arc()` 时在 `begin_action()` 跳过 `turn_approaching`（`turn_approach_cm=0`），按 `proj <= R + CORNER_ARC_ENTER_TOL_CM(2.0)` 切入圆弧；`decel_engaged` 对 `corner_arc_enabled` 行同步生效避免入弯超速在 `ROUTE_BRAKING` 滑过切点；
-  节点确认处若表内 `waypoint` 相对 `confirm + GRAY_FORWARD_OFFSET_CM` 偏差超过 `GRAY_SENSOR_HALF_SPAN_CM + 3.0` 或横向漂移 `>2 cm`，则锚定到确认角点；圆弧内带径向纠偏 `CORNER_ARC_RADIAL_KP(0.08)`（限幅 `0.30 rad`）、`CORNER_ARC_EXIT_DAMPING(2.5)` 与 `HEADING_ENCODER` `ODOMETRY_HEADING_SCALE` 缩放，`CORNER_ARC_EXIT_TOL_CM=6.0` 且出弯保持不套用 `JUNCTION_EXIT_REWIND_RAD`。
+- 滚动圆弧（局部 INS 重构，2026-11-18）：
+  - 适用：`corner_arc_enabled=true` 且非显式短连接的 `LEFT`/`RIGHT`/`15°~180° CUSTOM_TURN`（出弯段已知正长度时需 `>= 2R + CORNER_ARC_MIN_LEG_MARGIN_CM(4)`）；方案 1 当前第 0/1/5 行 `corner_arc_enabled=true`，其余行与其它方案 `false`。
+  - 几何与入弧：确认路口瞬间锁存局部 INS 状态（`arc_confirm_*`：里程/2D 轮轴位姿 + 航向，不受 `ROUTE_BRAKING` 滑行或累积全局 `waypoint` 漂移影响）；`route_uses_corner_arc()` 为真时在 `begin_action()` 跳过 `turn_approaching`（`turn_approach_cm=0`），定位角点 `K = confirm + (24 + max(0, turn_approach_cm - 9))·u` 与切线距 `L_tan = R·tan(|target|/2)`（`CORNER_ARC_RADIUS_CM=13`），按速度前瞻门限 `arc_roll_cm <= max(CORNER_ARC_ENTER_TOL_CM(2.0), v·CORNER_ARC_ENTRY_LEAD_S(0.075))` 切入圆弧。
+  - 内轮不停转与收尾：圆弧轴速直接取本行 `turn_speed`（旧 `CORNER_ARC_SPEED_CM_S=45` 仅保留缺省回退），正向转向半差受 `min(CORNER_ARC_MAX_DIFF_RATIO(0.78)·axle, nom_ff + CORNER_ARC_MAX_EXTRA_DIFF_CM_S(10.0))` 限制并清除减速轮负积分饱和，确保内轮全程正转不停止；圆弧内带径向闭环 `CORNER_ARC_RADIAL_KP(0.08)`（限幅 `0.30 rad`）与 `HEADING_ENCODER` `ODOMETRY_HEADING_SCALE` 缩放，末段按角速度平方包络 `CORNER_ARC_SETTLE_ACCEL_RAD_S2(14.0)`（下限 `CORNER_ARC_SETTLE_RAD=0.45`）平方根衰减前馈、增强阻尼 `CORNER_ARC_SETTLE_DAMPING(4.5)` 并激活 `decel_engaged` 撤前馈。
+  - 退出与原点补偿：取消提前预测角交棒，统一由陀螺仪累计转角达到设定角（`arc_turn >= target - CORNER_ARC_EXIT_TOL_RAD(0.02)` 且弧长 `>= 0.55·R·target`）判完成进入 `ROUTE_CLEARING`；`anchor_next_segment()` 回退下一段原点 `extra_out = clamp(arc_out - track/2, 0, R + 4)` 对齐枢轴段距基准；出弯对准稳定后清零 `arc_just_exited`，出弯保持不套用 `JUNCTION_EXIT_REWIND_RAD`。
 - 出口搜索 `turn_exit_search`：普通 ±90° 枢轴转满角仍无出口时进入，冻结灰度 PID、按出口航向直行、
   双轮 ≤`min(turn_speed, 16)`；`JUNCTION_EXIT_SEARCH_TIMEOUT_MS/CM = 1200 ms / 12 cm` 先到即停车。
 - 出口确认门限：普通位置 ±2；**显式短连接** ±3（观测中心约 ±1.65 cm），且逐帧出口轴航向差 ≤0.30 rad、
@@ -106,10 +108,10 @@
 | 长段 | 表内 `cruise_speed`（方案 1/4/8/9 中 `junction_count >= ROUTE_FAST_STRAIGHT_MIN_JUNCTIONS(3)` 行统一 `160`，`<3` 行保持 `80/120`） |
 | 弯前包络 | `base ≤ sqrt(v_entry² + 2·a_safe·d)`，末 `BRAKING_ENVELOPE_MARGIN_CM = 4` 硬压到入口速度 |
 | `a_safe` | `BRAKING_SAFE_DECEL_CM_S2 = 115`（9 组滑行标定取 0.8×min） |
-| 弯前撤前馈减速 | `>=3` 口行包络生效且 `fast_measured + BRAKING_DECEL_ENGAGE_LEAD_CM_S(4) >= envelope_cap` 时激活 `decel_engaged`：`speed_control_update_decel()` 清正向速度积分并撤共模巡航前馈（贴近目标保留 `BRAKING_DECEL_FF_SCALE = 0.22` 平滑过渡及 `diff > BRAKING_DECEL_STEER_MIN_CM_S(1.2)` 外轮差速前馈） |
-| 入口速度上限 / 转弯外轮 / 角点横线保持 / 环岛圆弧轴速 | 表内 `turn_speed`（≤ `WHEEL_TARGET_MAX_CM_S`，已解除 28 cm/s 钳制，本轮未改动各行 `turn_speed`）；实测轮速超限 → `ROUTE_BRAKING`（双轮 0） |
+| 弯前撤前馈减速 | `>=3` 口行或 `corner_arc_enabled` 行包络生效且 `fast_measured + BRAKING_DECEL_ENGAGE_LEAD_CM_S(4) >= envelope_cap`（及圆弧收尾 `in_settle` / 刚出弯超速段）时激活 `decel_engaged`：`speed_control_update_decel()` 清正向速度积分并撤共模巡航前馈（贴近目标保留 `BRAKING_DECEL_FF_SCALE = 0.22` 平滑过渡及 `diff > BRAKING_DECEL_STEER_MIN_CM_S(1.2)` 外轮差速前馈） |
+| 入口速度上限 / 转弯外轮 / 角点横线保持 / 滚动与环岛圆弧轴速 | 表内 `turn_speed`（≤ `WHEEL_TARGET_MAX_CM_S`，已解除 28 cm/s 钳制，本轮未改动各行 `turn_speed`）；实测轮速超限 → `ROUTE_BRAKING`（双轮 0） |
 | 入口 BRAKING 界限 | `2000 ms` / `24 cm` / 航向变化超限 → 转 `RECOVERING`（**不是**无线起转） |
-| 出弯 CLEARING | 非圆弧 `min(turn_speed, JUNCTION_EXIT_SPEED_CM_S = 20)`（滚动圆弧保持 `turn_speed`），完成离口去重才恢复下一段 |
+| 出弯 CLEARING 与提速 | 非圆弧 `min(turn_speed, JUNCTION_EXIT_SPEED_CM_S = 20)`；滚动圆弧保持 `arc_exit_speed_cm_s`（`turn_speed`）。圆弧与非圆弧转弯离口后均须通过 `post_turn_slow`/`post_turn_aligning` 门禁（连续 3 帧窄线居中 `\|position\|<=1.5`、陀螺仪航向对齐 `<=0.05 rad`、角速度 `<=0.40 rad/s`）：稳定前按 `POST_TURN_SLOW_ACCEL_CM_S2(50)` 缓升，达标后切 `TURN_EXIT_ACCEL_CM_S2(400)` 快速提速 |
 | 通过型节点 | `<3` 口行 `COMPONENT_RECOVERY_SPEED_CM_S = 60`；`>=3` 口行不降速、不重置 `braking_slew`、非目标过口 `enter_clear` 不置 `post_turn_slow` |
 | 满速 / 前馈 | `VEHICLE_MAX_SPEED_CM_S = 190`，`SPEED_FEEDFORWARD = 255/190` |
 | 单轮天花板 | `WHEEL_TARGET_MAX_CM_S = 500`（表值不得超过） |
@@ -273,9 +275,9 @@ pio run                        # 交叉构建（唯一环境）
 git diff --check               # 空白检查
 ```
 
-- 主机套件当前**先停在 `run_turn_speed_unlock_tests.sh`**（`FAIL test_planner_entry_speed_limits:143`；
-  之后尚有 `run_scheme9_q4_approach_tests.sh`、`run_q22_turn_origin_tests.sh`、`run_pose_clear_anchor_tests.sh`、
-  `run_hexagon_entry_tests.sh` 等既有红测）；**不能宣称全绿**。报结果时给出中断点与已完成项。
+- 主机套件当前**先后在既有红测处中断**：依次通过 `run_timing_guard_tests.sh`、`run_control_schedule_tests.sh`、
+  `run_corner_arc_tests.sh`、`run_status_led_tests.sh`、`run_imu_sample_stability_tests.sh` 与 `test_hexagon.c` 后，
+  先停在 `run_ins_hexagon_tests.sh`（`test_ins_hexagon_schemes.c:369`，因 `13eb63e` 调整 `route_table.c` 方案 1 第 1 行段长 `40→30 cm` 使 `waypoint_x_cm[9]=320 vs 330`）；其后仍有 `run_fast_straight_tests.sh`（`test_route_table_contracts:258`，方案 1 `<3` 口行 `cruise=100`）、`run_turn_speed_unlock_tests.sh`（`FAIL test_planner_entry_speed_limits:143`）、`run_scheme9_q4_approach_tests.sh`、`run_q22_turn_origin_tests.sh`、`run_pose_clear_anchor_tests.sh`、`run_hexagon_entry_tests.sh`、`run_straight_gray_steer_tests.sh`（`line 222`）等既有表值/参数漂移红测；**不能宣称全绿**。报结果时给出中断点与已完成项。
 - 定向脚本（按改动选择，均已接入 `run_host_tests.sh`，除注明外）：
   `run_corner_arc_tests.sh`、`run_fast_straight_tests.sh`、`run_ins_hexagon_tests.sh`、`run_dashed_hold_tests.sh`、`run_scheme9_q4_approach_tests.sh`、`run_scheme9_start_tests.sh`、
   `run_r17_turn_origin_tests.sh`、`run_close_resistor_corner_tests.sh`、
