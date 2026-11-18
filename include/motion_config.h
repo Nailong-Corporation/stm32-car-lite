@@ -478,7 +478,10 @@
 #define CORNER_ARC_ENTER_TOL_CM     2.0f
 #endif
 #ifndef CORNER_ARC_ENTRY_LEAD_S
-#define CORNER_ARC_ENTRY_LEAD_S     0.115f /* 按轴速前瞻补偿电机入弧滞后，实际入弧门限 = max(TOL, v*LEAD)。 */
+#define CORNER_ARC_ENTRY_LEAD_S     0.090f /* 按轴速前瞻补偿电机入弧滞后，实际入弧门限 = max(TOL, v*LEAD)。 */
+#endif
+#ifndef CORNER_ARC_CONFIRM_LAG_CM
+#define CORNER_ARC_CONFIRM_LAG_CM   1.5f /* 路口确认滞后补偿：确认帧通常已在胶带中心后约 1.5 cm，扣除此量防角点整体后移。 */
 #endif
 #ifndef CORNER_ARC_MIN_LEG_MARGIN_CM
 #define CORNER_ARC_MIN_LEG_MARGIN_CM 4.0f

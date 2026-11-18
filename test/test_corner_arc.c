@@ -214,15 +214,16 @@ static void test_braking_coast_preserves_confirm_anchor(void)
     route_update_pose(&p, gray_classify(0x18U, true, 0.0f), d, h, ms,
                       0.0f, 110.0f - d);
     CHECK(p.state == ROUTE_EXECUTING);
-    CHECK(fabsf(p.arc_corner_cm - (d_confirm + GRAY_FORWARD_OFFSET_CM)) < 1e-4f);
+    const float corner_lead = GRAY_FORWARD_OFFSET_CM - CORNER_ARC_CONFIRM_LAG_CM;
+    CHECK(fabsf(p.arc_corner_cm - (d_confirm + corner_lead)) < 1e-4f);
     CHECK(fabsf(p.arc_start_cm - d) < 1e-4f);
     /* Coast consumed part of the straight approach before E, not deferred past E. */
-    float expected_roll = (d_confirm + GRAY_FORWARD_OFFSET_CM - CORNER_ARC_RADIUS_CM) - d;
+    float expected_roll = (d_confirm + corner_lead - CORNER_ARC_RADIUS_CM) - d;
     CHECK(p.arc_roll_cm <= expected_roll + 0.2f);
 #if POSE_NAV_ENABLED
     CHECK(p.arc_anchor_valid);
     CHECK(fabsf(p.arc_anchor_x_cm - confirm_x) < 0.2f);
-    CHECK(fabsf(p.arc_anchor_y_cm - (confirm_y - GRAY_FORWARD_OFFSET_CM)) < 0.2f);
+    CHECK(fabsf(p.arc_anchor_y_cm - (confirm_y - corner_lead)) < 0.2f);
 #endif
 }
 

@@ -495,7 +495,8 @@ static void begin_action(RoutePlanner *p,float d,float h,uint32_t now)
         if(p->pose_cross_valid && fabsf(wrap_rad(p->pose_seg_heading_rad-p->entry_heading))<=0.20f)
             hbase=p->entry_heading+wrap_rad(p->pose_seg_heading_rad-p->entry_heading);
         float extra_lead=fmaxf(0.0f,p->steps[p->index].turn_approach_cm-9.0f);
-        float corner_lead_cm=GRAY_FORWARD_OFFSET_CM+extra_lead;
+        float corner_lead_cm=fmaxf(CORNER_ARC_RADIUS_CM+4.0f,
+            GRAY_FORWARD_OFFSET_CM-CORNER_ARC_CONFIRM_LAG_CM)+extra_lead;
         float base_confirm_cm=have_confirm?confirm_cm:d;
         p->arc_base_heading_rad=hbase;
         p->arc_desired_heading_rad=hbase;
