@@ -541,11 +541,11 @@ int main(void)
     /* 3) Fast 160 -> 64 cm/s rolling corner arc. */
     const RouteStep s_fast[] = {
         {1U, 64.0f, CUSTOM_TURN, 160, 90.0f, true, 145.0f, 0.0f, 9.0f},
-        {1U, 64.0f, STOP,        160,  0.0f, false, 85.0f, 0.0f, 0.0f},
+        {1U, 64.0f, STOP,        160,  0.0f, false, 175.0f, 0.0f, 0.0f},
     };
     const Seg seg_fast[] = {
         {0.0f, 150.0f, 0.0f, 0.0f},
-        {0.0f, 0.0f, 90.0f, 0.0f},
+        {0.0f, 0.0f, 180.0f, 0.0f},
     };
     ClosedLoopSpec spec_fast = {
         "right_160_64", s_fast, 2U, seg_fast, 2U,
@@ -556,11 +556,11 @@ int main(void)
     /* 4) Custom 60 deg rolling corner arc (completes at 60 deg by gyro, inner > 0). */
     const RouteStep s_c60[] = {
         {1U, 50.0f, CUSTOM_TURN, 140, 60.0f, true, 145.0f, 0.0f, 9.0f},
-        {1U, 50.0f, STOP,        140,  0.0f, false, 85.0f, 0.0f, 0.0f},
+        {1U, 50.0f, STOP,        140,  0.0f, false, 145.0f, 0.0f, 0.0f},
     };
     const Seg seg_c60[] = {
         {0.0f, 150.0f, 0.0f, 0.0f},
-        {0.0f, 0.0f, 77.94f, -45.0f},
+        {0.0f, 0.0f, 129.90f, -75.0f},
     };
     ClosedLoopSpec spec_c60 = {
         "custom_60_deg", s_c60, 2U, seg_c60, 2U,

@@ -478,7 +478,7 @@
 #define CORNER_ARC_ENTER_TOL_CM     2.0f
 #endif
 #ifndef CORNER_ARC_ENTRY_LEAD_S
-#define CORNER_ARC_ENTRY_LEAD_S     0.075f /* 按轴速前瞻补偿电机入弧滞后，实际入弧门限 = max(TOL, v*LEAD)。 */
+#define CORNER_ARC_ENTRY_LEAD_S     0.115f /* 按轴速前瞻补偿电机入弧滞后，实际入弧门限 = max(TOL, v*LEAD)。 */
 #endif
 #ifndef CORNER_ARC_MIN_LEG_MARGIN_CM
 #define CORNER_ARC_MIN_LEG_MARGIN_CM 4.0f
@@ -493,7 +493,7 @@
 #define CORNER_ARC_SETTLE_RAD       0.45f /* 收尾带下限，实际按角速度平方包络自适应扩展。 */
 #endif
 #ifndef CORNER_ARC_SETTLE_ACCEL_RAD_S2
-#define CORNER_ARC_SETTLE_ACCEL_RAD_S2 14.0f /* 收尾段角减速度包络基准（rad/s²）。 */
+#define CORNER_ARC_SETTLE_ACCEL_RAD_S2 16.0f /* 收尾段角减速度包络基准（rad/s²）。 */
 #endif
 #ifndef CORNER_ARC_SETTLE_DAMPING
 #define CORNER_ARC_SETTLE_DAMPING   4.5f /* 收尾段横摆角速度阻尼，防止到达设定角后惯性过冲。 */
