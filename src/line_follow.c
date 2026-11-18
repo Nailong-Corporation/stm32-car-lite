@@ -1255,9 +1255,14 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                  * 所以是真正的路径跟随）。内轮不刹到 0。 */
                 pid_reset(&f->pid);
                 float axle=fminf(step.turn_speed,WHEEL_TARGET_MAX_CM_S);
+                float yaw_scale=(f->heading_source==HEADING_ENCODER &&
+                                 ODOMETRY_HEADING_SCALE>0.1f)
+                    ? ODOMETRY_HEADING_SCALE : 1.0f;
+                float omega_ref=f->route.arc_active?direction*(axle/CORNER_ARC_RADIUS_CM):0.0f;
                 float err=atan2f(sinf(f->route.arc_desired_heading_rad-f->odometry.heading_rad),
                                  cosf(f->route.arc_desired_heading_rad-f->odometry.heading_rad));
-                float differential=direction*f->route.arc_diff_cm_s+CORNER_ARC_HEADING_KP*err;
+                float differential=(direction*f->route.arc_diff_cm_s+CORNER_ARC_HEADING_KP*err-
+                    CORNER_ARC_EXIT_DAMPING*(f->turn_yaw_rate_rad_s-omega_ref))/yaw_scale;
                 differential=fmaxf(-0.9f*axle,fminf(0.9f*axle,differential));
                 f->left_target_cm_s=fmaxf(0.0f,fminf(WHEEL_TARGET_MAX_CM_S,axle+differential));
                 f->right_target_cm_s=fmaxf(0.0f,fminf(WHEEL_TARGET_MAX_CM_S,axle-differential));
@@ -1405,8 +1410,9 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             if(f->route.state==ROUTE_CLEARING && f->route.line_exit_confirmed &&
                route_current_action(&f->route)!=STRAIGHT) {
                 float sign=route_turn_target_rad(&f->route)<0.0f?-1.0f:1.0f;
-                f->hold_heading_rad=f->route.line_exit_heading_rad-
-                    sign*JUNCTION_EXIT_REWIND_RAD;
+                f->hold_heading_rad=f->route.arc_just_exited
+                    ? f->route.line_exit_heading_rad
+                    : f->route.line_exit_heading_rad-sign*JUNCTION_EXIT_REWIND_RAD;
             }
 #endif
             f->abnormal_origin_cm = f->odometry.distance_cm;
@@ -1492,7 +1498,8 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
 #if PRESET_ROUTE_ENABLED
     float fast_measured=fmaxf(0.0f,fmaxf(f->odometry.left_speed_cm_s,
                                          f->odometry.right_speed_cm_s));
-    bool decel_engaged=planning_step.junction_count>=ROUTE_FAST_STRAIGHT_MIN_JUNCTIONS &&
+    bool decel_engaged=(planning_step.junction_count>=ROUTE_FAST_STRAIGHT_MIN_JUNCTIONS ||
+                        planning_step.corner_arc_enabled) &&
         (f->route.state==ROUTE_FOLLOW || f->route.state==ROUTE_CANDIDATE ||
          (f->route.state==ROUTE_CLEARING && f->route.passing_junction)) &&
         envelope_cap<raw_cruise_speed-0.5f &&

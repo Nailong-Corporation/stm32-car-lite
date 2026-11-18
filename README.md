@@ -60,7 +60,7 @@ STM32F103C8T6 + TB6612FNG + 八路 GPIO 数字灰度，C / STM32Cube HAL，HSI/2
 | 环岛（`HEXAGON`） | `feat/INS-hexagon` 已重构为 INS `R = 32.5 cm` 匀速圆弧方案（方案 1/2/5/6/10 主机回归通过；方案 4 不进环岛；实车待验证） |
 | IMU 运行期自恢复 | **未实现**：头文件声明了 `mpu6050_recovery_probe()`，`src/` 无实现 |
 | 反向制动 | 默认关闭（硬件未确认），`motor_stop()` 是 STBY 待机不是短刹 |
-| 滚动圆弧（`corner_arc_enabled`） | 代码在，表内目前全部 `false` |
+| 滚动圆弧（`corner_arc_enabled`） | 方案 1 第 0/1/5 行为 `true`（其余行与其它方案 `false`）；跳过 `turn_approaching`，切点入弯带径向纠偏与角点校准，实车待复测 |
 | 生成器 | `test/sync_new_track_routes.py` **不要运行**，会覆盖手工实车标定 |
 
 ---
@@ -80,7 +80,7 @@ git diff --check               # 空白检查
   `sh test/run_host_tests.sh` 依次跑过 `run_timing_guard_tests.sh`、`run_control_schedule_tests.sh`、
   `run_status_led_tests.sh`、`run_imu_sample_stability_tests.sh`、`run_ins_hexagon_tests.sh` 与 `run_fast_straight_tests.sh` 后，
   退出 1 并停在既有红测 `run_turn_speed_unlock_tests.sh`（`FAIL test_planner_entry_speed_limits:143`）。
-- 定向脚本按改动选择（已接入聚合入口）：`run_fast_straight_tests.sh`、`run_ins_hexagon_tests.sh`、`run_turn_speed_unlock_tests.sh`、`run_dashed_hold_tests.sh`、
+- 定向脚本按改动选择（已接入聚合入口）：`run_corner_arc_tests.sh`、`run_fast_straight_tests.sh`、`run_ins_hexagon_tests.sh`、`run_turn_speed_unlock_tests.sh`、`run_dashed_hold_tests.sh`、
   `run_scheme9_q4_approach_tests.sh`、`run_r17_turn_origin_tests.sh`、`run_close_resistor_corner_tests.sh`、
   `run_transistor_corner_origin_tests.sh`、`run_q16_pivot_center_tests.sh`、`run_r25_wide_exit_tests.sh`、
   `run_transverse_bar_hold_tests.sh`、`run_passing_corner_handoff_tests.sh`、`run_bottom_right_turn_tests.sh`、

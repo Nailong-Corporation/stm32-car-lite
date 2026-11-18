@@ -149,6 +149,10 @@ typedef struct {
     /* 滚动转弯（位姿模式）状态：圆弧几何由行内角点与入弯段方向重建。 */
     bool arc_active;          /* 轴已到达入弯切点，开始走圆弧 */
     bool arc_just_exited;     /* 圆弧交出后到下一行动作开始前：保持出弯轮速并押制残余横摆速度 */
+    bool arc_confirm_valid;   /* 节点确认瞬间记录的车轴位姿，用于校准表长偏移行的圆弧角点 */
+    bool arc_anchor_valid;
+    float arc_confirm_x_cm, arc_confirm_y_cm;
+    float arc_anchor_x_cm, arc_anchor_y_cm;
     float arc_roll_cm;        /* 距入弯切点的剩余直走距离（>0 = 还没到） */
     float arc_progress_rad;   /* 已走过的圆弧角度 0..pi/2 */
     float arc_radius_err_cm;  /* 实测半径 - R（>0 = 轴在圆外） */

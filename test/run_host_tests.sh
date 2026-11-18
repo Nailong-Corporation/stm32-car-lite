@@ -18,6 +18,8 @@ run_optional() {
 sh "$project_dir/test/run_timing_guard_tests.sh"
 # issue #8: fixed-cadence scheduling + DWT real dt prevents 5/6 ms tick quantization.
 sh "$project_dir/test/run_control_schedule_tests.sh"
+# corner_arc_enabled=true: skip turn_approaching, pre-brake, radial arc tracking & anchor.
+sh "$project_dir/test/run_corner_arc_tests.sh"
 # 2026-11-11: PC13 blue LED reports the power-on gyro init result (steady on on success).
 sh "$project_dir/test/run_status_led_tests.sh"
 # issue #9: “无新样本”不是 IMU 失效。DATA_RDY 单帧缺失/单次 I2C 失败保持 IMU；

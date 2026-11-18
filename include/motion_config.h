@@ -459,6 +459,12 @@
 #ifndef CORNER_ARC_HEADING_KP
 #define CORNER_ARC_HEADING_KP       22.0f
 #endif
+#ifndef CORNER_ARC_RADIAL_KP
+#define CORNER_ARC_RADIAL_KP        0.08f
+#endif
+#ifndef CORNER_ARC_RADIAL_MAX_RAD
+#define CORNER_ARC_RADIAL_MAX_RAD   0.30f
+#endif
 #ifndef CORNER_ARC_EXIT_DAMPING
 #define CORNER_ARC_EXIT_DAMPING     2.5f
 #endif
@@ -468,7 +474,7 @@
 #define CORNER_ARC_DIFF_SLEW_CM_S2  900.0f
 #endif
 #ifndef CORNER_ARC_ENTER_TOL_CM
-#define CORNER_ARC_ENTER_TOL_CM     0.5f
+#define CORNER_ARC_ENTER_TOL_CM     2.0f
 #endif
 #ifndef CORNER_ARC_MIN_LEG_MARGIN_CM
 #define CORNER_ARC_MIN_LEG_MARGIN_CM 4.0f
@@ -481,10 +487,9 @@
 #endif
 /* 2026-11-07 实车回放：真实轨迹在圆弧出弯侧外偏 7 cm（差速 slew + 速度环 + 5 ms
  * 延迟造成，不是噪声），3 cm 的横向门槛让几何出弯永远无法成立，只能退到
- * “航向过 90°”兜底 → 出弯已 +2.4°，再叠 2.1 rad/s 残余角速度 → 首弯过转 6.7°。
- * 放宽到 8 cm 让切点几何重新生效（回放交出点为 77°）。 */
+ * “航向过 90°”兜底 → 出弯已 +2.4°，再叠 2.1 rad/s 残余角速度 → 首弯过转 6.7°。 */
 #ifndef CORNER_ARC_EXIT_TOL_CM
-#define CORNER_ARC_EXIT_TOL_CM      3.0f
+#define CORNER_ARC_EXIT_TOL_CM      6.0f
 #endif
 #ifndef CORNER_ARC_EXIT_ALONG_TOL_CM
 #define CORNER_ARC_EXIT_ALONG_TOL_CM 6.0f

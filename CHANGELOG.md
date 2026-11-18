@@ -6,6 +6,20 @@
 
 ---
 
+## 2026-11-18
+
+### 修复 `corner_arc_enabled = true` 滚动圆弧出弯外偏超出及角点偏移问题
+- 根因：
+  1. 方案 1 第 0 行（`junction_count=1`、`cruise=100`、`turn=50`）此前 `decel_engaged` 仅对 `>=3` 口行开启，弯前稳态前馈使车到达 `(0,0)` 时仍约 `84 cm/s`，进入 `ROUTE_BRAKING` 滑行约 `16.5 cm` 冲过 `R=13 cm` 入弯切点，转弯后外偏约 `7.4 cm` 并与出弯线平行丢线。
+  2. `corner_arc_update()` 原切线目标缺少径向误差修正（`r - R`）、`CORNER_ARC_ENTER_TOL_CM=0.5` 未覆盖 slew/速度环滞后、`CORNER_ARC_EXIT_TOL_CM=3.0` 过严阻断提前交出，且出弯保持误叠加 `JUNCTION_EXIT_REWIND_RAD`、编码器降级未按 `ODOMETRY_HEADING_SCALE` 缩放差速、累积 `waypoint` 漂移（如第 1 行 `30 cm`）会让后续圆弧角点前移或后移。
+- 改动：
+  - [`include/motion_config.h`](include/motion_config.h)：`CORNER_ARC_ENTER_TOL_CM` `0.5→2.0`、`CORNER_ARC_EXIT_TOL_CM` `3.0→6.0`，新增 `CORNER_ARC_RADIAL_KP(0.08)`、`CORNER_ARC_RADIAL_MAX_RAD(0.30)`。
+  - [`include/route.h`](include/route.h) 与 [`src/route.c`](src/route.c)：确认 `route_uses_corner_arc()` 为真时 `begin_action()` 置 `turn_approaching=false` 且 `turn_approach_cm=0`；节点确认时记录 `arc_confirm_*` 并在表内 `waypoint` 与实测偏离较大时校准圆弧角点；`corner_arc_update()` 改用相对 `start_heading_rad` 航向、非负单调进度 `seg_heading + dir * (arc_progress_rad + radial_trim)` 径向闭环修正，交出时将 `line_exit_heading_rad` 设为出弯期望轴。
+  - [`src/line_follow.c`](src/line_follow.c)：`decel_engaged` 同步覆盖 `planning_step.corner_arc_enabled`；圆弧转向叠加 `CORNER_ARC_EXIT_DAMPING * (yaw_rate - omega_ref)` 并按 `HEADING_ENCODER` 的 `ODOMETRY_HEADING_SCALE` 缩放；`arc_just_exited` 期间不再回拨 `JUNCTION_EXIT_REWIND_RAD`。
+- 验证与边界：新增 [`test/test_corner_arc.c`](test/test_corner_arc.c) 与 [`test/run_corner_arc_tests.sh`](test/run_corner_arc_tests.sh)（接入 `test/run_host_tests.sh`），`invert=0/1 × imu=0/1 × pose=0/1` 8 组 ASan/UBSan 全 PASS；`pio run` 与 `git diff --check` 待最终确认，未烧录与实车复测。
+
+---
+
 ## 2026-11-16
 
 ### 竞速直线优化（`opt/speed`）：`>=3` 口长直行过元件与路口不降速、提速 `160 cm/s` 及弯前闭环刹停

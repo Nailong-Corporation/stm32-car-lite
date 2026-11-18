@@ -75,8 +75,9 @@
 
 - **不要为了修一行去改全局常数**：三极管行统一提前曾让 Q18 提前转；把出口投影扣进普通行原点曾让 R19 被拉进窗口。
 - 枢轴中心对齐的是**出弯轴**：单轮枢轴的旋转中心在轮距中点，所以 90° 行在角点前 `track/2`(7 cm) 起转。
-- 滚动圆弧：`CORNER_ARC_RADIUS_CM=13`、圆弧轴速直接取本行 `turn_speed`（旧 `CORNER_ARC_SPEED_CM_S=45` 仅保留缺省回退）；表内圆弧开关目前**全部 false**。
-  δ 的起转误差会让出弯线与真实线**平行**偏移 δ，此时只能改该行段距，不能改阈值（阈值会自洽回圆上）。
+- 滚动圆弧：`CORNER_ARC_RADIUS_CM=13`、圆弧轴速直接取本行 `turn_speed`（旧 `CORNER_ARC_SPEED_CM_S=45` 仅保留缺省回退）；方案 1 当前第 0/1/5 行 `corner_arc_enabled=true`，其余行与其它方案 `false`。
+  满足 `route_uses_corner_arc()` 时在 `begin_action()` 跳过 `turn_approaching`（`turn_approach_cm=0`），按 `proj <= R + CORNER_ARC_ENTER_TOL_CM(2.0)` 切入圆弧；`decel_engaged` 对 `corner_arc_enabled` 行同步生效避免入弯超速在 `ROUTE_BRAKING` 滑过切点；
+  节点确认处若表内 `waypoint` 相对 `confirm + GRAY_FORWARD_OFFSET_CM` 偏差超过 `GRAY_SENSOR_HALF_SPAN_CM + 3.0` 或横向漂移 `>2 cm`，则锚定到确认角点；圆弧内带径向纠偏 `CORNER_ARC_RADIAL_KP(0.08)`（限幅 `0.30 rad`）、`CORNER_ARC_EXIT_DAMPING(2.5)` 与 `HEADING_ENCODER` `ODOMETRY_HEADING_SCALE` 缩放，`CORNER_ARC_EXIT_TOL_CM=6.0` 且出弯保持不套用 `JUNCTION_EXIT_REWIND_RAD`。
 - 出口搜索 `turn_exit_search`：普通 ±90° 枢轴转满角仍无出口时进入，冻结灰度 PID、按出口航向直行、
   双轮 ≤`min(turn_speed, 16)`；`JUNCTION_EXIT_SEARCH_TIMEOUT_MS/CM = 1200 ms / 12 cm` 先到即停车。
 - 出口确认门限：普通位置 ±2；**显式短连接** ±3（观测中心约 ±1.65 cm），且逐帧出口轴航向差 ≤0.30 rad、
@@ -276,7 +277,7 @@ git diff --check               # 空白检查
   之后尚有 `run_scheme9_q4_approach_tests.sh`、`run_q22_turn_origin_tests.sh`、`run_pose_clear_anchor_tests.sh`、
   `run_hexagon_entry_tests.sh` 等既有红测）；**不能宣称全绿**。报结果时给出中断点与已完成项。
 - 定向脚本（按改动选择，均已接入 `run_host_tests.sh`，除注明外）：
-  `run_fast_straight_tests.sh`、`run_ins_hexagon_tests.sh`、`run_dashed_hold_tests.sh`、`run_scheme9_q4_approach_tests.sh`、`run_scheme9_start_tests.sh`、
+  `run_corner_arc_tests.sh`、`run_fast_straight_tests.sh`、`run_ins_hexagon_tests.sh`、`run_dashed_hold_tests.sh`、`run_scheme9_q4_approach_tests.sh`、`run_scheme9_start_tests.sh`、
   `run_r17_turn_origin_tests.sh`、`run_close_resistor_corner_tests.sh`、
   `run_transistor_corner_origin_tests.sh`、`run_q16_pivot_center_tests.sh`、`run_q22_turn_origin_tests.sh`（红）、
   `run_r25_wide_exit_tests.sh`、`run_transverse_bar_hold_tests.sh`、`run_passing_corner_handoff_tests.sh`、
