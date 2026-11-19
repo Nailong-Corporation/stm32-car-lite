@@ -1,6 +1,7 @@
 #include "odometry.h"
 #include "control_config.h"
 #include "motion_config.h"
+#include "fast_math.h"
 #include <math.h>
 #include <string.h>
 
@@ -90,7 +91,8 @@ bool odometry_update_with_heading(Odometry *o, EncoderCounts counts, float dt,
     o->x_cm += ds * sinc * cosf(mid);
     o->y_cm += ds * sinc * sinf(mid);
     /* 单周期恒曲率假设下，前置探头速度模长为 hypot(v, L*omega)。 */
-    o->sensor_distance_cm += hypotf(ds, GRAY_FORWARD_OFFSET_CM * dh);
+    float s_lat = GRAY_FORWARD_OFFSET_CM * dh;
+    o->sensor_distance_cm += sqrtf(ds * ds + s_lat * s_lat);
     /* Clockwise/right is positive, matching positive line error and wheel mixing. */
     o->heading_rad = use_imu ? imu_heading_rad : o->heading_rad + dh;
     o->sensor_x_cm = o->x_cm + GRAY_FORWARD_OFFSET_CM * cosf(o->heading_rad);

@@ -6,6 +6,23 @@
 
 ---
 
+## 2026-11-19
+
+### 修复局部惯导（INS）圆弧转弯外冲平行偏线问题，并缩减固件 Flash 占用
+- 根因：
+  1. `src/line_follow.c` 在圆弧控制中仅对 `HEADING_ENCODER` 启用了 `ODOMETRY_HEADING_SCALE (0.748)` 缩放，IMU 模式下按 `1.0` 计算前馈与差速上限，导致实车在物理转向增益 `0.748` 下曲率前馈偏弱约 25%、实测转弯半径偏大（约 17.4 cm vs 13.0 cm），转弯外冲；同时 `CORNER_ARC_MAX_DIFF_RATIO (0.78)` 与 `CORNER_ARC_RADIAL_KP (0.08)` 余量不足、收尾段直接衰减径向修偏，且 `ROUTE_CLEARING` 无线期间仅按出弯航向保持无局部 INS 横偏收敛，偏出传感器半跨后与白线平行直走。
+  2. STM32F103C8T6（64 KB Flash）原固件占 `61,424 B (93.7%)`，主要因 `newlib` 的 `sinf`/`cosf`/`tanf`/`atan2f`/`sqrtf`/`hypotf` 拉入了 Payne-Hanek 降阶表（`two_over_pi` + `__kernel_rem_pio2f`）与软浮点 `double` 库（`__adddf3`/`__subdf3`/`__muldf3`/`__divdf3` 共 ~2.8 KB），且构建未开启 `-flto` 与 `-fno-math-errno`。
+- 改动：
+  - [`include/motion_config.h`](include/motion_config.h)：`CORNER_ARC_HEADING_KP` `22→26`、`CORNER_ARC_RADIAL_KP` `0.08→0.14`、`CORNER_ARC_RADIAL_MAX_RAD` `0.30→0.45`、`CORNER_ARC_EXIT_DAMPING` `2.5→5.0`、`CORNER_ARC_DIFF_SLEW_CM_S2` `1200→1600`、`CORNER_ARC_MAX_DIFF_RATIO` `0.78→0.86`、`CORNER_ARC_MAX_EXTRA_DIFF_CM_S` `10→18`。
+  - [`src/line_follow.c`](src/line_follow.c) 与 [`src/route.c`](src/route.c)：IMU/编码器模式统一使用物理 `ODOMETRY_HEADING_SCALE` 缩放曲率前馈与反馈；外偏（`arc_radius_err_cm > 0.5 cm`）时自适应适度降低轴速（最低 `0.60·v_nom`）收紧曲率、同时保证内轮正转不停止；明显外偏（`> 2.0 cm`）在收尾段保留向内收敛修偏；`ROUTE_CLEARING` 出弯无线保持阶段叠加基于局部 INS 出弯轴（`arc_anchor_x/y_cm` + `line_exit_heading_rad`）的横偏收敛 `JUNCTION_CROSS_KP * across`，消除平行偏线。
+  - [`include/fast_math.h`](include/fast_math.h)、[`src/fast_math.c`](src/fast_math.c) 与 [`platformio.ini`](platformio.ini)：新增 STM32 专用纯单精度 `fast_sinf`/`fast_cosf`/`fast_atan2f`/`fast_sqrtf`（主机精度验证：`sin/cos < 4e-7`、`atan2/sqrt < 2e-6`），去除 `tanf`/`hypotf`/`ceilf` 依赖并开启 `-flto -fno-math-errno -fsingle-precision-constant`，彻底消除软浮点 `double` 库与 `libm` 三角大表。
+  - [`test/test_corner_arc.c`](test/test_corner_arc.c)：新增实车物理轮胎转向增益（`plant_yaw_scale = ODOMETRY_HEADING_SCALE = 0.748`）在 IMU 与编码器双模式下的 `scheme1_row0_row1_row2` 闭环回归用例。
+- 验证与边界：
+  - 主机测试：[`test/run_corner_arc_tests.sh`](test/run_corner_arc_tests.sh)（ASan/UBSan，8 组含实车 `0.748` IMU 用例）全 PASS；`fast_math.c` 精度与边界测试 PASS；`run_dashed_hold_tests.sh`、`run_imu_sample_stability_tests.sh`、`run_encoder_heading_scale_tests.sh` PASS。
+  - 交叉构建：`pio run`（`genericSTM32F103C8`）SUCCESS，Flash 由 `61,424 B (93.7%)` 降至 **`53,044 B (80.9%)`**（减少 `8,380 B`），RAM 由 `11,336 B (55.4%)` 降至 `11,224 B (54.8%)`。未烧录与实车验证。
+
+---
+
 ## 2026-11-18
 
 ### 重构局部惯导（INS）滚动圆弧转弯（弯前降速、内轮不停转、陀螺仪达角退出与稳定后快速提速）

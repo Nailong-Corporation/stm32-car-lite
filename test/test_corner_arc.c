@@ -365,6 +365,7 @@ typedef struct {
     bool finish_on_stop;
     float max_across_cm;
     bool check_pre_brake;
+    float plant_yaw_scale; /* 0 = default (imu?1.0:ODOMETRY_HEADING_SCALE); >0 = explicit physical scrub */
 } ClosedLoopSpec;
 
 static void run_closed_loop_case(const ClosedLoopSpec *sp)
@@ -419,7 +420,9 @@ static void run_closed_loop_case(const ClosedLoopSpec *sp)
         counts.left = (uint16_t)(30000 + ENCODER_LEFT_SIGN * cl);
         counts.right = (uint16_t)(30000 + ENCODER_RIGHT_SIGN * cr);
         float ds = 0.5f * (dl + dr);
-        float scale = MPU6050_ENABLED ? 1.0f : ODOMETRY_HEADING_SCALE;
+        float scale = sp->plant_yaw_scale > 0.0f
+            ? sp->plant_yaw_scale
+            : (MPU6050_ENABLED ? 1.0f : ODOMETRY_HEADING_SCALE);
         float dh = ((vl - vr) / WHEEL_TRACK_CM) * dt * scale;
         float mid_wh = h + 0.5f * dh + sp->start_h_world;
         axle_x += ds * cosf(mid_wh);
@@ -565,9 +568,17 @@ int main(void)
     };
     ClosedLoopSpec spec_c60 = {
         "custom_60_deg", s_c60, 2U, seg_c60, 2U,
-        0.0f, 150.0f, -0.5f * (float)M_PI, 0U, 1U, false, 2.5f, true
+        0.0f, 150.0f, -0.5f * (float)M_PI, 0U, 1U, false, 2.5f, true, 0.0f
     };
     run_closed_loop_case(&spec_c60);
+
+    /* 5) Real-car physical tire scrub (yaw_gain = ODOMETRY_HEADING_SCALE = 0.748)
+     *    under BOTH IMU and encoder modes: must not overshoot north and run parallel. */
+    ClosedLoopSpec spec_real_scrub = {
+        "real_scrub_row0_row1_row2", s_r01, 3U, seg_r01, 4U,
+        0.0f, 110.0f, -0.5f * (float)M_PI, 1U, 2U, true, 2.0f, true, ODOMETRY_HEADING_SCALE
+    };
+    run_closed_loop_case(&spec_real_scrub);
 #endif
     printf("PASS corner_arc checks=%u (invert=%d imu=%d pose=%d)\n",
            checks, GRAY_INVERT_ENABLED, MPU6050_ENABLED, POSE_NAV_ENABLED);

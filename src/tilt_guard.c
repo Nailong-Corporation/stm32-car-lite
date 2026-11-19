@@ -1,4 +1,5 @@
 #include "tilt_guard.h"
+#include "fast_math.h"
 #include "motion_config.h"
 #include <math.h>
 
@@ -29,9 +30,9 @@ bool tilt_guard_update(TiltGuard *g, float ax, float ay, float az, float dt)
     }
     /* Upright/inverted board: Z sign differs, but the pitch magnitude is
      * unchanged. X must be aligned with the vehicle's forward axis. */
-    g->pitch_deg = atan2f(fabsf(g->x_g), hypotf(g->y_g, g->z_g)) * 57.2957795131f;
+    g->pitch_deg = atan2f(fabsf(g->x_g), sqrtf(g->y_g * g->y_g + g->z_g * g->z_g)) * 57.2957795131f;
     if (!isfinite(g->pitch_deg)) return false;
-    float current_pitch = atan2f(fabsf(ax), hypotf(ay, az)) * 57.2957795131f;
+    float current_pitch = atan2f(fabsf(ax), sqrtf(ay * ay + az * az)) * 57.2957795131f;
     g->can_restart = current_pitch <= MPU6050_PITCH_STOP_DEG &&
                      g->pitch_deg <= MPU6050_PITCH_STOP_DEG;
     if (g->pitch_deg > MPU6050_PITCH_STOP_DEG) {

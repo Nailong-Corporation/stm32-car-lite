@@ -1,4 +1,5 @@
 #include "braking_planner.h"
+#include "fast_math.h"
 #include "line_follow.h"
 #include "control_config.h"
 #include "motion_config.h"
@@ -224,7 +225,7 @@ static float post_turn_expected_heading(const LineFollow *f, bool in_clearing)
                                      : f->route.start_y_cm;
             float dx = f->route.waypoint_x_cm[next_idx] - px;
             float dy = f->route.waypoint_y_cm[next_idx] - py;
-            if (hypotf(dx, dy) > 1e-3f)
+            if (sqrtf(dx * dx + dy * dy) > 1e-3f)
                 return atan2f(dy, dx) - f->route.start_heading_rad;
         }
         return f->post_turn_heading_rad;
@@ -1266,18 +1267,22 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             straight_targets(f,pass,HEADING_KP_CM_S_PER_RAD*
                 wrap_angle_rad(f->route.entry_heading-f->odometry.heading_rad),dt);
         } else if(arc_exec) {
-            /* 局部惯导滚动圆弧：轴速保持本行 turn_speed，差速比受
-             * CORNER_ARC_MAX_DIFF_RATIO 限制使内轮全程正转不停止；
-             * 末段按角速度平方包络平滑衰减前馈并增强阻尼，由陀螺仪达到设定角后进入 CLEARING 对准再快速加速。 */
+            /* 局部惯导滚动圆弧：统一按实车物理转向比例 ODOMETRY_HEADING_SCALE 缩放曲率前馈与反馈，
+             * 外偏时按径向误差适度收轴速以收紧曲率、确保枢轴中点落回出弯线上，同时保持内轮正转不停止；
+             * 末段按角速度平方包络平滑收尾，由陀螺仪达到设定角后进入 CLEARING 对准再快速加速。 */
             if(!(!f->route.pose_mode && f->route.corner_arc_complete && narrow))
                 pid_reset(&f->pid);
             f->abnormal=false;
             f->component_cross_latched=false;
             f->have_reliable=true;
             f->last_reliable_ms=now_ms;
-            float axle=fminf(step.turn_speed,WHEEL_TARGET_MAX_CM_S);
-            float yaw_scale=(f->heading_source==HEADING_ENCODER &&
-                             ODOMETRY_HEADING_SCALE>0.1f)
+            float v_nom=fminf(step.turn_speed,WHEEL_TARGET_MAX_CM_S);
+            float axle=v_nom;
+            if(f->route.arc_active && f->route.arc_radius_err_cm>0.5f) {
+                axle=fmaxf(0.60f*v_nom,
+                           v_nom/(1.0f+0.10f*(f->route.arc_radius_err_cm-0.5f)));
+            }
+            float yaw_scale=(ODOMETRY_HEADING_SCALE>0.1f)
                 ? ODOMETRY_HEADING_SCALE : 1.0f;
             float exit_heading=f->route.arc_base_heading_rad+target;
             float rem_err=(exit_heading-f->odometry.heading_rad)*direction;
@@ -1290,9 +1295,11 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                 : (!in_settle ? 1.0f : sqrtf(fmaxf(0.0f,rem_err/settle_rad)));
             float omega_ref=f->route.arc_active
                 ? direction*omega_nom*blend : 0.0f;
-            float ff=direction*f->route.arc_diff_cm_s*blend;
+            float speed_ratio=v_nom>0.1f ? axle/v_nom : 1.0f;
+            float ff=direction*f->route.arc_diff_cm_s*speed_ratio*blend;
             float err=wrap_angle_rad(f->route.arc_desired_heading_rad-f->odometry.heading_rad);
-            if(in_settle && direction*err>0.0f) err*=blend;
+            if(in_settle && direction*err>0.0f && f->route.arc_radius_err_cm<=2.0f)
+                err*=blend;
             float damping=in_settle ? CORNER_ARC_SETTLE_DAMPING : CORNER_ARC_EXIT_DAMPING;
             float differential=(ff+CORNER_ARC_HEADING_KP*err-
                 damping*(f->turn_yaw_rate_rad_s-omega_ref))/yaw_scale;
@@ -1495,6 +1502,16 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
 #if PRESET_ROUTE_ENABLED
         if(f->route.state==ROUTE_CLEARING && f->route.line_exit_confirmed &&
            route_current_action(&f->route)!=STRAIGHT) {
+            /* 圆弧出弯在 CLEARING 暂未看到白线时，叠加局部 INS 出弯轴横偏收敛，
+             * 防止仅按出弯航向保持而与白线平行偏走。 */
+            if(f->route.arc_just_exited && f->route.pose_mode && f->route.arc_anchor_valid) {
+                float out_w=f->route.line_exit_heading_rad+f->route.start_heading_rad;
+                float ox=cosf(out_w), oy=sinf(out_w);
+                float across=(f->route.pose_axle_x_cm-f->route.arc_anchor_x_cm)*(-oy)+
+                             (f->route.pose_axle_y_cm-f->route.arc_anchor_y_cm)*ox;
+                correction-=JUNCTION_CROSS_KP*across;
+                correction=fmaxf(-0.5f*base,fminf(0.5f*base,correction));
+            }
             correction-=(f->route.arc_just_exited
                 ?CORNER_ARC_EXIT_DAMPING:JUNCTION_YAW_DAMPING)*f->turn_yaw_rate_rad_s;
             outer_targets(f,base,correction,dt);

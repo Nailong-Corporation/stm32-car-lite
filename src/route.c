@@ -1,6 +1,7 @@
 #include "route.h"
 #include "motion_config.h"
 #include "braking_planner.h"
+#include "fast_math.h"
 #include <math.h>
 #include <string.h>
 
@@ -34,6 +35,8 @@ static bool corner_arc_row(const RouteStep *s,const RouteStep *next)
     if(s->action==LEFT || s->action==RIGHT) return true;
     return s->action==CUSTOM_TURN && fabsf(s->angle_deg)>=15.0f && fabsf(s->angle_deg)<=180.0f;
 }
+static float fast_hypot(float x,float y) { return sqrtf(x*x+y*y); }
+static float fast_tanf(float x) { return sinf(x)/cosf(x); }
 static float wrap_rad(float a) { return atan2f(sinf(a),cosf(a)); }
 static void fail(RoutePlanner *p, RouteFailure reason)
 {
@@ -401,7 +404,9 @@ uint32_t route_action_timeout_ms(const RoutePlanner *p)
     if(p->steps[p->index].action==HEXAGON && !p->passing_junction) return HEXAGON_ACTION_TIMEOUT_MS;
     if (route_current_action(p) == STRAIGHT) return JUNCTION_STRAIGHT_TIMEOUT_MS;
     float scale = fmaxf(1.0f, fabsf(route_turn_target_rad(p)) / JUNCTION_TURN_TARGET_RAD);
-    return (uint32_t)ceilf((float)JUNCTION_ACTION_TIMEOUT_MS * scale);
+    float v=(float)JUNCTION_ACTION_TIMEOUT_MS*scale;
+    uint32_t t=(uint32_t)v;
+    return (float)t<v ? t+1U : t;
 }
 
 
@@ -503,11 +508,15 @@ static void begin_action(RoutePlanner *p,float d,float h,uint32_t now)
         p->arc_last_heading=h;
         p->arc_corner_cm=base_confirm_cm+corner_lead_cm;
         p->arc_start_cm=d;
-        if(p->pose_valid && have_confirm && isfinite(confirm_x) && isfinite(confirm_y)) {
-            float wh0=hbase+p->start_heading_rad;
-            p->arc_anchor_x_cm=confirm_x+corner_lead_cm*cosf(wh0);
-            p->arc_anchor_y_cm=confirm_y+corner_lead_cm*sinf(wh0);
-            p->arc_anchor_valid=true;
+        if(p->pose_valid) {
+            float ax=have_confirm && isfinite(confirm_x) ? confirm_x : p->pose_axle_x_cm;
+            float ay=have_confirm && isfinite(confirm_y) ? confirm_y : p->pose_axle_y_cm;
+            if(isfinite(ax) && isfinite(ay)) {
+                float wh0=hbase+p->start_heading_rad;
+                p->arc_anchor_x_cm=ax+corner_lead_cm*cosf(wh0);
+                p->arc_anchor_y_cm=ay+corner_lead_cm*sinf(wh0);
+                p->arc_anchor_valid=true;
+            }
         }
     }
     if(!p->passing_junction) {
@@ -570,7 +579,7 @@ static void anchor_next_segment(RoutePlanner *p,float d,uint32_t now)
         float R=CORNER_ARC_RADIUS_CM;
         float half_t=0.5f*fminf(fabsf(route_turn_target_rad(p)),2.6f);
         float arc_out=(p->pose_valid && p->arc_anchor_valid)
-            ? p->arc_along_cm : (R*tanf(half_t));
+            ? p->arc_along_cm : (R*fast_tanf(half_t));
         float extra_out=fminf(R+4.0f,fmaxf(0.0f,arc_out-WHEEL_TRACK_CM*0.5f));
         p->next_segment_origin_cm-=extra_out;
     }
@@ -788,13 +797,13 @@ static void refresh_pose_segment(RoutePlanner *p,float h)
         float wh=h+p->start_heading_rad;
         float sx=p->pose_axle_x_cm+GRAY_FORWARD_OFFSET_CM*cosf(wh);
         float sy=p->pose_axle_y_cm+GRAY_FORWARD_OFFSET_CM*sinf(wh);
-        p->pose_gap_bar_cm=hypotf(sx-p->waypoint_x_cm[p->index],sy-p->waypoint_y_cm[p->index]);
+        p->pose_gap_bar_cm=fast_hypot(sx-p->waypoint_x_cm[p->index],sy-p->waypoint_y_cm[p->index]);
         p->pose_bearing_rad=atan2f(p->waypoint_y_cm[p->index]-p->pose_axle_y_cm,
             p->waypoint_x_cm[p->index]-p->pose_axle_x_cm)-p->start_heading_rad;
         float px=p->index>0?p->waypoint_x_cm[p->index-1]:p->start_x_cm;
         float py=p->index>0?p->waypoint_y_cm[p->index-1]:p->start_y_cm;
         float dx=p->waypoint_x_cm[p->index]-px,dy=p->waypoint_y_cm[p->index]-py;
-        float len=hypotf(dx,dy);
+        float len=fast_hypot(dx,dy);
         if(len>1e-3f) {
             p->pose_cross_cm=(-(p->pose_axle_x_cm-px)*dy+(p->pose_axle_y_cm-py)*dx)/len;
             p->pose_cross_bar_cm=p->pose_cross_cm+
@@ -951,7 +960,7 @@ static void hexagon_update(RoutePlanner *p,GrayObservation o,float d,float h,
         if(legacy_pose_only) {
             float vx0=HEXAGON_CENTER_X_CM+HEXAGON_SIDE_CM;
             float vy0=HEXAGON_CENTER_Y_CM;
-            reached=hypotf(axle_x-vx0,axle_y-vy0)<=1.0f;
+            reached=fast_hypot(axle_x-vx0,axle_y-vy0)<=1.0f;
         } else {
             const RouteStep *hs=&p->steps[p->index];
             float v0_d=p->origin_cm+hs->segment_length_cm+ROUTE_WAYPOINT_MARGIN_CM;
@@ -995,7 +1004,7 @@ static void hexagon_update(RoutePlanner *p,GrayObservation o,float d,float h,
         float radial_trim=0.0f;
         if(p->pose_valid) {
             float rx=axle_x-x->center_x_cm,ry=axle_y-x->center_y_cm;
-            float r=hypotf(rx,ry);
+            float r=fast_hypot(rx,ry);
             x->radius_err_cm=r-R;
             x->cross_cm=x->radius_err_cm;
             if(r>5.0f) {
@@ -1152,7 +1161,7 @@ static void corner_arc_update(RoutePlanner *p,float d,float h,float px,float py,
     const float R=CORNER_ARC_RADIUS_CM, track=WHEEL_TRACK_CM;
     float v=fminf(p->steps[p->index].turn_speed,WHEEL_TARGET_MAX_CM_S);
     float half_t=0.5f*fminf(target,2.6f);
-    float tan_len=R*tanf(half_t);
+    float tan_len=R*fast_tanf(half_t);
     float h0=p->arc_base_heading_rad;
     float wh0=h0+p->start_heading_rad;
     float ux=cosf(wh0), uy=sinf(wh0);
@@ -1184,7 +1193,7 @@ static void corner_arc_update(RoutePlanner *p,float d,float h,float px,float py,
         float rx=px-Cx, ry=py-Cy;
         float alpha=atan2f(ry,rx);
         float alpha_in=atan2f(Ey-Cy,Ex-Cx);
-        p->arc_radius_err_cm=hypotf(rx,ry)-R;
+        p->arc_radius_err_cm=fast_hypot(rx,ry)-R;
         float dphi=wrap_rad(alpha-alpha_in)*dir;
         if(dphi<-0.5f && p->arc_progress_rad>0.5f*target) dphi+=2.0f*(float)M_PI;
         p->arc_progress_rad=dphi<0.0f?0.0f:(dphi>target?target:dphi);
@@ -1200,7 +1209,7 @@ static void corner_arc_update(RoutePlanner *p,float d,float h,float px,float py,
     }
     float arc_turn=(h-h0)*dir;
     float omega_nom=v/R;
-    float settle_rad=fminf(0.70f*target,fmaxf(CORNER_ARC_SETTLE_RAD,
+    float settle_rad=fminf(0.50f*target,fmaxf(CORNER_ARC_SETTLE_RAD,
         (omega_nom*omega_nom)/(2.0f*CORNER_ARC_SETTLE_ACCEL_RAD_S2)));
     p->arc_settle_rad=settle_rad;
     float rem_rad=fmaxf(0.0f,target-fmaxf(p->arc_progress_rad,arc_turn));
@@ -1208,7 +1217,8 @@ static void corner_arc_update(RoutePlanner *p,float d,float h,float px,float py,
     if(use_2d && p->arc_active) {
         radial_trim=fmaxf(-CORNER_ARC_RADIAL_MAX_RAD,
             fminf(CORNER_ARC_RADIAL_MAX_RAD,CORNER_ARC_RADIAL_KP*p->arc_radius_err_cm));
-        if(rem_rad<settle_rad)
+        /* 明显外偏（arc_radius_err_cm > 2.0 cm）时在收尾段保留向内收敛修偏，避免平行偏出线外。 */
+        if(rem_rad<settle_rad && p->arc_radius_err_cm<=2.0f)
             radial_trim*=rem_rad/settle_rad;
     }
     p->arc_desired_heading_rad=p->arc_active
@@ -1556,8 +1566,8 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
                 enter_clear(p,d,now);return;
             }
         } else {
-            float gap=hypotf(axle_x_cm-p->waypoint_x_cm[p->index],
-                             axle_y_cm-p->waypoint_y_cm[p->index]);
+            float gap=fast_hypot(axle_x_cm-p->waypoint_x_cm[p->index],
+                                 axle_y_cm-p->waypoint_y_cm[p->index]);
             /* 2026-11-09 现场：这个“轴距角点 14 cm + 差 0.12 rad 就交棒”的提前退出
              * 只对普通直角（LEFT/RIGHT/±90° CUSTOM）成立：直角枢轴在角点附近原地
              * 旋转，残余 ~7° 由离口后的位置 PID 吃掉。非 90° 自定义角没有这条补偿，
@@ -1741,7 +1751,7 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
             float px=next_idx>0U?p->waypoint_x_cm[next_idx-1U]:p->start_x_cm;
             float py=next_idx>0U?p->waypoint_y_cm[next_idx-1U]:p->start_y_cm;
             float dx=p->waypoint_x_cm[next_idx]-px,dy=p->waypoint_y_cm[next_idx]-py;
-            if(hypotf(dx,dy)>1e-3f) ref_h=atan2f(dy,dx)-p->start_heading_rad;
+            if(fast_hypot(dx,dy)>1e-3f) ref_h=atan2f(dy,dx)-p->start_heading_rad;
         }
         bool next_dashed=next_idx<p->count && route_scenario_dashed_row(&p->steps[next_idx]);
         if(adjacent && post_turn_sample_ok(p,o,h,ref_h,next_dashed)) {

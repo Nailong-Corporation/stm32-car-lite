@@ -458,21 +458,21 @@
 #define CORNER_ARC_SPEED_CM_S       45.0f
 #endif
 #ifndef CORNER_ARC_HEADING_KP
-#define CORNER_ARC_HEADING_KP       22.0f
+#define CORNER_ARC_HEADING_KP       26.0f
 #endif
 #ifndef CORNER_ARC_RADIAL_KP
-#define CORNER_ARC_RADIAL_KP        0.08f
+#define CORNER_ARC_RADIAL_KP        0.14f
 #endif
 #ifndef CORNER_ARC_RADIAL_MAX_RAD
-#define CORNER_ARC_RADIAL_MAX_RAD   0.30f
+#define CORNER_ARC_RADIAL_MAX_RAD   0.45f
 #endif
 #ifndef CORNER_ARC_EXIT_DAMPING
-#define CORNER_ARC_EXIT_DAMPING     2.5f
+#define CORNER_ARC_EXIT_DAMPING     5.0f
 #endif
 /* 2026-11-08：旧常量 CORNER_ENTRY_DECEL_CM_S2 从未被引用（注释说用 100、代码用 250），
  * 已删除；弯前窗口与距离包络统一使用 BRAKING_SAFE_DECEL_CM_S2。 */
 #ifndef CORNER_ARC_DIFF_SLEW_CM_S2
-#define CORNER_ARC_DIFF_SLEW_CM_S2  1200.0f
+#define CORNER_ARC_DIFF_SLEW_CM_S2  1600.0f
 #endif
 #ifndef CORNER_ARC_ENTER_TOL_CM
 #define CORNER_ARC_ENTER_TOL_CM     2.0f
@@ -487,10 +487,10 @@
 #define CORNER_ARC_MIN_LEG_MARGIN_CM 4.0f
 #endif
 #ifndef CORNER_ARC_MAX_DIFF_RATIO
-#define CORNER_ARC_MAX_DIFF_RATIO   0.78f /* 最大差速占轴速比，保证内轮目标 >= 0.22*axle > 0。 */
+#define CORNER_ARC_MAX_DIFF_RATIO   0.86f /* 最大差速占轴速比，保证内轮目标 >= 0.14*axle > 0。 */
 #endif
 #ifndef CORNER_ARC_MAX_EXTRA_DIFF_CM_S
-#define CORNER_ARC_MAX_EXTRA_DIFF_CM_S 10.0f /* 允许相对名义曲率前馈的最大正超调差速，防外轮失控拉高。 */
+#define CORNER_ARC_MAX_EXTRA_DIFF_CM_S 18.0f /* 允许相对名义曲率前馈的最大正超调差速，防外轮失控拉高。 */
 #endif
 #ifndef CORNER_ARC_SETTLE_RAD
 #define CORNER_ARC_SETTLE_RAD       0.45f /* 收尾带下限，实际按角速度平方包络自适应扩展。 */
