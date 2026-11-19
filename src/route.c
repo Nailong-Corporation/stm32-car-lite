@@ -41,6 +41,31 @@ bool route_dashed_hold(const RoutePlanner *p)
     if(route_scenario_dashed_row(&p->steps[p->index])) return true;
     return p->index+1<p->count && route_scenario_dashed_row(&p->steps[p->index+1]);
 }
+bool route_entering_dashed_row(const RoutePlanner *p)
+{
+    if(!p || p->passing_junction || p->lap_boundary || p->index+1U>=p->count) return false;
+    return route_scenario_dashed_row(&p->steps[p->index+1U]);
+}
+float route_turn_exit_heading_rad(const RoutePlanner *p)
+{
+    if(!p || p->index>=p->count) return 0.0f;
+    float nominal=p->entry_heading+route_turn_target_rad(p);
+    if(route_entering_dashed_row(p) && p->pose_mode && p->pose_valid) {
+        size_t next_idx=p->index+1U;
+        if(p->steps[next_idx].segment_length_cm>0.0f) {
+            float px=p->waypoint_x_cm[p->index];
+            float py=p->waypoint_y_cm[p->index];
+            float dx=p->waypoint_x_cm[next_idx]-px;
+            float dy=p->waypoint_y_cm[next_idx]-py;
+            if(hypotf(dx,dy)>1e-3f) {
+                float seg_h=atan2f(dy,dx)-p->start_heading_rad;
+                float delta=wrap_rad(seg_h-nominal);
+                if(fabsf(delta)<=0.35f) return nominal+delta;
+            }
+        }
+    }
+    return nominal;
+}
 bool route_is_narrow_line(GrayObservation o)
 {
     return o.kind == GRAY_VALID && o.region_count == 1 && o.white_count > 0 &&
@@ -1038,8 +1063,11 @@ static void refresh_distance(RoutePlanner *p,float d,uint32_t now)
 }
 float route_cruise_speed(const RoutePlanner *p)
 {
-    RouteStep s=p->steps[route_planning_index(p)];
-    return s.segment_length_cm>ROUTE_LONG_SEGMENT_CM?(float)s.cruise_speed:ROUTE_SHORT_SPEED_CM_S;
+    size_t idx=route_planning_index(p);
+    RouteStep s=p->steps[idx];
+    if(s.segment_length_cm>ROUTE_LONG_SEGMENT_CM || route_scenario_dashed_row(&p->steps[idx]))
+        return (float)s.cruise_speed;
+    return ROUTE_SHORT_SPEED_CM_S;
 }
 bool route_target_ready(const RoutePlanner *p,float d,bool next)
 {
@@ -1453,6 +1481,17 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
                 p->arc_just_exited=true;
                 enter_clear(p,d,now);return;
             }
+        } else if(route_entering_dashed_row(p)) {
+            /* 转弯进入虚线行：虚线行冻结位置 PID 且不补横偏，必须按陀螺仪惯导
+             * 精确转到虚线计划轴（DASHED_ENTRY_EXIT_ANGLE_RAD=0.02 rad）才交棒，
+             * 不沿用普通直角的 0.12 rad 提前交棒，也不受累积 XY 漂移（gap>14 cm）
+             * 误入搜口或虚线短划提前截断的影响。 */
+            float target_h=route_turn_exit_heading_rad(p);
+            float rem=sign*(target_h-h);
+            if(turn>=0.5f*target && rem<=DASHED_ENTRY_EXIT_ANGLE_RAD) {
+                p->line_exit_confirmed=true;p->line_exit_heading_rad=h;
+                enter_clear(p,d,now);return;
+            }
         } else {
             float gap=hypotf(axle_x_cm-p->waypoint_x_cm[p->index],
                              axle_y_cm-p->waypoint_y_cm[p->index]);
@@ -1490,8 +1529,18 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
         if((uint32_t)(now-p->phase_ms)>=route_action_timeout_ms(p)) {
             fail(p,ROUTE_FAILURE_ACTION_TIMEOUT);return;
         }
-        if(p->pose_mode && !p->passing_junction && ordinary_right_angle(s) && turn>=target) {
+        if(p->pose_mode && !p->passing_junction && ordinary_right_angle(s) &&
+           !route_entering_dashed_row(p) && turn>=target) {
             begin_turn_exit_search(p,d,now);return;
+        }
+        /* 转弯进入虚线行在 pose_mode 下由上方纯惯导角度门禁完成，禁止虚线短划
+         * 触发灰度提前离口或元件恢复。非 pose_mode 也按精确角度完成。 */
+        if(route_entering_dashed_row(p) && action!=STRAIGHT) {
+            if(!p->pose_mode && turn>=target-DASHED_ENTRY_EXIT_ANGLE_RAD) {
+                p->line_exit_confirmed=true;p->line_exit_heading_rad=h;
+                enter_clear(p,d,now);
+            }
+            return;
         }
         if(action==STRAIGHT) {
             /* A target straight action also needs a real narrow exit before

@@ -233,6 +233,11 @@ bool route_scenario_close_corner(const RouteStep *step);
  * 末端宽横杠仍需连续帧/位移/段距门禁。默认 weak=false，路由表强定义。 */
 bool route_scenario_dashed_row(const RouteStep *step);
 bool route_dashed_hold(const RoutePlanner *planner);
+bool route_entering_dashed_row(const RoutePlanner *planner);
+/* Unwrapped target heading at the end of the current turn; when turning into
+ * the dashed row in pose mode, locks onto the dashed segment's IMU track axis
+ * instead of inheriting entry_heading yaw error. */
+float route_turn_exit_heading_rad(const RoutePlanner *planner);
 /* Speed feedback must be updated before route_update in production. */
 void route_set_speed(RoutePlanner *planner, float left_cm_s, float right_cm_s);
 bool route_target_ready(const RoutePlanner *planner, float distance_cm, bool next_junction);
