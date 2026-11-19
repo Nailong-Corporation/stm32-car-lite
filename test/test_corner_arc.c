@@ -350,6 +350,7 @@ static void test_post_turn_stability_before_fast_accel(void)
     CHECK(max_fast_delta >= 0.8f * TURN_EXIT_ACCEL_CM_S2 * dt);
 }
 
+#if POSE_NAV_ENABLED
 /* Regression for 2026-11-19 DAP field failure (Row 2 left -90 deg arc):
  * When entry heading deviates by -0.188 rad (-10.8 deg) from pose_seg_heading_rad,
  * corner arc must NOT snap arc_base_heading_rad to pose_seg_heading_rad (which
@@ -401,7 +402,6 @@ static void test_skewed_entry_must_not_exit_early(void)
     CHECK((skew - h) >= (float)M_PI_2 - CORNER_ARC_EXIT_TOL_RAD - 0.01f);
 }
 
-#if POSE_NAV_ENABLED
 typedef struct {
     const char *label;
     const RouteStep *steps;
