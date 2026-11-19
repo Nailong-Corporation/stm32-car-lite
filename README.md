@@ -254,8 +254,10 @@ right_pwm = base_pwm - correction_pwm
 1. **全排横线保持** `bar_hold`：`line_mask == 0xFF`（或门禁前 ≥4 路分支）首帧锁航向+里程，暂停位置 PID，
    按本行 `turn_approach_cm` 直走。`<3` 口行及角点横杠封 `turn_speed`，`>=3` 口行中段非角点保持只锁航向不封速（`route_bar_hold_caps_speed()`）；
    跨候选取消 / 非目标过口 / 2 cm 后 FOLLOW 都继续；**EXECUTING 内不能新建**。
-2. **虚线行**：入口 CLEARING 与整行 FOLLOW/候选/非目标 CLEARING 固定轴，冻结 PID；
-   丢线窗口 `3200 ms / 50 cm`；末端横杠 ≥6 路且仍须连续帧/位移/段距门禁。
+2. **虚线行**：转弯进入虚线行按陀螺仪惯导精确转到虚线计划轴（`DASHED_ENTRY_EXIT_ANGLE_RAD = 0.02 rad`，
+   不沿用 0.12 rad 提前交棒、不受短划或累积 XY 漂移干扰）；入口 CLEARING 保持 `turn_speed`，
+   整行 FOLLOW/候选/非目标 CLEARING 锁定同一惯导轴、冻结位置 PID，按表内 `cruise_speed`（方案 1/4/9 为 `100`，
+   受弯前包络约束）直行且过中间元件不降速；丢线窗口 `3200 ms / 50 cm`；末端横杠 ≥6 路且仍须连续帧/位移/段距门禁。
 3. **R25 宽线**：宽线 + 航向与出口轴对齐 → 按“出口已过”交棒；只放宽上限（`+1000 ms / 20 cm`），
    不动 `capture_line_ms` 基准。
 

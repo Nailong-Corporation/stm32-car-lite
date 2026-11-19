@@ -164,11 +164,106 @@ static int end_bar_after_blank(size_t row)
     return 0;
 }
 
+static int ins_entry_turn_accuracy(size_t row)
+{
+    /* Turning into the dashed row must use the planned IMU axis, ignore dashes
+     * and XY drift (gap > 14 cm), and must not exit 0.12 rad (~6.9 deg) early. */
+    line_follow_init(&follow, calibration(), route, route_count, NULL, NULL);
+    follow.route.repeat_count = 1;
+    counts = (EncoderCounts){30000, 30000};
+    imu_heading = 0.0f;
+    now_ms = 0;
+    GrayObservation center = gray_classify(0x18, true, 0);
+    for (unsigned i = 0; i < 3; ++i) feed(center, i == 2, 0.0f, 0.0f);
+
+    float prev_axis = 0.0f;
+    for (size_t i = 0; i < row - 1; ++i)
+        prev_axis += route[i].angle_deg * (float)M_PI / 180.0f;
+    float dashed_axis = prev_axis + route[row - 1].angle_deg * (float)M_PI / 180.0f;
+    float entry_err = 0.087f; /* +5 deg yaw error carried from Q4 */
+
+    follow.route.index = row - 1;
+    follow.route.state = ROUTE_EXECUTING;
+    follow.route.turn_approaching = false;
+    follow.route.passing_junction = false;
+    follow.route.entry_heading = prev_axis + entry_err;
+    follow.route.action_start_heading = follow.route.entry_heading;
+    follow.route.origin_cm = follow.route.final_segment_origin_cm = follow.odometry.distance_cm;
+    follow.route.entry_cm = follow.odometry.distance_cm;
+    follow.route.phase_ms = now_ms;
+    /* Simulate > 20 cm cumulative XY drift so gap > ROUTE_WAYPOINT_EXIT_CM. */
+    follow.odometry.x_cm = 500.0f;
+    follow.odometry.y_cm = 500.0f;
+    follow.startup_elapsed_s = STARTUP_RAMP_TIME_S;
+    imu_heading = follow.route.entry_heading;
+    follow.odometry.heading_rad = imu_heading;
+
+    CHECK(route_entering_dashed_row(&follow.route));
+    float target_h = route_turn_exit_heading_rad(&follow.route);
+    float diff_to_planned = atan2f(sinf(target_h - dashed_axis), cosf(target_h - dashed_axis));
+    CHECK(fabsf(diff_to_planned) < 0.005f);
+
+    /* Sweep left turn toward dashed_axis while feeding a centered gray dash
+     * (0x18) to verify neither dashes nor 0.12 rad tolerance end the turn early. */
+    bool exited = false;
+    for (unsigned step = 0; step < 120; ++step) {
+        imu_heading -= 0.015f; /* ~0.86 deg per 5 ms step */
+        feed(center, false, 0.0f, 0.15f);
+        CHECK(!follow.route.turn_exit_search);
+        CHECK(follow.state != LINE_STOPPED);
+        float rem = atan2f(sinf(imu_heading - dashed_axis), cosf(imu_heading - dashed_axis));
+        if (follow.route.state == ROUTE_CLEARING) {
+            CHECK(fabsf(rem) <= DASHED_ENTRY_EXIT_ANGLE_RAD + 0.02f);
+            exited = true;
+            break;
+        }
+        /* Must still be turning when > 0.04 rad from true dashed axis. */
+        if (rem > 0.04f) CHECK(follow.route.state == ROUTE_EXECUTING);
+    }
+    CHECK(exited);
+    CHECK(follow.route.line_exit_confirmed);
+
+    /* Entry clearing into dashed row must hold turn_speed (not 20 cm/s) and
+     * steer on the exact planned IMU axis. */
+    imu_heading = dashed_axis;
+    for (unsigned i = 0; i < 15; ++i) {
+        feed(gray_classify(0x00, true, 0), false, 0.1f, 0.1f);
+        CHECK(follow.state == LINE_GAP_HOLD);
+    }
+    float expected_clear = fminf(route[row - 1].turn_speed, WHEEL_TARGET_MAX_CM_S);
+    if (expected_clear > JUNCTION_EXIT_SPEED_CM_S + 5.0f)
+        CHECK(follow.base > JUNCTION_EXIT_SPEED_CM_S + 2.0f);
+    return 0;
+}
+
+static int dashed_fast_cruise(size_t row)
+{
+    start_at_dashes(row, false);
+    follow.startup_elapsed_s = STARTUP_RAMP_TIME_S;
+    follow.braking_active = false;
+    float entry_v = fminf(route[row].turn_speed, WHEEL_TARGET_MAX_CM_S);
+    follow.base = follow.left_target_cm_s = follow.right_target_cm_s = entry_v;
+    CHECK(fabsf(route_cruise_speed(&follow.route) - (float)route[row].cruise_speed) < 0.01f);
+    float peak_base = 0.0f;
+    for (unsigned i = 0; i < 80; ++i) {
+        /* Alternate dashes and blanks; also inject an early R26 bar mid-way. */
+        uint8_t mask = (i >= 30 && i < 36) ? 0xfcU : ((i / 10) % 2 == 0 ? 0x18U : 0x00U);
+        feed(gray_classify(mask, true, 0), false, 0.35f, 0.35f);
+        CHECK(follow.state == LINE_GAP_HOLD);
+        if (follow.base > peak_base) peak_base = follow.base;
+    }
+    /* Dashed row must accelerate above the old 60 cm/s short-segment cap. */
+    CHECK(peak_base > ROUTE_SHORT_SPEED_CM_S + 5.0f);
+    return 0;
+}
+
 int main(void)
 {
     size_t row = dashed_row();
     CHECK(fixed_axis_steering(row) == 0);
     CHECK(end_bar_after_blank(row) == 0);
+    CHECK(ins_entry_turn_accuracy(row) == 0);
+    CHECK(dashed_fast_cruise(row) == 0);
 
     /* 表契约：虚线行 + 进入它的那一行都要开虚线保持，普通行不开。 */
     RoutePlanner planner;
