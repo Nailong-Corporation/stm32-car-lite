@@ -1,4 +1,5 @@
 #include "mpu6050.h"
+#include "fast_math.h"
 #include "board_config.h"
 #include "control_config.h"
 #include "motion_config.h"
@@ -349,8 +350,8 @@ Mpu6050Sample mpu6050_update_sample(Mpu6050 *imu, float dt, float *heading_rad)
     if (!tilt_guard_update(&imu->pitch_guard,ax,ay,az,dt))
         return record_sample(imu, MPU6050_SAMPLE_FAULT_DATA);
     float norm=sqrtf(ax*ax+ay*ay+az*az);
-    float pitch_shift=atan2f(ax,hypotf(ay,az))-
-                      atan2f(imu->accel_x_baseline_g,hypotf(ay,az));
+    float yz=sqrtf(ay*ay+az*az);
+    float pitch_shift=atan2f(ax,yz)-atan2f(imu->accel_x_baseline_g,yz);
     if(imu->accel_baseline_valid && norm>=MPU6050_PITCH_MIN_G &&
        norm<=MPU6050_PITCH_MAX_G && fabsf(pitch_shift)<=BRAKING_IMU_TILT_LIMIT_DEG*DEG_TO_RAD) {
         imu->accel_x_cm_s2=BRAKING_IMU_ACCEL_SIGN*(ax-imu->accel_x_baseline_g)*981.0f;

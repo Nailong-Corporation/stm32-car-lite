@@ -1,0 +1,78 @@
+#include "fast_math.h"
+#include <math.h>
+#include <stdint.h>
+#include <string.h>
+
+/* 纯单精度三角函数：避免 Cortex-M3 上 newlib 的 Payne-Hanek 表与软浮点 double 库。
+ * 精度：sin/cos 在 [-100, 100] rad 内 < 3e-7；atan2 最大误差 < 2e-6 rad (< 0.0001°)。 */
+
+static void sin_cos_core(float x, float *out_s, float *out_c)
+{
+    if (!isfinite(x)) {
+        *out_s = NAN;
+        *out_c = NAN;
+        return;
+    }
+    float kf = x * 0.6366197723675814f;
+    int32_t k = (int32_t)(kf >= 0.0f ? (kf + 0.5f) : (kf - 0.5f));
+    float fk = (float)k;
+    float r = (x - fk * 1.570796251296997f) - fk * 7.549789948768648e-8f;
+    float r2 = r * r;
+    float s = r * (1.0f + r2 * (-0.1666665668f + r2 * (0.00833302514f - 0.000198074187f * r2)));
+    float c = 1.0f + r2 * (-0.5f + r2 * (0.04166664568f - r2 * (0.001388731625f - 0.0000244331571f * r2)));
+    switch ((uint32_t)k & 3U) {
+        case 0U: *out_s =  s; *out_c =  c; break;
+        case 1U: *out_s =  c; *out_c = -s; break;
+        case 2U: *out_s = -s; *out_c = -c; break;
+        default: *out_s = -c; *out_c =  s; break;
+    }
+}
+
+float fast_sinf(float x)
+{
+    float s, c;
+    sin_cos_core(x, &s, &c);
+    return s;
+}
+
+float fast_cosf(float x)
+{
+    float s, c;
+    sin_cos_core(x, &s, &c);
+    return c;
+}
+
+static float atan_unit(float z)
+{
+    float z2 = z * z;
+    return z * (0.99997726f + z2 * (-0.33262347f + z2 * (0.19354346f +
+        z2 * (-0.11643287f + z2 * (0.05265332f - 0.01172120f * z2)))));
+}
+
+float fast_atan2f(float y, float x)
+{
+    if (!isfinite(x) || !isfinite(y)) return NAN;
+    if (x == 0.0f && y == 0.0f) return 0.0f;
+    float ax = fabsf(x);
+    float ay = fabsf(y);
+    float a = ax >= ay ? atan_unit(ay / ax) : (1.5707963268f - atan_unit(ax / ay));
+    if (x < 0.0f) a = 3.1415926536f - a;
+    return y < 0.0f ? -a : a;
+}
+
+float fast_sqrtf(float x)
+{
+    if (!isfinite(x) || x < 0.0f) return NAN;
+    if (x == 0.0f) return 0.0f;
+    /* IEEE-754 初始估计 + 4 次 Newton-Raphson：全 float32 精度（<= 1 ULP）。 */
+    uint32_t bits;
+    memcpy(&bits, &x, sizeof(bits));
+    bits = (bits >> 1) + 0x1fc00000U;
+    float y;
+    memcpy(&y, &bits, sizeof(y));
+    y = 0.5f * (y + x / y);
+    y = 0.5f * (y + x / y);
+    y = 0.5f * (y + x / y);
+    y = 0.5f * (y + x / y);
+    return y;
+}

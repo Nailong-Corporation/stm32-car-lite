@@ -6,6 +6,41 @@
 
 ---
 
+## 2026-11-19
+
+### 修复局部惯导（INS）圆弧转弯外冲平行偏线问题，并缩减固件 Flash 占用
+- 根因：
+  1. `src/line_follow.c` 在圆弧控制中仅对 `HEADING_ENCODER` 启用了 `ODOMETRY_HEADING_SCALE (0.748)` 缩放，IMU 模式下按 `1.0` 计算前馈与差速上限，导致实车在物理转向增益 `0.748` 下曲率前馈偏弱约 25%、实测转弯半径偏大（约 17.4 cm vs 13.0 cm），转弯外冲；同时 `CORNER_ARC_MAX_DIFF_RATIO (0.78)` 与 `CORNER_ARC_RADIAL_KP (0.08)` 余量不足、收尾段直接衰减径向修偏，且 `ROUTE_CLEARING` 无线期间仅按出弯航向保持无局部 INS 横偏收敛，偏出传感器半跨后与白线平行直走。
+  2. STM32F103C8T6（64 KB Flash）原固件占 `61,424 B (93.7%)`，主要因 `newlib` 的 `sinf`/`cosf`/`tanf`/`atan2f`/`sqrtf`/`hypotf` 拉入了 Payne-Hanek 降阶表（`two_over_pi` + `__kernel_rem_pio2f`）与软浮点 `double` 库（`__adddf3`/`__subdf3`/`__muldf3`/`__divdf3` 共 ~2.8 KB），且构建未开启 `-flto` 与 `-fno-math-errno`。
+- 改动：
+  - [`include/motion_config.h`](include/motion_config.h)：`CORNER_ARC_HEADING_KP` `22→26`、`CORNER_ARC_RADIAL_KP` `0.08→0.14`、`CORNER_ARC_RADIAL_MAX_RAD` `0.30→0.45`、`CORNER_ARC_EXIT_DAMPING` `2.5→5.0`、`CORNER_ARC_DIFF_SLEW_CM_S2` `1200→1600`、`CORNER_ARC_MAX_DIFF_RATIO` `0.78→0.86`、`CORNER_ARC_MAX_EXTRA_DIFF_CM_S` `10→18`。
+  - [`src/line_follow.c`](src/line_follow.c) 与 [`src/route.c`](src/route.c)：IMU/编码器模式统一使用物理 `ODOMETRY_HEADING_SCALE` 缩放曲率前馈与反馈；外偏（`arc_radius_err_cm > 0.5 cm`）时自适应适度降低轴速（最低 `0.60·v_nom`）收紧曲率、同时保证内轮正转不停止；明显外偏（`> 2.0 cm`）在收尾段保留向内收敛修偏；`ROUTE_CLEARING` 出弯无线保持阶段叠加基于局部 INS 出弯轴（`arc_anchor_x/y_cm` + `line_exit_heading_rad`）的横偏收敛 `JUNCTION_CROSS_KP * across`，消除平行偏线。
+  - [`include/fast_math.h`](include/fast_math.h)、[`src/fast_math.c`](src/fast_math.c) 与 [`platformio.ini`](platformio.ini)：新增 STM32 专用纯单精度 `fast_sinf`/`fast_cosf`/`fast_atan2f`/`fast_sqrtf`（主机精度验证：`sin/cos < 4e-7`、`atan2/sqrt < 2e-6`），去除 `tanf`/`hypotf`/`ceilf` 依赖并开启 `-fno-math-errno -fsingle-precision-constant`（**禁用 `-flto`**：GCC 7.2.1 下 `-flto` 会导致 `stm32f1xx_it.c` 中的 `SysTick_Handler` 无法覆盖汇编启动文件里的 `.weak Default_Handler`，造成上电首个 1 ms 中断死循环、PC13 不亮且无法启动）。
+  - [`src/route_table.c`](src/route_table.c) 与 [`src/route.c`](src/route.c)：第二次到达右下角 `(345,220)->(375,220)`（方案 1/4/5/8 第 12 行，全长 30 cm）改为显式短连接 `short_link_cm = 30.0f`（方案 1 第 11/12 行关闭圆弧），不再依赖角点灰度检测；当第 11 行左转完成时前置 24 cm 探头已物理越过 30 cm 死角（`short_link_forward_cm + 24 >= short_link_cm - 1`）且未见出口线时，直接按 `blind_short_link` 交棒编码器+IMU 投影直走剩余距离并左转北上，防止进入无意义搜线冲出底边。
+  - [`test/test_corner_arc.c`](test/test_corner_arc.c)：新增实车物理轮胎转向增益（`plant_yaw_scale = ODOMETRY_HEADING_SCALE = 0.748`）在 IMU 与编码器双模式下的 `scheme1_row0_row1_row2` 闭环回归用例。
+- 验证与边界：
+  - 主机测试：[`test/run_corner_arc_tests.sh`](test/run_corner_arc_tests.sh)（ASan/UBSan，8 组含实车 `0.748` IMU 用例）全 PASS；`fast_math.c` 精度与边界测试 PASS；`run_dashed_hold_tests.sh`、`run_imu_sample_stability_tests.sh`、`run_encoder_heading_scale_tests.sh` PASS。
+  - 交叉构建：`pio run`（`genericSTM32F103C8`）SUCCESS，Flash 由 `61,424 B (93.7%)` 降至 **`55,668 B (84.9%)`**（减少 `5,756 B`），RAM 由 `11,336 B (55.4%)` 降至 `11,232 B (54.8%)`；已用 `nm` 确认 `SysTick_Handler`（`0x0800d13c T`）等中断向量为强符号，不再落入 `Default_Handler`（`0x0800d578 T`）。未烧录与实车验证。
+
+---
+
+## 2026-11-18
+
+### 重构局部惯导（INS）滚动圆弧转弯（弯前降速、内轮不停转、陀螺仪达角退出与稳定后快速提速）
+- 根因：
+  1. 原实现与 `13eb63e` 初版仍依赖全局累积 `waypoint` 重建圆弧（表长偏移如第 1 行 `30 cm` 会系统平移切点），并以 `predicted = heading_err + yaw_rate * 0.05 <= 0.05` 在约 `77°` 提前几何交棒，而不是由陀螺仪判定达到设定角度。
+  2. 在编码器降级/高差速条件下，固定 `CORNER_ARC_ENTER_TOL_CM = 2.0 cm` 不足覆盖约 70 ms 电机响应滞后，且差速缺乏相对名义曲率的超调限幅；收尾段未接入 `decel_engaged` 撤前馈与减速轮负积分清零，导致外轮在达 90° 时仍维持高轮速过冲；转弯中误置 `f->exit_accelerating = true` 且常直行不清理 `arc_just_exited`；此外，圆弧出弯切点比单轮枢轴多沿出弯段前进 `~6–8 cm`，`anchor_next_segment()` 未回退原点时会令后续 `L_geom - 5` 短段错失段距门禁。
+- 改动：
+  - [`include/motion_config.h`](include/motion_config.h)：`CORNER_ARC_DIFF_SLEW_CM_S2` `900→1200`、`CORNER_ARC_MAX_DIFF_RATIO` `0.85→0.78`、`CORNER_ARC_SETTLE_RAD` `0.55→0.45`，新增 `CORNER_ARC_CONFIRM_LAG_CM (1.5f)`、`CORNER_ARC_ENTRY_LEAD_S (0.090f)`、`CORNER_ARC_MAX_EXTRA_DIFF_CM_S (10.0f)`、`CORNER_ARC_SETTLE_ACCEL_RAD_S2 (16.0f)`、`CORNER_ARC_SETTLE_DAMPING (4.5f)`、`CORNER_ARC_EXIT_TOL_RAD (0.02f)` 与 `CORNER_ARC_MIN_PROGRESS_RATIO (0.55f)`（经两次实车 DAP 复盘：`d=88.06`/`89.17` 确认帧相对几何角点滞后 2~3 cm 致 `pose_axle_y_cm=-3.52/-3.95 cm` 落在传感器边缘触发偶发丢线，扣除确认滞后并配合入弧前瞻将角点拉回线中）。
+  - [`include/route.h`](include/route.h) 与 [`src/route.c`](src/route.c)：扩展 `arc_confirm_cm`/`arc_confirm_heading_rad`/`arc_base_heading_rad`/`arc_corner_cm`/`arc_start_cm`/`arc_exit_speed_cm_s`/`arc_settle_rad`；确认路口时锁存局部 INS 状态，在 `begin_action()` 跳过 `turn_approaching` 并对齐 `hbase`；`corner_arc_update()` 按 `max(2.0, v * 0.075)` 补偿入弧滞后，收尾带线性衰减径向微调，取消预测早退改为由陀螺仪到达设定角（`arc_turn >= target - CORNER_ARC_EXIT_TOL_RAD` 且弧长 `>= 0.55·R·target`）判完成；`anchor_next_segment()` 减去 `extra_out = clamp(arc_out - track/2, 0, R + 4)` 对齐下一段段距基准；对准完成后清零 `arc_just_exited`。
+  - [`src/line_follow.c`](src/line_follow.c)：统一 `ROUTE_EXECUTING` 局部 INS 圆弧控制，结合角速度平方收尾包络、平方根衰减前馈、非对称差速限幅（保两轮正目标、内轮全程正转）与减速轮负积分清零；收尾及刚出弯超速时同步开启 `decel_engaged`；取消转弯内误置 `exit_accelerating`，改由 `post_turn_aligning` 确认 3 帧居中且航向/角速度收敛后解锁 `400 cm/s²` 快速提速；`ROUTE_CLEARING` 期间短暂无线保持 `arc_exit_speed_cm_s`。
+  - [`test/test_corner_arc.c`](test/test_corner_arc.c)：扩展覆盖不进 `turn_approaching`、`ROUTE_BRAKING` 滑行保持确认点锚定、出弯未对准（含电阻/偏线）保持 `50 cm/s²` 至 3 帧稳定后切 `400 cm/s²`、`100→50` / `160→64` / 自定义 `+60°` / 方案 1 跨段 `135 cm` 与 `45 cm` 门禁闭环验证，以及全程内轮目标与物理轮速严格 `> 0`。
+- 验证与边界：
+  - [`test/run_corner_arc_tests.sh`](test/run_corner_arc_tests.sh)（ASan/UBSan，8 组 `invert=0/1 × imu=0/1 × pose=0/1`）全 PASS；`test_turn_speed_unlock.c` 第 2/3/4 节（含第 4b 节滚动圆弧速度断言）8 组全 PASS；`run_dashed_hold_tests.sh`、`run_encoder_heading_scale_tests.sh`、`run_r25_wide_exit_tests.sh`、`run_timing_guard_tests.sh`、`run_control_schedule_tests.sh`、`run_status_led_tests.sh`、`run_imu_sample_stability_tests.sh` 与 `test_hexagon.c` 均 PASS。
+  - `sh test/run_host_tests.sh` 依次通过 `run_timing_guard_tests.sh`、`run_control_schedule_tests.sh`、`run_corner_arc_tests.sh`、`run_status_led_tests.sh`、`run_imu_sample_stability_tests.sh` 与 `test_hexagon.c` 后，停在 `13eb63e` 遗留表值漂移红测 `run_ins_hexagon_tests.sh`（`test_ins_hexagon_schemes.c:369`）；`pio run`（`genericSTM32F103C8`）零警告 SUCCESS（Flash 63680 B / RAM 11336 B），`git diff --check` 通过。未改动 `src/route_table.c`；未烧录与实车验证。
+
+---
+
 ## 2026-11-16
 
 ### 竞速直线优化（`opt/speed`）：`>=3` 口长直行过元件与路口不降速、提速 `160 cm/s` 及弯前闭环刹停

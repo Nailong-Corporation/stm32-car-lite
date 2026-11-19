@@ -1,4 +1,5 @@
 #include "braking_planner.h"
+#include "fast_math.h"
 #include <math.h>
 BrakingPlan braking_plan(float cruise,float entry,float length,float progress,
                          float speed,float decel,float margin,bool calibrated)

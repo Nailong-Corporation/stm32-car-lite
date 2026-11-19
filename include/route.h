@@ -146,9 +146,17 @@ typedef struct {
     bool have_approach_center;
     bool valid, stop_pending, callback_dispatched;
     bool corner_arc_complete; /* 90° 轨迹完成后保持捕线，避免纠偏回落时重进圆弧。 */
-    /* 滚动转弯（位姿模式）状态：圆弧几何由行内角点与入弯段方向重建。 */
+    /* 滚动转弯（局部惯导 INS）状态：由确认路口瞬间的局部里程/位姿与航向重建圆弧几何。 */
     bool arc_active;          /* 轴已到达入弯切点，开始走圆弧 */
-    bool arc_just_exited;     /* 圆弧交出后到下一行动作开始前：保持出弯轮速并押制残余横摆速度 */
+    bool arc_just_exited;     /* 圆弧交出后到对准稳定前：保持出弯轴速/阻尼抑制并禁用回拨 */
+    bool arc_confirm_valid;   /* 节点确认瞬间记录的局部 INS 状态（里程/航向/位姿） */
+    bool arc_anchor_valid;
+    float arc_confirm_x_cm, arc_confirm_y_cm;
+    float arc_confirm_cm, arc_confirm_heading_rad;
+    float arc_base_heading_rad; /* 圆弧基准切线航向（由确认航向/当前段方向对齐） */
+    float arc_corner_cm, arc_start_cm; /* 1D INS 确认角点里程与入弧切点里程 */
+    float arc_exit_speed_cm_s; /* 本次圆弧交出时的设定轮速上限（cm/s） */
+    float arc_anchor_x_cm, arc_anchor_y_cm;
     float arc_roll_cm;        /* 距入弯切点的剩余直走距离（>0 = 还没到） */
     float arc_progress_rad;   /* 已走过的圆弧角度 0..pi/2 */
     float arc_radius_err_cm;  /* 实测半径 - R（>0 = 轴在圆外） */
@@ -162,6 +170,7 @@ typedef struct {
     float arc_heading_err_rad;
     float arc_yaw_rate_rad_s;
     float arc_last_heading;
+    float arc_settle_rad;
     float arc_exit_lead_rad;
     uint32_t last_arc_ms;
     bool turn_capturing, lap_boundary; /* 出口线捕获 / 非末轮 STOP 的闭合动作。 */

@@ -1,6 +1,7 @@
 #include "route.h"
 #include "motion_config.h"
 #include "braking_planner.h"
+#include "fast_math.h"
 #include <math.h>
 #include <string.h>
 
@@ -11,24 +12,31 @@
 #define SHORT_LINK_MAX_LATERAL_CM 14.0f /* faster pivots project more lateral drift */
 #define SHORT_LINK_MAX_HEADING_RAD 0.30f
 #define SHORT_LINK_TIMEOUT_MS 6000U
+static bool right_angle_step(RouteStep s)
+{
+    return s.action==LEFT || s.action==RIGHT ||
+        (s.action==CUSTOM_TURN && fabsf(fabsf(s.angle_deg)-90.0f)<0.001f);
+}
 static bool ordinary_right_angle(RouteStep s)
 {
-    return !s.corner_arc_enabled && (s.action==LEFT || s.action==RIGHT ||
-        (s.action==CUSTOM_TURN && fabsf(fabsf(s.angle_deg)-90.0f)<0.001f));
+    return !s.corner_arc_enabled && right_angle_step(s);
 }
-/* 滚动转弯适用行：仅普通 90° 转角，且本段与下一段都不是显式短连接（短连接仍用枢轴）；
- * 出弯切点在角点后 R 处，下一行的 24 cm 前伸会提前 ~21 cm 响应，
- * 因此出弯段至少要留出 2R+margin 的直线。 */
+/* 滚动转弯适用行：仅普通转向角（LEFT/RIGHT/15°~180° CUSTOM_TURN），且本段与下一段
+ * 都不是显式短连接（短连接仍用枢轴）；出弯段已知正长度时至少需留出 2R+margin 直线。 */
 static bool corner_arc_row(const RouteStep *s,const RouteStep *next)
 {
     if(!s || !s->corner_arc_enabled) return false;
+    if(!(CORNER_ARC_RADIUS_CM>WHEEL_TRACK_CM*0.5f)) return false;
     if(s->short_link_cm>0.0f) return false;
     if(next && next->short_link_cm>0.0f) return false;
-    if(next && next->segment_length_cm+ROUTE_WAYPOINT_MARGIN_CM <
+    if(next && next->segment_length_cm>0.0f &&
+       next->segment_length_cm+ROUTE_WAYPOINT_MARGIN_CM <
        2.0f*CORNER_ARC_RADIUS_CM+CORNER_ARC_MIN_LEG_MARGIN_CM) return false;
     if(s->action==LEFT || s->action==RIGHT) return true;
-    return s->action==CUSTOM_TURN && fabsf(fabsf(s->angle_deg)-90.0f)<0.001f;
+    return s->action==CUSTOM_TURN && fabsf(s->angle_deg)>=15.0f && fabsf(s->angle_deg)<=180.0f;
 }
+static float fast_hypot(float x,float y) { return sqrtf(x*x+y*y); }
+static float fast_tanf(float x) { return sinf(x)/cosf(x); }
 static float wrap_rad(float a) { return atan2f(sinf(a),cosf(a)); }
 static void fail(RoutePlanner *p, RouteFailure reason)
 {
@@ -244,16 +252,21 @@ static void reset_evidence(RoutePlanner *p, uint32_t now)
     p->candidate_count=p->exit_count=p->approach_center_count=0;
     p->have_approach_center=p->exit_candidate_pending=false;
     p->turn_capturing=p->corner_arc_complete=false;
-    p->arc_active=false;p->arc_roll_cm=0.0f;p->arc_progress_rad=0.0f;
+    p->arc_active=false;p->arc_anchor_valid=false;
+    p->arc_roll_cm=0.0f;p->arc_progress_rad=0.0f;
     p->arc_radius_err_cm=0.0f;p->arc_diff_slew_cm_s=0.0f;
     p->arc_desired_heading_rad=p->entry_heading;
+    p->arc_base_heading_rad=p->entry_heading;
+    p->arc_corner_cm=p->entry_cm;
+    p->arc_start_cm=p->entry_cm;
     p->arc_outer_cm_s=p->steps && p->index<p->count
         ? fminf(p->steps[p->index].turn_speed,WHEEL_TARGET_MAX_CM_S)
         : CORNER_ARC_SPEED_CM_S;
     p->arc_diff_cm_s=0.0f;
     p->arc_lateral_cm=0.0f;p->arc_along_cm=0.0f;p->arc_across_cm=0.0f;
     p->arc_heading_err_rad=0.0f;p->arc_yaw_rate_rad_s=0.0f;
-    p->arc_last_heading=p->entry_heading;p->arc_exit_lead_rad=0.0f;
+    p->arc_last_heading=p->entry_heading;p->arc_settle_rad=CORNER_ARC_SETTLE_RAD;
+    p->arc_exit_lead_rad=0.0f;
     p->turn_rewind_active=p->turn_rewind_pending=false;
     p->line_exit_confirmed=p->turn_ended_on_line=p->capture_line_seen=false;
     p->capture_line_samples=0;p->turn_exit_search=false;
@@ -322,8 +335,7 @@ void route_init(RoutePlanner *p, const RouteStep *steps, size_t count,
              (isfinite(CORNER_ARC_RADIUS_CM) && CORNER_ARC_RADIUS_CM>WHEEL_TRACK_CM*.5f)) &&
             isfinite(s.short_link_cm) && (s.short_link_cm==0 ||
              (i>0 && s.short_link_cm>=SHORT_LINK_MIN_CM && s.short_link_cm<=SHORT_LINK_MAX_CM &&
-              ordinary_right_angle(s) &&
-              (ordinary_right_angle(steps[i-1]) || steps[i-1].corner_arc_enabled)));
+              ordinary_right_angle(s) && right_angle_step(steps[i-1])));
     }
     if(p->valid && steps[count-1].action!=STOP) p->valid=false;
     p->state=p->valid?ROUTE_FOLLOW:ROUTE_FAILED;
@@ -333,9 +345,11 @@ void route_start(RoutePlanner *p,float d,uint32_t now)
 {
     p->close_corner_tracking=false;
     p->short_link_tracking=p->short_link_active=p->turn_approaching=false;
+    p->arc_confirm_valid=p->arc_anchor_valid=false;
+    p->arc_confirm_cm=p->arc_confirm_heading_rad=0.0f;
     p->bar_hold_state=ROUTE_BAR_HOLD_NONE;p->bar_hold_clear_count=0;
     p->post_turn_slow=false;p->post_turn_samples=0;
-    p->arc_just_exited=false;p->arc_active=false;
+    p->arc_just_exited=false;p->arc_active=false;p->arc_exit_speed_cm_s=0.0f;
     /* Absolute corner waypoints: anchored start pose plus the cumulative table
      * chain (the table already subtracts the 5 cm margin, added back here). */
     {
@@ -376,12 +390,12 @@ Action route_current_action(const RoutePlanner *p)
     return action == STOP && (p->lap_boundary || another_lap(p)) ? p->repeat_action : action;
 }
 
-/* 普通左右转、闭合左右转及显式 ±90° 共用切角；其他自定义角度保持原策略。 */
+/* 普通左右转、闭合左右转及配置角 CUSTOM_TURN 共用切角。 */
 bool route_uses_corner_arc(const RoutePlanner *p)
 {
     return !p->passing_junction &&
         corner_arc_row(&p->steps[p->index], p->index+1<p->count ? &p->steps[p->index+1] : NULL) &&
-        fabsf(fabsf(route_turn_target_rad(p)) - JUNCTION_TURN_TARGET_RAD) < 0.0001f;
+        fabsf(route_turn_target_rad(p)) > 0.0f;
 }
 
 
@@ -415,7 +429,9 @@ uint32_t route_action_timeout_ms(const RoutePlanner *p)
     if(p->steps[p->index].action==HEXAGON && !p->passing_junction) return HEXAGON_ACTION_TIMEOUT_MS;
     if (route_current_action(p) == STRAIGHT) return JUNCTION_STRAIGHT_TIMEOUT_MS;
     float scale = fmaxf(1.0f, fabsf(route_turn_target_rad(p)) / JUNCTION_TURN_TARGET_RAD);
-    return (uint32_t)ceilf((float)JUNCTION_ACTION_TIMEOUT_MS * scale);
+    float v=(float)JUNCTION_ACTION_TIMEOUT_MS*scale;
+    uint32_t t=(uint32_t)v;
+    return (float)t<v ? t+1U : t;
 }
 
 
@@ -486,18 +502,66 @@ static void begin_action(RoutePlanner *p,float d,float h,uint32_t now)
         p->turn_approach_origin_cm=approach_origin=d;
         p->turn_approach_cm=close_corner_approach_cm(p,d);
     }
+    bool uses_arc=route_uses_corner_arc(p);
+    if(uses_arc) p->turn_approach_cm=0.0f;
     /* Explicit distances also apply to non-90 degree custom turns. The
      * approach controller holds the confirmed entry heading across symbols. */
-    p->turn_approaching=!p->passing_junction && !route_uses_corner_arc(p) &&
+    p->turn_approaching=!p->passing_junction && !uses_arc &&
         p->steps[p->index].action!=HEXAGON &&
         route_current_action(p)!=STRAIGHT && route_current_action(p)!=STOP &&
         (configured || fabsf(fabsf(route_turn_target_rad(p))-JUNCTION_TURN_TARGET_RAD)<0.0001f);
+    bool have_confirm=p->arc_confirm_valid;
+    float confirm_cm=p->arc_confirm_cm;
+    float confirm_h=p->arc_confirm_heading_rad;
+    float confirm_x=p->arc_confirm_x_cm, confirm_y=p->arc_confirm_y_cm;
+    p->arc_confirm_valid=false;
+    if(uses_arc && have_confirm) {
+        p->entry_heading=confirm_h;
+        p->action_start_heading=confirm_h;
+    }
     reset_evidence(p,now);
+    if(uses_arc) {
+        float hbase=p->entry_heading;
+        if(p->pose_cross_valid && fabsf(wrap_rad(p->pose_seg_heading_rad-p->entry_heading))<=0.20f)
+            hbase=p->entry_heading+wrap_rad(p->pose_seg_heading_rad-p->entry_heading);
+        float extra_lead=fmaxf(0.0f,p->steps[p->index].turn_approach_cm-9.0f);
+        float corner_lead_cm=fmaxf(CORNER_ARC_RADIUS_CM+4.0f,
+            GRAY_FORWARD_OFFSET_CM-CORNER_ARC_CONFIRM_LAG_CM)+extra_lead;
+        float base_confirm_cm=have_confirm?confirm_cm:d;
+        p->arc_base_heading_rad=hbase;
+        p->arc_desired_heading_rad=hbase;
+        p->arc_last_heading=h;
+        p->arc_corner_cm=base_confirm_cm+corner_lead_cm;
+        p->arc_start_cm=d;
+        if(p->pose_valid) {
+            float ax=have_confirm && isfinite(confirm_x) ? confirm_x : p->pose_axle_x_cm;
+            float ay=have_confirm && isfinite(confirm_y) ? confirm_y : p->pose_axle_y_cm;
+            if(isfinite(ax) && isfinite(ay)) {
+                float wh0=hbase+p->start_heading_rad;
+                float ux=cosf(wh0), uy=sinf(wh0);
+                /* 结合惯导 waypoint 校正角点前伸距：若 INS waypoint 与本地确认点一致（偏差 <= 5 cm），
+                 * 不允许角点 K 超出 INS waypoint，消除确认滞后导致的整体外冲。 */
+                if(p->index<p->count) {
+                    float wp_ahead=(p->waypoint_x_cm[p->index]-ax)*ux+
+                                   (p->waypoint_y_cm[p->index]-ay)*uy;
+                    if(wp_ahead>=CORNER_ARC_RADIUS_CM+2.0f &&
+                       fabsf(wp_ahead-corner_lead_cm)<=5.0f &&
+                       wp_ahead<corner_lead_cm) {
+                        corner_lead_cm=wp_ahead;
+                        p->arc_corner_cm=base_confirm_cm+corner_lead_cm;
+                    }
+                }
+                p->arc_anchor_x_cm=ax+corner_lead_cm*ux;
+                p->arc_anchor_y_cm=ay+corner_lead_cm*uy;
+                p->arc_anchor_valid=true;
+            }
+        }
+    }
     if(!p->passing_junction) {
         p->post_turn_slow=false;
         p->post_turn_samples=0;
     }
-    p->last_arc_ms=now;p->arc_just_exited=false;
+    p->last_arc_ms=now;p->arc_just_exited=false;p->arc_exit_speed_cm_s=0.0f;
     if(p->steps[p->index].action==HEXAGON && !p->passing_junction) {
         p->hexagon=(HexagonNavigation){.state=HEXAGON_ENTERING,
             .phase_ms=now,.action_ms=now,.line_ms=now,.phase_cm=d,.line_cm=d,.branch_cm=d,
@@ -546,17 +610,28 @@ static void anchor_next_segment(RoutePlanner *p,float d,uint32_t now)
         if(transistor_lead_row(&p->steps[p->index]))
             p->next_segment_origin_cm+=TRANSISTOR_PIVOT_LEAD_CM;
         p->close_corner_tracking=false;
+    } else if(!p->passing_junction && route_uses_corner_arc(p)) {
+        /* 滚动圆弧出弯切点在角点后约 R·tan(|Δψ|/2)（90° 时 13 cm），
+         * 比单轮枢轴（track/2 = 7 cm）多沿出弯段前进了 extra_out，
+         * 回退下一段原点以对齐路径表的枢轴段距基准。 */
+        float R=CORNER_ARC_RADIUS_CM;
+        float half_t=0.5f*fminf(fabsf(route_turn_target_rad(p)),2.6f);
+        float arc_out=(p->pose_valid && p->arc_anchor_valid)
+            ? p->arc_along_cm : (R*fast_tanf(half_t));
+        float extra_out=fminf(R+4.0f,fmaxf(0.0f,arc_out-WHEEL_TRACK_CM*0.5f));
+        p->next_segment_origin_cm-=extra_out;
     }
     p->next_segment_origin_valid=true;p->search_pending=false;
 }
 static void start_pivot_tracking(RoutePlanner *p,float d,float h,uint32_t now)
 {
     p->short_link_active=false;
+    bool pivot_right_angle=right_angle_step(p->steps[p->index]) && !route_uses_corner_arc(p);
     p->short_link_tracking=!p->passing_junction && p->index+1<p->count &&
-        p->steps[p->index+1].short_link_cm>0 && ordinary_right_angle(p->steps[p->index]);
+        p->steps[p->index+1].short_link_cm>0 && pivot_right_angle;
     p->close_corner_tracking=p->pose_mode && !p->passing_junction &&
         p->index+1<p->count && adjacent_close_or_hexagon(&p->steps[p->index+1]) &&
-        (ordinary_right_angle(p->steps[p->index]) || close_corner_row(&p->steps[p->index]));
+        (pivot_right_angle || close_corner_row(&p->steps[p->index]));
     if(!p->short_link_tracking && !p->close_corner_tracking) return;
     p->short_link_heading=p->entry_heading+route_turn_target_rad(p);
     p->short_link_forward_cm=p->short_link_lateral_cm=0;
@@ -568,9 +643,15 @@ static void enter_clear(RoutePlanner *p,float d,uint32_t now)
     if(p->short_link_tracking && !p->passing_junction && p->line_exit_confirmed &&
        p->index+1<p->count && p->steps[p->index+1].short_link_cm>0) {
         /* Pose completion also sets line_exit_confirmed without grey evidence.
-         * An explicit link must first pass the existing bounded real-exit search;
-         * both grey exit paths supply LINE_CONFIRM_SAMPLES before entering here. */
-        if(p->exit_count<LINE_CONFIRM_SAMPLES) {
+         * An explicit link normally requires real-exit search first, EXCEPT when
+         * the 24 cm forward sensor bar is already physically at or past the far
+         * end of a 30 cm dead-end short link (e.g. (345,220)->(375,220)) where
+         * no tape exists beyond the corner. */
+        bool sensor_past_link=p->pose_mode &&
+            p->short_link_forward_cm+GRAY_FORWARD_OFFSET_CM>=
+            p->steps[p->index+1].short_link_cm-1.0f;
+        bool blind_short_link=p->exit_count<LINE_CONFIRM_SAMPLES && sensor_past_link;
+        if(p->exit_count<LINE_CONFIRM_SAMPLES && !blind_short_link) {
             begin_turn_exit_search(p,d,now);return;
         }
         if(fabsf(wrap_rad(p->line_exit_heading_rad-p->short_link_heading))>SHORT_LINK_MAX_HEADING_RAD) {
@@ -589,15 +670,22 @@ static void enter_clear(RoutePlanner *p,float d,uint32_t now)
                 early=SHORT_LINK_TURN_EARLY_CM;
             p->short_link_pivot_lead_cm=fmaxf(WHEEL_TRACK_CM*.5f-early,
                                               fabsf(p->short_link_lateral_cm));
+            if(blind_short_link) {
+                p->short_link_pivot_lead_cm=fminf(p->short_link_pivot_lead_cm,
+                                                  SHORT_LINK_MAX_LATERAL_CM);
+            }
+            float link_rem=p->steps[p->index+1].short_link_cm-
+                p->short_link_pivot_lead_cm-p->short_link_forward_cm;
             if(p->short_link_pivot_lead_cm>SHORT_LINK_MAX_LATERAL_CM ||
-               p->steps[p->index+1].short_link_cm-p->short_link_pivot_lead_cm-p->short_link_forward_cm<1.0f) {
+               (!blind_short_link && link_rem<1.0f)) {
                 p->short_link_tracking=false;fail(p,ROUTE_FAILURE_EXIT_RECAPTURE);return;
             }
             ++p->index;p->junctions_seen=0;
             p->origin_cm=p->final_segment_origin_cm=d;p->segment_ms=now;
             begin_action(p,d,p->short_link_heading,now);
             p->short_link_active=true;
-            float remaining=p->steps[p->index].short_link_cm-p->short_link_pivot_lead_cm-p->short_link_forward_cm;
+            if(blind_short_link) p->short_link_lateral_cm=0.0f;
+            float remaining=fmaxf(0.0f,link_rem);
             p->turn_approach_origin_cm=d-(row_pivot_approach_cm(p)-remaining);
             return;
         }
@@ -760,13 +848,13 @@ static void refresh_pose_segment(RoutePlanner *p,float h)
         float wh=h+p->start_heading_rad;
         float sx=p->pose_axle_x_cm+GRAY_FORWARD_OFFSET_CM*cosf(wh);
         float sy=p->pose_axle_y_cm+GRAY_FORWARD_OFFSET_CM*sinf(wh);
-        p->pose_gap_bar_cm=hypotf(sx-p->waypoint_x_cm[p->index],sy-p->waypoint_y_cm[p->index]);
+        p->pose_gap_bar_cm=fast_hypot(sx-p->waypoint_x_cm[p->index],sy-p->waypoint_y_cm[p->index]);
         p->pose_bearing_rad=atan2f(p->waypoint_y_cm[p->index]-p->pose_axle_y_cm,
             p->waypoint_x_cm[p->index]-p->pose_axle_x_cm)-p->start_heading_rad;
         float px=p->index>0?p->waypoint_x_cm[p->index-1]:p->start_x_cm;
         float py=p->index>0?p->waypoint_y_cm[p->index-1]:p->start_y_cm;
         float dx=p->waypoint_x_cm[p->index]-px,dy=p->waypoint_y_cm[p->index]-py;
-        float len=hypotf(dx,dy);
+        float len=fast_hypot(dx,dy);
         if(len>1e-3f) {
             p->pose_cross_cm=(-(p->pose_axle_x_cm-px)*dy+(p->pose_axle_y_cm-py)*dx)/len;
             p->pose_cross_bar_cm=p->pose_cross_cm+
@@ -804,7 +892,10 @@ static bool complete_clear(RoutePlanner *p,float d,float h,uint32_t now)
         if(p->index>=p->count) {fail(p,ROUTE_FAILURE_INVALID);return false;}
         p->junctions_seen=0;
         refresh_pose_segment(p,h);
-        if(p->post_turn_samples>=LINE_CONFIRM_SAMPLES) p->post_turn_slow=false;
+        if(p->post_turn_samples>=LINE_CONFIRM_SAMPLES) {
+            p->post_turn_slow=false;
+            p->arc_just_exited=false;
+        }
     }
     /* Passing an intermediate junction must not reset total segment progress. */
     if(!passed) {
@@ -920,7 +1011,7 @@ static void hexagon_update(RoutePlanner *p,GrayObservation o,float d,float h,
         if(legacy_pose_only) {
             float vx0=HEXAGON_CENTER_X_CM+HEXAGON_SIDE_CM;
             float vy0=HEXAGON_CENTER_Y_CM;
-            reached=hypotf(axle_x-vx0,axle_y-vy0)<=1.0f;
+            reached=fast_hypot(axle_x-vx0,axle_y-vy0)<=1.0f;
         } else {
             const RouteStep *hs=&p->steps[p->index];
             float v0_d=p->origin_cm+hs->segment_length_cm+ROUTE_WAYPOINT_MARGIN_CM;
@@ -964,7 +1055,7 @@ static void hexagon_update(RoutePlanner *p,GrayObservation o,float d,float h,
         float radial_trim=0.0f;
         if(p->pose_valid) {
             float rx=axle_x-x->center_x_cm,ry=axle_y-x->center_y_cm;
-            float r=hypotf(rx,ry);
+            float r=fast_hypot(rx,ry);
             x->radius_err_cm=r-R;
             x->cross_cm=x->radius_err_cm;
             if(r>5.0f) {
@@ -1001,6 +1092,7 @@ static void hexagon_update(RoutePlanner *p,GrayObservation o,float d,float h,
                 p->line_exit_confirmed=true;
                 p->line_exit_heading_rad=hbase+(float)dir*target_rad;
                 p->arc_just_exited=true;
+                p->arc_exit_speed_cm_s=fminf(p->steps[p->index].turn_speed,WHEEL_TARGET_MAX_CM_S);
                 enter_clear(p,d,now);
             } else {
                 x->state=HEXAGON_EXITING;
@@ -1096,6 +1188,9 @@ bool route_recover_navigation(RoutePlanner *p,float d,float h,uint32_t now)
     }
     p->close_corner_tracking=false;
     p->short_link_tracking=p->short_link_active=p->turn_approaching=false;
+    p->arc_confirm_valid=p->arc_anchor_valid=false;
+    p->arc_confirm_cm=p->arc_confirm_heading_rad=0.0f;
+    p->arc_just_exited=false;p->arc_exit_speed_cm_s=0.0f;
     p->bar_hold_state=ROUTE_BAR_HOLD_NONE;p->bar_hold_clear_count=0;
     p->post_turn_slow=false;p->post_turn_samples=0;
     p->navigation_warning=p->failure;
@@ -1106,45 +1201,91 @@ bool route_recover_navigation(RoutePlanner *p,float d,float h,uint32_t now)
     p->capture_line_ms=now;p->capture_line_cm=d;
     return true;
 }
-/* \u6eda\u52a8\u8f6c\u5f2f\u51e0\u4f55\uff1a\u89d2\u70b9 K \u4e0e\u5165\u5f2f\u6bb5\u65b9\u5411 u \u51b3\u5b9a\u4e00\u6761\u4e0e\u4e24\u6bb5\u76f8\u5207\u7684\u5706\u5f27
- *   \u5165\u5f2f\u5207\u70b9 E = K - R*u
- *   \u51fa\u5f2f\u5207\u70b9 X = K + R*o        o = u \u6309\u8f6c\u5411\u65cb\u8f6c 90\u00b0
- *   \u5706\u5fc3     C = K - R*u + R*o
- * \u8f74\u8ddf\u8fd9\u4e2a\u5706\uff1b\u76ee\u6807\u822a\u5411\u53d6\u5207\u7ebf\uff0c\u6240\u4ee5\u5b83\u662f\u771f\u6b63\u7684\u8def\u5f84\u8ddf\u968f\u800c\u4e0d\u662f\u5e03\u5c14\u67a2\u8f74\u3002 */
-static void corner_arc_update(RoutePlanner *p,float h,float px,float py,float dt)
+/* 局部惯导滚动圆弧（2026-11-18 重构）：
+ *   由路口确认瞬间锁存的局部 INS 状态建立角点 K 与入弯切线方向 u：
+ *     L_tan = R * tan(|target|/2)     （90° 时等于 R）
+ *     入弯切点 E = K - L_tan * u
+ *     圆心     C = E + R * n         （n = u 按转向旋转 ±90°）
+ *   到入弯切点前保持直线，进入圆弧后以径向闭环随动切线并在末段 CORNER_ARC_SETTLE_RAD
+ *   平滑衰减径向微调；退出统一由陀螺仪计算转过角达到设定角判定。 */
+static void corner_arc_update(RoutePlanner *p,float d,float h,float px,float py,float dt)
 {
     float dir=route_turn_target_rad(p)<0.0f?-1.0f:1.0f;
+    float target=fabsf(route_turn_target_rad(p));
     const float R=CORNER_ARC_RADIUS_CM, track=WHEEL_TRACK_CM;
-    float Kx=p->waypoint_x_cm[p->index], Ky=p->waypoint_y_cm[p->index];
-    float Px=p->index>0?p->waypoint_x_cm[p->index-1]:p->start_x_cm;
-    float Py=p->index>0?p->waypoint_y_cm[p->index-1]:p->start_y_cm;
-    float ux=Kx-Px, uy=Ky-Py;
-    float len=hypotf(ux,uy);
-    if(len>1e-3f) { ux/=len; uy/=len; }
-    else { float w=p->entry_heading-(float)M_PI*.5f; ux=cosf(w); uy=sinf(w); }
-    float ox=dir>0.0f?-uy:uy, oy=dir>0.0f?ux:-ux;
-    float Cx=Kx-R*ux+R*ox, Cy=Ky-R*uy+R*oy;
-    float Ex=Kx-R*ux, Ey=Ky-R*uy;
-    float proj=(Kx-px)*ux+(Ky-py)*uy;
-    p->arc_roll_cm=proj-R;
-    p->arc_lateral_cm=(px-Ex)*ox+(py-Ey)*oy;
-    if(!p->arc_active && proj<=R+CORNER_ARC_ENTER_TOL_CM &&
-       fabsf(p->arc_lateral_cm)<=CORNER_ARC_EXIT_TOL_CM*4.0f) {
+    float v=fminf(p->steps[p->index].turn_speed,WHEEL_TARGET_MAX_CM_S);
+    float half_t=0.5f*fminf(target,2.6f);
+    float tan_len=R*fast_tanf(half_t);
+    float h0=p->arc_base_heading_rad;
+    float wh0=h0+p->start_heading_rad;
+    float ux=cosf(wh0), uy=sinf(wh0);
+    float nx=dir>0.0f?-uy:uy, ny=dir>0.0f?ux:-ux;
+    bool use_2d=p->pose_valid && p->arc_anchor_valid;
+    float Kx=0.0f, Ky=0.0f, Cx=0.0f, Cy=0.0f, Ex=0.0f, Ey=0.0f;
+    float proj;
+    if(use_2d) {
+        Kx=p->arc_anchor_x_cm; Ky=p->arc_anchor_y_cm;
+        Ex=Kx-tan_len*ux; Ey=Ky-tan_len*uy;
+        Cx=Ex+R*nx; Cy=Ey+R*ny;
+        proj=(Kx-px)*ux+(Ky-py)*uy;
+        p->arc_lateral_cm=(px-Ex)*nx+(py-Ey)*ny;
+    } else {
+        proj=p->arc_corner_cm-d;
+        p->arc_lateral_cm=0.0f;
+    }
+    p->arc_roll_cm=proj-tan_len;
+    float enter_tol=fmaxf(CORNER_ARC_ENTER_TOL_CM,v*CORNER_ARC_ENTRY_LEAD_S);
+    if(!p->arc_active && p->arc_roll_cm<=enter_tol &&
+       (!use_2d || fabsf(p->arc_lateral_cm)<=CORNER_ARC_EXIT_TOL_CM*4.0f)) {
         p->arc_active=true;
+        p->arc_start_cm=d;
         p->arc_last_heading=h;
         p->arc_yaw_rate_rad_s=0.0f;
     }
-    float rx=px-Cx, ry=py-Cy;
-    float alpha=atan2f(ry,rx);
-    float alpha_in=atan2f(Ey-Cy,Ex-Cx);
-    p->arc_radius_err_cm=hypotf(rx,ry)-R;
-    float dphi=wrap_rad(alpha-alpha_in)*dir;
-    p->arc_progress_rad=dphi<0.0f?0.0f:(dphi>(float)M_PI*.5f?(float)M_PI*.5f:dphi);
-    float seg_heading=atan2f(uy,ux)+(float)M_PI*.5f;
+    float s_arc=p->arc_active?fmaxf(0.0f,d-p->arc_start_cm):0.0f;
+    if(use_2d) {
+        float rx=px-Cx, ry=py-Cy;
+        float alpha=atan2f(ry,rx);
+        float alpha_in=atan2f(Ey-Cy,Ex-Cx);
+        p->arc_radius_err_cm=fast_hypot(rx,ry)-R;
+        float dphi=wrap_rad(alpha-alpha_in)*dir;
+        if(dphi<-0.5f && p->arc_progress_rad>0.5f*target) dphi+=2.0f*(float)M_PI;
+        float phi_geom=dphi<0.0f?0.0f:(dphi>target?target:dphi);
+        /* 提前入弧阶段（dphi < 0，车轴尚在切点 E 之前）按已走弧长推进参考角，
+         * 避免 arc_progress_rad 被钳死在 0 而用航向 P 项反抗入弯。 */
+        float phi_s=p->arc_active?fminf(target,s_arc/R):0.0f;
+        p->arc_progress_rad=(dphi<0.0f && p->arc_active)?phi_s:phi_geom;
+        float out_w=wh0+dir*target;
+        float ox=cosf(out_w), oy=sinf(out_w);
+        p->arc_along_cm=(px-Kx)*ox+(py-Ky)*oy;
+        p->arc_across_cm=(px-Kx)*(-oy)+(py-Ky)*ox;
+    } else {
+        p->arc_radius_err_cm=0.0f;
+        p->arc_progress_rad=p->arc_active?fminf(target,s_arc/R):0.0f;
+        p->arc_along_cm=tan_len;
+        p->arc_across_cm=0.0f;
+    }
+    float arc_turn=(h-h0)*dir;
+    float omega_nom=v/R;
+    float settle_rad=fminf(0.50f*target,fmaxf(CORNER_ARC_SETTLE_RAD,
+        (omega_nom*omega_nom)/(2.0f*CORNER_ARC_SETTLE_ACCEL_RAD_S2)));
+    p->arc_settle_rad=settle_rad;
+    float rem_rad=fmaxf(0.0f,target-fmaxf(p->arc_progress_rad,arc_turn));
+    float radial_trim=0.0f;
+    if(use_2d && p->arc_active) {
+        float out_err=-dir*p->arc_across_cm;
+        float rad_cmd=CORNER_ARC_RADIAL_KP*p->arc_radius_err_cm;
+        if(p->arc_progress_rad>=0.45f*target && out_err>0.0f)
+            rad_cmd=fmaxf(rad_cmd,0.16f*out_err);
+        radial_trim=fmaxf(-CORNER_ARC_RADIAL_MAX_RAD,
+            fminf(CORNER_ARC_RADIAL_MAX_RAD,rad_cmd));
+        /* 外偏（arc_radius_err_cm > 1.5 cm 或 out_err > 1.0 cm）时在收尾段保留向内收敛修偏，避免平行偏出线外。 */
+        if(rem_rad<settle_rad && p->arc_radius_err_cm<=1.5f && out_err<=1.0f)
+            radial_trim*=rem_rad/settle_rad;
+    }
     p->arc_desired_heading_rad=p->arc_active
-        ? alpha+dir*(float)M_PI*.5f+(float)M_PI*.5f
-        : seg_heading;
-    float v=fminf(p->steps[p->index].turn_speed,WHEEL_TARGET_MAX_CM_S);
+        ? h0+dir*(p->arc_progress_rad+radial_trim)
+        : h0;
     p->arc_outer_cm_s=p->arc_active?v*(1.0f+track/(2.0f*R)):v;
     float diff_target=p->arc_active?(v*track)/(2.0f*R):0.0f;
     float step=CORNER_ARC_DIFF_SLEW_CM_S2*dt;
@@ -1153,10 +1294,7 @@ static void corner_arc_update(RoutePlanner *p,float h,float px,float py,float dt
     else
         p->arc_diff_slew_cm_s=fmaxf(diff_target,p->arc_diff_slew_cm_s-step);
     p->arc_diff_cm_s=p->arc_diff_slew_cm_s;
-    float target=fabsf(route_turn_target_rad(p));
-    p->arc_along_cm=(px-Kx)*ox+(py-Ky)*oy;
-    p->arc_across_cm=(px-Kx)*ux+(py-Ky)*uy;
-    float out_heading=atan2f(oy,ox)+(float)M_PI*.5f;
+    float out_heading=h0+dir*target;
     p->arc_heading_err_rad=wrap_rad(h-out_heading);
     if(dt>0.0f) {
         float raw=wrap_rad(h-p->arc_last_heading)/dt;
@@ -1165,13 +1303,11 @@ static void corner_arc_update(RoutePlanner *p,float h,float px,float py,float dt
     }
     p->arc_last_heading=h;
     p->arc_exit_lead_rad=p->arc_yaw_rate_rad_s*CORNER_ARC_EXIT_LEAD_S;
-    float predicted=wrap_rad(p->arc_heading_err_rad+p->arc_exit_lead_rad);
-    if(p->arc_active && fabsf(predicted)<=CORNER_ARC_EXIT_ANGLE_RAD &&
-       p->arc_along_cm>=R-CORNER_ARC_EXIT_ALONG_TOL_CM &&
-       fabsf(p->arc_across_cm)<=CORNER_ARC_EXIT_TOL_CM) {
+    if(p->arc_active &&
+       s_arc>=CORNER_ARC_MIN_PROGRESS_RATIO*R*target &&
+       arc_turn>=target-CORNER_ARC_EXIT_TOL_RAD) {
         p->corner_arc_complete=true;
     }
-    (void)target;
 }
 
 void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_t now,
@@ -1255,7 +1391,10 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
                 float ref_h=p->pose_cross_valid?p->pose_seg_heading_rad:p->line_exit_heading_rad;
                 bool dashed=route_scenario_dashed_row(&p->steps[p->index]);
                 if(adjacent && post_turn_sample_ok(p,o,h,ref_h,dashed)) {
-                    if(++p->post_turn_samples>=LINE_CONFIRM_SAMPLES) p->post_turn_slow=false;
+                    if(++p->post_turn_samples>=LINE_CONFIRM_SAMPLES) {
+                        p->post_turn_slow=false;
+                        p->arc_just_exited=false;
+                    }
                 } else {
                     p->post_turn_samples=0;
                 }
@@ -1396,6 +1535,11 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
             p->bar_hold_state=ROUTE_BAR_HOLD_NONE;
         p->search_pending=false;
         if(p->passing_junction) { begin_action(p,d,h,now);enter_clear(p,d,now);return; }
+        p->arc_confirm_valid=true;
+        p->arc_confirm_cm=d;
+        p->arc_confirm_heading_rad=h;
+        p->arc_confirm_x_cm=axle_x_cm;
+        p->arc_confirm_y_cm=axle_y_cm;
         /* 直行过口无强转风险，不设入口轮速门禁；转弯/STOP 仍先降速到位。 */
         if(route_current_action(p)!=STRAIGHT && !entry_speed_ready(p)) {
             p->state=ROUTE_BRAKING;p->phase_ms=now;p->entry_cm=d;p->entry_heading=h;return;
@@ -1459,13 +1603,13 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
      * look-ahead bar a few cm after the pivot, so the grey-only contract would
      * time out.  When the axle has reached the pivot angle at the known corner,
      * hand the next row over immediately. */
-    bool arc_row=p->pose_mode && action!=STRAIGHT && !p->passing_junction &&
+    bool arc_row=action!=STRAIGHT && !p->passing_junction &&
         route_uses_corner_arc(p);
-    if(arc_row && p->state==ROUTE_EXECUTING) {
+    if(arc_row && p->state==ROUTE_EXECUTING && !p->turn_exit_search) {
         float arc_dt=(float)(uint32_t)(now-p->last_arc_ms)/1000.0f;
         if(arc_dt<0.001f) arc_dt=0.001f;
         if(arc_dt>0.020f) arc_dt=0.020f;
-        corner_arc_update(p,h,axle_x_cm,axle_y_cm,arc_dt);
+        corner_arc_update(p,d,h,axle_x_cm,axle_y_cm,arc_dt);
         p->last_arc_ms=now;
     }
     /* Completion is a one-shot EXECUTING transition. Re-entering here from
@@ -1474,11 +1618,13 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
     if(p->state==ROUTE_EXECUTING && p->pose_mode && action!=STRAIGHT &&
        !p->passing_junction && !p->turn_exit_search) {
         if(arc_row) {
-            /* 滚动转弯按自己的切线交出，不用“轴距角点 14 cm”的枢轴交接
-             * （那个会提前 ~7° 接管）；且只在 EXECUTING 内，否则会每帧重置 CLEARING 计时。 */
-            if(p->state==ROUTE_EXECUTING && p->corner_arc_complete) {
-                p->line_exit_confirmed=true;p->line_exit_heading_rad=h;
+            /* 滚动转弯通过陀螺仪计算转角达到设定角后进入 CLEARING，
+             * 在 CLEARING/FOLLOW 确认巡线居中与航向对准后再放行加速。 */
+            if(p->corner_arc_complete) {
+                p->line_exit_confirmed=true;
+                p->line_exit_heading_rad=p->arc_base_heading_rad+route_turn_target_rad(p);
                 p->arc_just_exited=true;
+                p->arc_exit_speed_cm_s=fminf(s.turn_speed,WHEEL_TARGET_MAX_CM_S);
                 enter_clear(p,d,now);return;
             }
         } else if(route_entering_dashed_row(p)) {
@@ -1493,8 +1639,8 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
                 enter_clear(p,d,now);return;
             }
         } else {
-            float gap=hypotf(axle_x_cm-p->waypoint_x_cm[p->index],
-                             axle_y_cm-p->waypoint_y_cm[p->index]);
+            float gap=fast_hypot(axle_x_cm-p->waypoint_x_cm[p->index],
+                                 axle_y_cm-p->waypoint_y_cm[p->index]);
             /* 2026-11-09 现场：这个“轴距角点 14 cm + 差 0.12 rad 就交棒”的提前退出
              * 只对普通直角（LEFT/RIGHT/±90° CUSTOM）成立：直角枢轴在角点附近原地
              * 旋转，残余 ~7° 由离口后的位置 PID 吃掉。非 90° 自定义角没有这条补偿，
@@ -1556,7 +1702,7 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
             return;
         }
         bool narrow=route_is_narrow_line(o);
-        bool ordinary_rewind=ordinary_right_angle(s);
+        bool ordinary_rewind=pivot_right_angle;
         if(!p->turn_rewind_active && ordinary_rewind) {
             if(!narrow && turn>=target-0.03f && adjacent) {
                 if(!p->turn_rewind_pending) {p->turn_rewind_pending=true;p->turn_rewind_ms=now;}
@@ -1565,7 +1711,7 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
         }
         /* Ordinary turns keep their angle/exit contract through gray loss.
          * Only the action bound aborts to RECOVERING; HEXAGON is separate. */
-        if(component_recovery(p,o,d,h,now,adjacent,!narrow && p->capture_line_seen &&
+        if(!arc_row && component_recovery(p,o,d,h,now,adjacent,!narrow && p->capture_line_seen &&
            turn>=target*(1.0f-JUNCTION_EXIT_ANGLE_MARGIN_RATIO))) return;
         /* 30–40 cm 短段：前探头在转弯途中就会越过下一个节点。这里只记录
          * “转过 45° 之后”出现的带中心支路证据，作为下一段相邻交接的种子，
@@ -1587,10 +1733,10 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
             }
             p->capture_line_seen=true;
         } else p->capture_line_samples=0;
-        if(turn>=target) p->corner_arc_complete=true;
         /* 普通转弯找到连续居中窄出口即继续巡线；非90°自定义角保留角度门禁。
          * ±90° CUSTOM_TURN 与 LEFT/RIGHT 几何相同，捕到出口线后必须停止
-         * 继续强转并交回位置 PID，否则会越过出口线、丢线。 */
+         * 继续强转并交回位置 PID，否则会越过出口线、丢线。
+         * 圆弧行须先由陀螺仪计算达到设定角（corner_arc_complete）再确认出口。 */
         bool ordinary_exit=s.action!=CUSTOM_TURN ||
             fabsf(fabsf(route_turn_target_rad(p))-JUNCTION_TURN_TARGET_RAD)<0.0001f;
         bool angle_full=turn>=target;
@@ -1604,11 +1750,18 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
             p->exit_candidate_pending=true;p->exit_candidate_ms=now;p->exit_candidate_cm=d;
         }
         if(exit && p->exit_count<LINE_CONFIRM_SAMPLES) ++p->exit_count;
-        if(p->exit_count>=LINE_CONFIRM_SAMPLES &&
+        if((!arc_row || p->corner_arc_complete) &&
+           p->exit_count>=LINE_CONFIRM_SAMPLES &&
            (line_ready || angle_full || ((uint32_t)(now-p->exit_candidate_ms)>=2U*JUNCTION_EXIT_CONFIRM_MS &&
                            d-p->exit_candidate_cm>=2.0f*JUNCTION_EXIT_CONFIRM_CM))) {
             p->line_confirmed_exit_used=line_ready && !angle_full;
-            p->line_exit_confirmed=true;p->line_exit_heading_rad=h;enter_clear(p,d,now);
+            p->line_exit_confirmed=true;
+            p->line_exit_heading_rad=arc_row?(p->arc_base_heading_rad+route_turn_target_rad(p)):h;
+            if(arc_row) {
+                p->arc_just_exited=true;
+                p->arc_exit_speed_cm_s=fminf(s.turn_speed,WHEEL_TARGET_MAX_CM_S);
+            }
+            enter_clear(p,d,now);
         }
         return;
     }
@@ -1674,12 +1827,13 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
     }
     if(p->post_turn_slow && !p->passing_junction && route_current_action(p)!=STRAIGHT) {
         size_t next_idx=p->lap_boundary?0U:p->index+1U;
-        float ref_h=(s.action==HEXAGON)?p->line_exit_heading_rad:(p->entry_heading+route_turn_target_rad(p));
+        float ref_h=(s.action==HEXAGON || route_uses_corner_arc(p))
+            ? p->line_exit_heading_rad : (p->entry_heading+route_turn_target_rad(p));
         if(p->pose_valid && next_idx<p->count && p->steps[next_idx].segment_length_cm>0.0f) {
             float px=next_idx>0U?p->waypoint_x_cm[next_idx-1U]:p->start_x_cm;
             float py=next_idx>0U?p->waypoint_y_cm[next_idx-1U]:p->start_y_cm;
             float dx=p->waypoint_x_cm[next_idx]-px,dy=p->waypoint_y_cm[next_idx]-py;
-            if(hypotf(dx,dy)>1e-3f) ref_h=atan2f(dy,dx)-p->start_heading_rad;
+            if(fast_hypot(dx,dy)>1e-3f) ref_h=atan2f(dy,dx)-p->start_heading_rad;
         }
         bool next_dashed=next_idx<p->count && route_scenario_dashed_row(&p->steps[next_idx]);
         if(adjacent && post_turn_sample_ok(p,o,h,ref_h,next_dashed)) {
