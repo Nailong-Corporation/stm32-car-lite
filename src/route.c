@@ -605,9 +605,15 @@ static void enter_clear(RoutePlanner *p,float d,uint32_t now)
     if(p->short_link_tracking && !p->passing_junction && p->line_exit_confirmed &&
        p->index+1<p->count && p->steps[p->index+1].short_link_cm>0) {
         /* Pose completion also sets line_exit_confirmed without grey evidence.
-         * An explicit link must first pass the existing bounded real-exit search;
-         * both grey exit paths supply LINE_CONFIRM_SAMPLES before entering here. */
-        if(p->exit_count<LINE_CONFIRM_SAMPLES) {
+         * An explicit link normally requires real-exit search first, EXCEPT when
+         * the 24 cm forward sensor bar is already physically at or past the far
+         * end of a 30 cm dead-end short link (e.g. (345,220)->(375,220)) where
+         * no tape exists beyond the corner. */
+        bool sensor_past_link=p->pose_mode &&
+            p->short_link_forward_cm+GRAY_FORWARD_OFFSET_CM>=
+            p->steps[p->index+1].short_link_cm-1.0f;
+        bool blind_short_link=p->exit_count<LINE_CONFIRM_SAMPLES && sensor_past_link;
+        if(p->exit_count<LINE_CONFIRM_SAMPLES && !blind_short_link) {
             begin_turn_exit_search(p,d,now);return;
         }
         if(fabsf(wrap_rad(p->line_exit_heading_rad-p->short_link_heading))>SHORT_LINK_MAX_HEADING_RAD) {
@@ -626,15 +632,22 @@ static void enter_clear(RoutePlanner *p,float d,uint32_t now)
                 early=SHORT_LINK_TURN_EARLY_CM;
             p->short_link_pivot_lead_cm=fmaxf(WHEEL_TRACK_CM*.5f-early,
                                               fabsf(p->short_link_lateral_cm));
+            if(blind_short_link) {
+                p->short_link_pivot_lead_cm=fminf(p->short_link_pivot_lead_cm,
+                                                  SHORT_LINK_MAX_LATERAL_CM);
+            }
+            float link_rem=p->steps[p->index+1].short_link_cm-
+                p->short_link_pivot_lead_cm-p->short_link_forward_cm;
             if(p->short_link_pivot_lead_cm>SHORT_LINK_MAX_LATERAL_CM ||
-               p->steps[p->index+1].short_link_cm-p->short_link_pivot_lead_cm-p->short_link_forward_cm<1.0f) {
+               (!blind_short_link && link_rem<1.0f)) {
                 p->short_link_tracking=false;fail(p,ROUTE_FAILURE_EXIT_RECAPTURE);return;
             }
             ++p->index;p->junctions_seen=0;
             p->origin_cm=p->final_segment_origin_cm=d;p->segment_ms=now;
             begin_action(p,d,p->short_link_heading,now);
             p->short_link_active=true;
-            float remaining=p->steps[p->index].short_link_cm-p->short_link_pivot_lead_cm-p->short_link_forward_cm;
+            if(blind_short_link) p->short_link_lateral_cm=0.0f;
+            float remaining=fmaxf(0.0f,link_rem);
             p->turn_approach_origin_cm=d-(row_pivot_approach_cm(p)-remaining);
             return;
         }
@@ -1604,6 +1617,13 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
         }
         bool pivot_right_angle=right_angle_step(s) && !route_uses_corner_arc(p);
         if(p->pose_mode && !p->passing_junction && pivot_right_angle && turn>=target) {
+            if(p->short_link_tracking && p->index+1<p->count &&
+               p->steps[p->index+1].short_link_cm>0.0f &&
+               p->short_link_forward_cm+GRAY_FORWARD_OFFSET_CM>=
+               p->steps[p->index+1].short_link_cm-1.0f) {
+                p->line_exit_confirmed=true;p->line_exit_heading_rad=h;
+                enter_clear(p,d,now);return;
+            }
             begin_turn_exit_search(p,d,now);return;
         }
         if(action==STRAIGHT) {
