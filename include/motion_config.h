@@ -450,7 +450,7 @@
  * 退出不再提前预测交棒，统一由陀螺仪计算转角达到设定角后进入 CLEARING，
  * 确认巡线居中与航向对齐后再由 post_turn_aligning 放行快速加速。 */
 #ifndef CORNER_ARC_RADIUS_CM
-#define CORNER_ARC_RADIUS_CM        13.0f
+#define CORNER_ARC_RADIUS_CM        14.0f
 #endif
 #ifndef CORNER_ARC_SPEED_CM_S
 /* 2026-11-08 原型遗留初值（保留同名常量供仿真/夹具对照）；
@@ -478,10 +478,10 @@
 #define CORNER_ARC_ENTER_TOL_CM     2.0f
 #endif
 #ifndef CORNER_ARC_ENTRY_LEAD_S
-#define CORNER_ARC_ENTRY_LEAD_S     0.090f /* 按轴速前瞻补偿电机入弧滞后，实际入弧门限 = max(TOL, v*LEAD)。 */
+#define CORNER_ARC_ENTRY_LEAD_S     0.080f /* 按轴速前瞻补偿电机入弧滞后，实际入弧门限 = max(TOL, v*LEAD)。 */
 #endif
 #ifndef CORNER_ARC_CONFIRM_LAG_CM
-#define CORNER_ARC_CONFIRM_LAG_CM   1.5f /* 路口确认滞后补偿：确认帧通常已在胶带中心后约 1.5 cm，扣除此量防角点整体后移。 */
+#define CORNER_ARC_CONFIRM_LAG_CM   1.5f /* 路口确认滞后补偿：确认帧通常在胶带中心后约 1.5 cm，并结合 INS waypoint 防角点后移。 */
 #endif
 #ifndef CORNER_ARC_MIN_LEG_MARGIN_CM
 #define CORNER_ARC_MIN_LEG_MARGIN_CM 4.0f

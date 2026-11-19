@@ -513,8 +513,21 @@ static void begin_action(RoutePlanner *p,float d,float h,uint32_t now)
             float ay=have_confirm && isfinite(confirm_y) ? confirm_y : p->pose_axle_y_cm;
             if(isfinite(ax) && isfinite(ay)) {
                 float wh0=hbase+p->start_heading_rad;
-                p->arc_anchor_x_cm=ax+corner_lead_cm*cosf(wh0);
-                p->arc_anchor_y_cm=ay+corner_lead_cm*sinf(wh0);
+                float ux=cosf(wh0), uy=sinf(wh0);
+                /* 结合惯导 waypoint 校正角点前伸距：若 INS waypoint 与本地确认点一致（偏差 <= 5 cm），
+                 * 不允许角点 K 超出 INS waypoint，消除确认滞后导致的整体外冲。 */
+                if(p->index<p->count) {
+                    float wp_ahead=(p->waypoint_x_cm[p->index]-ax)*ux+
+                                   (p->waypoint_y_cm[p->index]-ay)*uy;
+                    if(wp_ahead>=CORNER_ARC_RADIUS_CM+2.0f &&
+                       fabsf(wp_ahead-corner_lead_cm)<=5.0f &&
+                       wp_ahead<corner_lead_cm) {
+                        corner_lead_cm=wp_ahead;
+                        p->arc_corner_cm=base_confirm_cm+corner_lead_cm;
+                    }
+                }
+                p->arc_anchor_x_cm=ax+corner_lead_cm*ux;
+                p->arc_anchor_y_cm=ay+corner_lead_cm*uy;
                 p->arc_anchor_valid=true;
             }
         }
@@ -1209,7 +1222,11 @@ static void corner_arc_update(RoutePlanner *p,float d,float h,float px,float py,
         p->arc_radius_err_cm=fast_hypot(rx,ry)-R;
         float dphi=wrap_rad(alpha-alpha_in)*dir;
         if(dphi<-0.5f && p->arc_progress_rad>0.5f*target) dphi+=2.0f*(float)M_PI;
-        p->arc_progress_rad=dphi<0.0f?0.0f:(dphi>target?target:dphi);
+        float phi_geom=dphi<0.0f?0.0f:(dphi>target?target:dphi);
+        /* 提前入弧阶段（dphi < 0，车轴尚在切点 E 之前）按已走弧长推进参考角，
+         * 避免 arc_progress_rad 被钳死在 0 而用航向 P 项反抗入弯。 */
+        float phi_s=p->arc_active?fminf(target,s_arc/R):0.0f;
+        p->arc_progress_rad=(dphi<0.0f && p->arc_active)?phi_s:phi_geom;
         float out_w=wh0+dir*target;
         float ox=cosf(out_w), oy=sinf(out_w);
         p->arc_along_cm=(px-Kx)*ox+(py-Ky)*oy;
@@ -1228,10 +1245,14 @@ static void corner_arc_update(RoutePlanner *p,float d,float h,float px,float py,
     float rem_rad=fmaxf(0.0f,target-fmaxf(p->arc_progress_rad,arc_turn));
     float radial_trim=0.0f;
     if(use_2d && p->arc_active) {
+        float out_err=-dir*p->arc_across_cm;
+        float rad_cmd=CORNER_ARC_RADIAL_KP*p->arc_radius_err_cm;
+        if(p->arc_progress_rad>=0.45f*target && out_err>0.0f)
+            rad_cmd=fmaxf(rad_cmd,0.16f*out_err);
         radial_trim=fmaxf(-CORNER_ARC_RADIAL_MAX_RAD,
-            fminf(CORNER_ARC_RADIAL_MAX_RAD,CORNER_ARC_RADIAL_KP*p->arc_radius_err_cm));
-        /* 明显外偏（arc_radius_err_cm > 2.0 cm）时在收尾段保留向内收敛修偏，避免平行偏出线外。 */
-        if(rem_rad<settle_rad && p->arc_radius_err_cm<=2.0f)
+            fminf(CORNER_ARC_RADIAL_MAX_RAD,rad_cmd));
+        /* 外偏（arc_radius_err_cm > 1.5 cm 或 out_err > 1.0 cm）时在收尾段保留向内收敛修偏，避免平行偏出线外。 */
+        if(rem_rad<settle_rad && p->arc_radius_err_cm<=1.5f && out_err<=1.0f)
             radial_trim*=rem_rad/settle_rad;
     }
     p->arc_desired_heading_rad=p->arc_active

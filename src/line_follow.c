@@ -1279,8 +1279,8 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             float v_nom=fminf(step.turn_speed,WHEEL_TARGET_MAX_CM_S);
             float axle=v_nom;
             if(f->route.arc_active && f->route.arc_radius_err_cm>0.5f) {
-                axle=fmaxf(0.60f*v_nom,
-                           v_nom/(1.0f+0.10f*(f->route.arc_radius_err_cm-0.5f)));
+                axle=fmaxf(0.55f*v_nom,
+                           v_nom/(1.0f+0.12f*(f->route.arc_radius_err_cm-0.5f)));
             }
             float yaw_scale=(ODOMETRY_HEADING_SCALE>0.1f)
                 ? ODOMETRY_HEADING_SCALE : 1.0f;
