@@ -522,7 +522,10 @@ static void begin_action(RoutePlanner *p,float d,float h,uint32_t now)
     reset_evidence(p,now);
     if(uses_arc) {
         float hbase=p->entry_heading;
-        if(p->pose_cross_valid && fabsf(wrap_rad(p->pose_seg_heading_rad-p->entry_heading))<=0.20f)
+        /* 仅当入弯实测航向已接近计划轴（<= POST_TURN_ALIGNED_HEADING_RAD ≈ 2.86°）时才吸附，
+         * 避免 2026-11-19 DAP 现场（入弯偏差 -10.8°）被吸附后入弧前反向打舵且少转 11.5° 提前退出。 */
+        if(p->pose_cross_valid &&
+           fabsf(wrap_rad(p->pose_seg_heading_rad-p->entry_heading))<=POST_TURN_ALIGNED_HEADING_RAD)
             hbase=p->entry_heading+wrap_rad(p->pose_seg_heading_rad-p->entry_heading);
         float extra_lead=fmaxf(0.0f,p->steps[p->index].turn_approach_cm-9.0f);
         float corner_lead_cm=fmaxf(CORNER_ARC_RADIUS_CM+4.0f,
@@ -1303,9 +1306,11 @@ static void corner_arc_update(RoutePlanner *p,float d,float h,float px,float py,
     }
     p->arc_last_heading=h;
     p->arc_exit_lead_rad=p->arc_yaw_rate_rad_s*CORNER_ARC_EXIT_LEAD_S;
+    float actual_turn=(h-p->entry_heading)*dir;
     if(p->arc_active &&
        s_arc>=CORNER_ARC_MIN_PROGRESS_RATIO*R*target &&
-       arc_turn>=target-CORNER_ARC_EXIT_TOL_RAD) {
+       arc_turn>=target-CORNER_ARC_EXIT_TOL_RAD &&
+       actual_turn>=target-POST_TURN_ALIGNED_HEADING_RAD-CORNER_ARC_EXIT_TOL_RAD) {
         p->corner_arc_complete=true;
     }
 }

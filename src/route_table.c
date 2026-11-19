@@ -84,7 +84,7 @@ const RouteStep route[] = {
     // 右下角
     { 2, 50.0f, CUSTOM_TURN,  160,   -90.0f,true,  105.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 8: x375 北上至 (375,110)，过 R12；几何 110 - 5 = 105 cm */
     { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   25.0f, 30.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 9: y110 西至 Q13(345,110)；几何 30 - 5 = 25 cm */
-    { 1, 50.0f, HEXAGON    ,  120,   360.0f,false,   50.0f, 0.0f, HEXAGON_ARC_APPROACH_CM}, /* 10: HEXAGON：x345 南下至 V0(345,165) 按 R=32.5 cm 顺时针惯导匀速圆弧一周回 V0；几何 55 - 5 = 50 cm */
+    { 1, 50.0f, HEXAGON    ,  120,   360.0f,false,   50.0f, 0.0f, HEXAGON_ARC_APPROACH_CM}, /* 10: HEXAGON：第 2 列 turn_speed(50) 控制入环与 R=32.5 cm 绕环圆弧速度，第 4 列 cruise_speed 仅用于入环前直行；几何 55 - 5 = 50 cm */
     { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,  40.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM + 5.0f}, /* 11: x345 南下至 (345,220)；实车标定 40 cm + 19 cm 直行接近，接显式短连接 12 */
     { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,  25.0f, 30.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 12: 底边东至 (375,220)，显式 30 cm 短连接写死左转北上（转弯后探头可能已过角点）；几何 30 - 5 = 25 cm */
     { 5, 28.0f, CUSTOM_TURN, 160,   -90.0f,false,  215.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 13: x375 北上至 (375,0)，过 R12/R15/y110/y50；几何 220 - 5 = 215 cm */
@@ -98,7 +98,7 @@ const RouteStep route[] = {
     { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 21: x165 南下至 (165,80)；几何 40 - 5 = 35 cm */
     { 2, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   75.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 22: y80 东至 (245,80)，过 R24；几何 80 - 5 = 75 cm */
     { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 23: x245 北上至 (245,40)；几何 40 - 5 = 35 cm */
-    { 4, 50.0f, CUSTOM_TURN, 160,   -90.0f,true,  125.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 24: y40 西至 (95,40)，过 R25/x165/R23；实车标定 135 cm（原 145 cm 因前弯出弯已西移，2026-11-15 DAP 在 142.88 cm 处触发被判 passing_junction） */
+    { 4, 50.0f, CUSTOM_TURN, 160,   -90.0f,true,  120.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 24: y40 西至 (95,40)，过 R25/x165/R23；实车标定 135 cm（原 145 cm 因前弯出弯已西移，2026-11-15 DAP 在 142.88 cm 处触发被判 passing_junction） */
     { 1, 50.0f, CUSTOM_TURN,  80,    90.0f,true,   85.0f, 0.0f, TURN_Q4_STRAIGHT_CM}, /* 25: x95 南下至 Q4(95,140)；几何 100 - 5 = 95 cm；与方案 4/9 共用起转距离 */
     { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 26: y140 西至 (55,140)，左转进入虚线；几何 40 - 5 = 35 cm */
     { 2, 50.0f, CUSTOM_TURN, 100,    90.0f,false,   65.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 27: x55 虚线仅南下至 (55,220)，过 R26；实车门禁校准 65 cm（几何 80 - 5 = 75） */

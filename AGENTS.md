@@ -108,22 +108,22 @@
 
 | 量 | 值（源码 `include/motion_config.h`） |
 |---|---|
-| `segment_length_cm ≤ ROUTE_LONG_SEGMENT_CM`(100) | `ROUTE_SHORT_SPEED_CM_S = 60` |
-| 长段 | 表内 `cruise_speed`（方案 1/4/8/9 中 `junction_count >= ROUTE_FAST_STRAIGHT_MIN_JUNCTIONS(3)` 行统一 `160`，`<3` 行保持 `80/120`） |
+| `segment_length_cm ≤ ROUTE_LONG_SEGMENT_CM`(70) | `ROUTE_SHORT_SPEED_CM_S = 60` |
+| 长段 | 表内 `cruise_speed`（> 70 cm 及虚线行均直接按表内 `cruise_speed`） |
 | 弯前包络 | `base ≤ sqrt(v_entry² + 2·a_safe·d)`，末 `BRAKING_ENVELOPE_MARGIN_CM = 4` 硬压到入口速度 |
 | `a_safe` | `BRAKING_SAFE_DECEL_CM_S2 = 115`（9 组滑行标定取 0.8×min） |
-| 弯前撤前馈减速 | `>=3` 口行或 `corner_arc_enabled` 行包络生效且 `fast_measured + BRAKING_DECEL_ENGAGE_LEAD_CM_S(4) >= envelope_cap`（及圆弧收尾 `in_settle` / 刚出弯超速段）时激活 `decel_engaged`：`speed_control_update_decel()` 在 `overspeed <= 0` 保持 100% 稳态前馈，在 `overspeed ∈ [0, max(3.0, 0.04·common_t)]` 连续线性撤除共模巡航前馈（保留 `diff > BRAKING_DECEL_STEER_MIN_CM_S(1.2)` 外轮差速前馈），并仅在 `overspeed > BRAKING_DECEL_INTEGRAL_CLEAR_CM_S(1.5)` 时清正向速度积分 |
-| 入口速度上限 / 转弯外轮 / 角点横线保持 / 滚动与环岛圆弧轴速 | 表内 `turn_speed`（≤ `WHEEL_TARGET_MAX_CM_S`，已解除 28 cm/s 钳制，本轮未改动各行 `turn_speed`）；实测轮速超限 → `ROUTE_BRAKING`（双轮 0） |
+| 弯前撤前馈减速 | 所有 `segment_length_cm > 0 && action != STOP` 行包络生效且 `fast_measured + BRAKING_DECEL_ENGAGE_LEAD_CM_S(4) >= envelope_cap`（及圆弧收尾 `in_settle` / 刚出弯超速段）时激活 `decel_engaged`：`speed_control_update_decel()` 在 `overspeed <= 0` 保持 100% 稳态前馈，在 `overspeed ∈ [0, max(3.0, 0.04·common_t)]` 连续线性撤除共模巡航前馈（保留 `diff > BRAKING_DECEL_STEER_MIN_CM_S(1.2)` 外轮差速前馈），并仅在 `overspeed > BRAKING_DECEL_INTEGRAL_CLEAR_CM_S(1.5)` 时清正向速度积分 |
+| 入口速度上限 / 转弯外轮 / 角点横线保持 / 滚动与环岛圆弧轴速 | 表内 `turn_speed`（≤ `WHEEL_TARGET_MAX_CM_S`，已解除 28 cm/s 钳制）；实测轮速超限 → `ROUTE_BRAKING`（双轮 0） |
 | 入口 BRAKING 界限 | `2000 ms` / `24 cm` / 航向变化超限 → 转 `RECOVERING`（**不是**无线起转） |
-| 出弯 CLEARING 与提速 | 非圆弧 `min(turn_speed, JUNCTION_EXIT_SPEED_CM_S = 20)`；滚动圆弧保持 `arc_exit_speed_cm_s`（`turn_speed`）。圆弧与非圆弧转弯离口后均须通过 `post_turn_slow`/`post_turn_aligning` 门禁（连续 3 帧窄线居中 `\|position\|<=1.5`、陀螺仪航向对齐 `<=0.05 rad`、角速度 `<=0.40 rad/s`）：稳定前按 `POST_TURN_SLOW_ACCEL_CM_S2(50)` 缓升，达标后切 `TURN_EXIT_ACCEL_CM_S2(400)` 快速提速 |
+| 出弯 CLEARING 与提速 | 非圆弧 `min(turn_speed, JUNCTION_EXIT_SPEED_CM_S = 20)`；滚动圆弧保持 `arc_exit_speed_cm_s`（`turn_speed`）。圆弧与非圆弧转弯离口后均须严格通过 `post_turn_slow`/`post_turn_aligning` 门禁（连续 3 帧窄线居中 `\|position\|<=1.5`、陀螺仪航向严格对齐 `<=0.05 rad`、角速度 `<=0.40 rad/s`）：未达标前按 `POST_TURN_SLOW_ACCEL_CM_S2(50)` 缓升并封顶 `60 cm/s`，严格达标后切 `TURN_EXIT_ACCEL_CM_S2(600)` 快速提速 |
 | 通过型节点 | `<3` 口行 `COMPONENT_RECOVERY_SPEED_CM_S = 60`；`>=3` 口行不降速、不重置 `braking_slew`、非目标过口 `enter_clear` 不置 `post_turn_slow` |
 | 满速 / 前馈 | `VEHICLE_MAX_SPEED_CM_S = 190`，`SPEED_FEEDFORWARD = 255/190` |
 | 单轮天花板 | `WHEEL_TARGET_MAX_CM_S = 500`（表值不得超过） |
 
 - 目标不是实测。降目标不等于已降速；堵转/反向/速度 PID 保护照旧。
-- `junction_count < 3`（1 或 2）的行**完全保持原样**（表内速度与遇元件/路口/横杠降速恢复均不变）。
+- `junction_count < 3`（1 或 2）的行过元件/路口/横杠的降速与恢复保持原样。
 - `TURN_APPROACH_SLOWDOWN_ENABLED=1` 时短段转弯从 START 起就限到入口上限；通过型节点**不再**用 16 cm/s 爬行。
-- `TRACKING_SPEED_LEAD_CM_S=10`：正常 TRACKING 时共同外轮目标最多领先较快实测轮 10 cm/s（抑制混速突变）。
+- `TRACKING_SPEED_LEAD_CM_S=30`、`TARGET_RISE_CM_S2=600`、`BRAKING_TARGET_JERK_CM_S3=6000`、`STARTUP_RAMP_TIME_S=0.5`：正常 TRACKING 时共同外轮目标最多领先较快实测轮 30 cm/s，在保留差速纠偏的同时放开直线加速推力。
 - 反向制动默认关闭（`MOTOR_REVERSE_BRAKE_ENABLED=0`、`BRAKING_REVERSE_HARDWARE_CONFIRMED=0`），
   `REVERSE_BRAKE_MIN_CRUISE_CM_S=200` 只对快速组生效。`motor_stop()` 是 STBY 待机，不是短刹；不要混称。
 

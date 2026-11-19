@@ -236,18 +236,22 @@ static float post_turn_expected_heading(const LineFollow *f, bool in_clearing)
     return f->post_turn_heading_rad;
 }
 
+static bool post_turn_line_centered(GrayObservation obs, bool dashed_row)
+{
+    return dashed_row ||
+        (route_is_narrow_line(obs) &&
+         obs.white_count <= JUNCTION_STRAIGHT_EXIT_MAX_WIDTH &&
+         !route_gray_shows_branch(obs) &&
+         fabsf(obs.position) <= POST_TURN_CENTER_LIMIT);
+}
+
 static bool post_turn_frame_aligned(const LineFollow *f, GrayObservation obs,
                                     float ref_heading, bool dashed_row)
 {
     bool heading_ok = fabsf(wrap_angle_rad(ref_heading - f->odometry.heading_rad)) <=
                           POST_TURN_ALIGNED_HEADING_RAD &&
                       fabsf(f->turn_yaw_rate_rad_s) <= POST_TURN_ALIGNED_YAW_RATE_RAD_S;
-    bool line_ok = dashed_row ||
-        (route_is_narrow_line(obs) &&
-         obs.white_count <= JUNCTION_STRAIGHT_EXIT_MAX_WIDTH &&
-         !route_gray_shows_branch(obs) &&
-         fabsf(obs.position) <= POST_TURN_CENTER_LIMIT);
-    return heading_ok && line_ok;
+    return heading_ok && post_turn_line_centered(obs, dashed_row);
 }
 #endif
 
@@ -1572,8 +1576,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                                          f->odometry.right_speed_cm_s));
     bool decel_engaged=arc_settle_decel ||
         (f->route.arc_just_exited && fast_measured>base_speed+2.0f) ||
-        ((planning_step.junction_count>=ROUTE_FAST_STRAIGHT_MIN_JUNCTIONS ||
-          planning_step.corner_arc_enabled) &&
+        (planning_step.segment_length_cm>0.0f && planning_step.action!=STOP &&
          (f->route.state==ROUTE_FOLLOW || f->route.state==ROUTE_CANDIDATE ||
           (f->route.state==ROUTE_CLEARING && f->route.passing_junction)) &&
          envelope_cap<raw_cruise_speed-0.5f &&

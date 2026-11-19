@@ -176,13 +176,13 @@ static void test_case1_centered_and_aligned_fast_accel(void)
     float prev_outer = fmaxf(r.car.left_target_cm_s, r.car.right_target_cm_s);
     CHECK(prev_outer > 20.5f); /* First ROUTE_FOLLOW frame already stepped up at 400 cm/s^2 */
 
-    /* Feed fast measured wheel speed (120 cm/s) for 20 frames (100 ms):
-     * 400 cm/s^2 * 0.10 s = +40 cm/s ramp! */
+    /* Feed fast measured wheel speed (140 cm/s) for 20 frames (100 ms):
+     * TURN_EXIT_ACCEL_CM_S2 * 0.10 s ramp! */
     for (unsigned i = 0; i < 20U; ++i) {
-        rig_feed_straight(&r, 0x18U, 120.0f);
+        rig_feed_straight(&r, 0x18U, 140.0f);
     }
     float after_outer = fmaxf(r.car.left_target_cm_s, r.car.right_target_cm_s);
-    NEAR(after_outer - prev_outer, 40.0f, 1.0f);
+    NEAR(after_outer - prev_outer, 20.0f * 0.005f * TURN_EXIT_ACCEL_CM_S2, 1.5f);
     printf("PASS %s (invert=%d imu=%d pose=%d): delta_100ms=%.2f cm/s\n",
            case_name, GRAY_INVERT_ENABLED, MPU6050_ENABLED, POSE_NAV_ENABLED,
            (double)(after_outer - prev_outer));
@@ -238,10 +238,10 @@ static void test_case2_off_center_slow_then_fast(void)
     CHECK(r.car.exit_accelerating);
     float before_fast = fmaxf(r.car.left_target_cm_s, r.car.right_target_cm_s);
     for (unsigned i = 0; i < 20U; ++i) {
-        rig_feed_straight(&r, 0x18U, 140.0f);
+        rig_feed_straight(&r, 0x18U, 160.0f);
     }
     float after_fast = fmaxf(r.car.left_target_cm_s, r.car.right_target_cm_s);
-    NEAR(after_fast - before_fast, 40.0f, 1.0f);
+    NEAR(after_fast - before_fast, 20.0f * 0.005f * TURN_EXIT_ACCEL_CM_S2, 1.5f);
     printf("PASS %s (invert=%d imu=%d pose=%d): slow_delta=%.2f fast_delta=%.2f\n",
            case_name, GRAY_INVERT_ENABLED, MPU6050_ENABLED, POSE_NAV_ENABLED,
            (double)(slow_outer - start_outer), (double)(after_fast - before_fast));
@@ -683,6 +683,48 @@ static void test_case7_closed_loop_r23_outer_edge_grazing(void)
            (double)axle_lat, (double)err_h);
 }
 
+static void test_case8_heading_bias_blocks_accel_until_strict_align(void)
+{
+    case_name = "case8_strict_heading_blocks_accel";
+    SimRig r;
+    /* 0.08 rad (~4.6 deg) heading error (> POST_TURN_ALIGNED_HEADING_RAD = 0.05 rad):
+     * even with sustained centered narrow line, acceleration MUST stay gated
+     * until heading strictly enters <= POST_TURN_ALIGNED_HEADING_RAD. */
+    drive_to_turn_clearing(&r, 0.08f, 0x0cU);
+    for (unsigned i = 0; i < 60U && r.car.route.index == 0U; ++i) {
+        rig_feed_straight(&r, 0x0cU, 20.0f);
+    }
+    CHECK(r.car.route.index == 1U && r.car.route.state == ROUTE_FOLLOW);
+    CHECK(r.car.post_turn_aligning);
+
+    for (unsigned i = 0; i < 60U; ++i) {
+        rig_feed_straight(&r, 0x18U, 60.0f);
+        CHECK(r.car.post_turn_aligning);
+        CHECK(!r.car.exit_accelerating);
+        float peak = fmaxf(r.car.left_target_cm_s, r.car.right_target_cm_s);
+        CHECK(peak <= POST_TURN_UNALIGNED_SPEED_CM_S + 0.05f);
+    }
+
+    /* Once heading strictly converges within <= POST_TURN_ALIGNED_HEADING_RAD,
+     * post_turn_aligning unlocks and accelerates rapidly. */
+    for (unsigned i = 0; i < 30U && r.car.post_turn_aligning; ++i) {
+        float target_h = -0.5f * k_pi + 0.01f;
+        float dh = (target_h - r.heading_rad) * 0.25f;
+        rig_feed_motion(&r, 0x18U, 0.3f, 0.3f, dh);
+    }
+    CHECK(!r.car.post_turn_aligning);
+    CHECK(r.car.exit_accelerating);
+
+    for (unsigned i = 0; i < 30U; ++i) {
+        rig_feed_straight(&r, 0x18U, 150.0f);
+    }
+    float peak = fmaxf(r.car.left_target_cm_s, r.car.right_target_cm_s);
+    CHECK(peak > POST_TURN_UNALIGNED_SPEED_CM_S + 40.0f);
+    printf("PASS %s (invert=%d imu=%d pose=%d): peak=%.1f\n",
+           case_name, GRAY_INVERT_ENABLED, MPU6050_ENABLED, POSE_NAV_ENABLED,
+           (double)peak);
+}
+
 int main(void)
 {
     test_case1_centered_and_aligned_fast_accel();
@@ -691,6 +733,7 @@ int main(void)
     test_case3b_closed_loop_resistor_recovery();
     test_case4_multi_turn_no_stale_samples();
     test_case5_wrapped_heading_hexagon();
+    test_case8_heading_bias_blocks_accel_until_strict_align();
     test_case6_r23_multi_turn_wrap_and_pid_steering();
     test_case7_closed_loop_r23_outer_edge_grazing();
     printf("PASS post_turn_align_accel: invert=%d imu=%d pose=%d checks=%u\n",

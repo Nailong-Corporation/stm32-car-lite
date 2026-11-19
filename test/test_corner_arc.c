@@ -350,6 +350,57 @@ static void test_post_turn_stability_before_fast_accel(void)
     CHECK(max_fast_delta >= 0.8f * TURN_EXIT_ACCEL_CM_S2 * dt);
 }
 
+/* Regression for 2026-11-19 DAP field failure (Row 2 left -90 deg arc):
+ * When entry heading deviates by -0.188 rad (-10.8 deg) from pose_seg_heading_rad,
+ * corner arc must NOT snap arc_base_heading_rad to pose_seg_heading_rad (which
+ * steered opposite before entry and exited early at -78.5 deg). It must complete
+ * the full -90 deg turn relative to actual entry heading. */
+static void test_skewed_entry_must_not_exit_early(void)
+{
+    const RouteStep steps[] = {
+        {1U, 50.0f, CUSTOM_TURN, 160, -90.0f, true,  125.0f, 0.0f, 9.0f},
+        {1U, 50.0f, STOP,        160,   0.0f, false, 125.0f, 0.0f, 0.0f},
+    };
+    RoutePlanner p;
+    route_init(&p, steps, 2U, NULL, NULL);
+    route_start(&p, 0.0f, 0U);
+    p.pose_mode = true;
+    p.pose_valid = true;
+    p.measured_left_cm_s = 48.0f;
+    p.measured_right_cm_s = 48.0f;
+    const float skew = -0.188f;
+    float d = 100.0f;
+    uint32_t now = 1000U;
+    for (int i = 0; i < 6; ++i) {
+        d += 0.25f; now += 5U;
+        route_update_pose(&p, gray_classify(0x18U, true, 0.0f), d, skew, now, 0.0f, 110.0f - d);
+    }
+    for (int i = 0; i < 6 && p.state != ROUTE_EXECUTING; ++i) {
+        d += 0.25f; now += 5U;
+        route_update_pose(&p, gray_classify(0x1fU, true, 0.0f), d, skew, now, 0.0f, 110.0f - d);
+    }
+    CHECK(p.state == ROUTE_EXECUTING);
+    CHECK(fabsf(p.arc_base_heading_rad - skew) < 0.02f);
+
+    float h = skew;
+    for (int i = 0; i < 80; ++i) {
+        d += 0.35f; now += 5U;
+        if (p.arc_active && h > skew - 1.37f) h -= 0.03f;
+        route_update_pose(&p, gray_classify(0x00U, false, 0.0f), d, h, now, 0.0f, 110.0f - d);
+    }
+    CHECK(p.arc_active);
+    CHECK(!p.corner_arc_complete);
+    CHECK(p.state == ROUTE_EXECUTING);
+
+    for (int i = 0; i < 40 && p.state == ROUTE_EXECUTING; ++i) {
+        d += 0.30f; now += 5U;
+        if (h > skew - (float)M_PI_2) h -= 0.02f;
+        route_update_pose(&p, gray_classify(0x00U, false, 0.0f), d, h, now, 0.0f, 110.0f - d);
+    }
+    CHECK(p.state == ROUTE_CLEARING);
+    CHECK((skew - h) >= (float)M_PI_2 - CORNER_ARC_EXIT_TOL_RAD - 0.01f);
+}
+
 #if POSE_NAV_ENABLED
 typedef struct {
     const char *label;
@@ -507,6 +558,7 @@ int main(void)
     test_braking_coast_preserves_confirm_anchor();
     test_post_turn_stability_before_fast_accel();
 #if POSE_NAV_ENABLED
+    test_skewed_entry_must_not_exit_early();
     /* 1) Scheme 1 Row 0 -> Row 1 (30 cm) -> Row 2 (135 cm STOP) verifying
      *    pre-brake, inner wheel > 0, gyro 90 deg completion, and extra_out origin. */
     const RouteStep s_r01[] = {

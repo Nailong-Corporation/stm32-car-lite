@@ -127,7 +127,9 @@
 #define ROUTE_REPEAT_ACTION         LEFT
 
 /* 两种控制模式共用的启动包络；按实际 dt 累计，不阻塞传感器与停车保护。 */
-#define STARTUP_RAMP_TIME_S           1.0f /* 明确 START 后升至正常目标的时间，单位 s。 */
+#ifndef STARTUP_RAMP_TIME_S
+#define STARTUP_RAMP_TIME_S           0.5f /* 明确 START 后升至正常目标的时间，单位 s。 */
+#endif
 
 /* ==================== 二、普通 PWM 模式参数 ====================
  * 仅在开关为 0 时使用；以下指令采用 0～255 标尺，并受 MOTOR_PWM_LIMIT 限制。
@@ -301,11 +303,14 @@
     (MOTOR_REVERSE_BRAKE_ENABLED != 0 && MOTOR_REVERSE_BRAKE_ENABLED != 1)
 #error "Turn speed switches must be 0 or 1"
 #endif
-#define TURN_EXIT_ACCEL_CM_S2        400.0f /* 出口确认且线居中、实际航向对齐后的跨切段快速提速斜率。 */
+#ifndef TURN_EXIT_ACCEL_CM_S2
+#define TURN_EXIT_ACCEL_CM_S2        600.0f /* 出口确认且线居中、实际航向对齐后的跨切段快速提速斜率。 */
+#endif
 /* 出弯对准缓冲（2026-11-17）：转弯后若线未在灰度中央，或实际航向相对出弯方向仍有偏差
  * （例如压在空心电阻上、下横边被误判为窄线居中），先按 POST_TURN_SLOW_ACCEL_CM_S2 缓慢提速
- * 并封顶 POST_TURN_UNALIGNED_SPEED_CM_S；直至连续 LINE_CONFIRM_SAMPLES 帧同时满足窄线居中与
- * 实际航向达标后再按 TURN_EXIT_ACCEL_CM_S2 快速提速。出弯即同时达标则零延迟直接快速提速。 */
+ * 并封顶 POST_TURN_UNALIGNED_SPEED_CM_S；直至连续 LINE_CONFIRM_SAMPLES 帧严格同时满足
+ * 窄线居中与实际航向达标（<= POST_TURN_ALIGNED_HEADING_RAD）后再按 TURN_EXIT_ACCEL_CM_S2
+ * 快速提速。出弯即同时达标则零延迟直接快速提速。 */
 #ifndef POST_TURN_SLOW_ACCEL_CM_S2
 #define POST_TURN_SLOW_ACCEL_CM_S2       50.0f
 #endif
@@ -316,7 +321,7 @@
 #define POST_TURN_CENTER_LIMIT            1.5f
 #endif
 #ifndef POST_TURN_ALIGNED_HEADING_RAD
-#define POST_TURN_ALIGNED_HEADING_RAD     0.05f /* ~2.86°：防止 ~5° 偏航压电阻横边时误加速 */
+#define POST_TURN_ALIGNED_HEADING_RAD     0.05f /* ~2.86°：必须严格角度达标才允许加速 */
 #endif
 #ifndef POST_TURN_ALIGNED_YAW_RATE_RAD_S
 #define POST_TURN_ALIGNED_YAW_RATE_RAD_S  0.40f
@@ -325,15 +330,16 @@
 #define REVERSE_BRAKE_KP              4.0f /* 超速差映射到反向PWM，非倒车目标。 */
 #define REVERSE_BRAKE_MAX_PWM        60.0f /* 255标尺下的反向指令上限。 */
 
-/* 正常巡线外轮目标最多领先较快实测轮速 10 cm/s：两轮一起欠速时降低共同
- * 目标，保留灰度 PID 的半差，不再靠单独砍内轮来补偿。仍为待实车标定初值。 */
-#define TRACKING_SPEED_LEAD_CM_S     10.0f
-/* 恢复/切段加速斜率，单位 cm/s²。2026-11-09 由 160 提到 400（= TURN_EXIT_ACCEL，
- * 避免出弯切换时上升率跳变）：160 时 45→160 要 0.72 s / 74 cm，短段上大半条边都在
- * 加速。仍是**未上板标定**的软件包络值：真实驱动加速度没测过（仿真 plant 的
- * 500 cm/s² 也只是假设），请求高于物理能力只会让 PWM 饱和，不会失稳；台架实测
- * 若只有 ~250 cm/s²，回调到 300 即可（单常量）。 */
-#define TARGET_RISE_CM_S2           400.0f
+/* 正常巡线外轮目标最多领先较快实测轮速 30 cm/s：保留灰度 PID 半差的同时，
+ * 避免 30 ms 轮速滤波滞后与过小领先量把直道加速 PWM 压在半油门以下。 */
+#ifndef TRACKING_SPEED_LEAD_CM_S
+#define TRACKING_SPEED_LEAD_CM_S     30.0f
+#endif
+/* 恢复/切段加速斜率，单位 cm/s²。2026-11-19 由 400 提到 600（= TURN_EXIT_ACCEL），
+ * 配合 TRACKING_SPEED_LEAD_CM_S=30 让直线提速更激进，同时保持闭环抗扰稳定与弯前减速精度。 */
+#ifndef TARGET_RISE_CM_S2
+#define TARGET_RISE_CM_S2           600.0f
+#endif
 #define LINE_FOLLOW_SPEED_CM_S        50.0f /* 编码器仅巡线时的基础速度；路径模式改用表中 cruise_speed。 */
 
 /* ==================== 八、丢线、图形干扰与航向保持 ====================
@@ -597,7 +603,7 @@
 #define BRAKING_SAFE_DECEL_CM_S2 115.0f
 #endif
 #define BRAKING_DISTANCE_MARGIN_CM 2.0f
-#define BRAKING_TARGET_JERK_CM_S3 2000.0f /* 包络加速度爬升率；800 时从 0 爬到 400 要 0.5 s，把 TARGET_RISE 的收益吃掉一半。 */
+#define BRAKING_TARGET_JERK_CM_S3 6000.0f /* 包络加速度爬升率：0.1 s 内达 600 cm/s² 满斜率。 */
 /* 高速直行弯前减速前馈：实测滑行减速度（145~168 cm/s²）是在零正向驱动下标定的；
  * 当实测轮速贴近弯前减速包络（领先量 4 cm/s 覆盖 30 ms 轮速滤波滞后）时，
  * 在 overspeed ∈ [0, fade_band] 内连续线性撤除共模前馈，overspeed <= 0 时保持 100% 稳态前馈
@@ -653,11 +659,11 @@
 #define HEXAGON_ENTRY_LOST_CM           12.0f
 /* Once ring line is captured, use existing 400 ms/8 cm bounds plus one graphic recovery. */
 
-/* 2026-11-04: total-segment planning; table cruise applies only above 100 cm. */
+/* 2026-11-19: total-segment planning; table cruise applies above 70 cm (covers 85 cm rows). */
 #ifndef ROUTE_SHORT_SPEED_CM_S
 #define ROUTE_SHORT_SPEED_CM_S 60.0f
 #endif
-#define ROUTE_LONG_SEGMENT_CM 100.0f
+#define ROUTE_LONG_SEGMENT_CM 70.0f
 /* RECOVERING: sustained loss since last confirmed narrow line, not phase duration. */
 #define NAVIGATION_RECOVERY_MS 1200U
 #define NAVIGATION_RECOVERY_CM 12.0f
