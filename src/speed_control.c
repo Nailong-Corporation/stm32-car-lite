@@ -63,21 +63,34 @@ static SpeedFault wheel(Pid *pid, float target, float measured, float other_targ
     (void)reverse_brake;
 #endif
     if (decel_engaged) {
-        if (measured >= target && pid->integral > 0.0f) pid->integral = 0.0f;
         float common_t = fminf(target, other_target);
         float diff_t = target - common_t;
         float overspeed = measured - target;
-        float common_ff;
-        if (overspeed > 1.0f) common_ff = 0.0f;
-        else if (overspeed > -3.0f)
-            common_ff = ((1.0f - overspeed) * 0.25f) * BRAKING_DECEL_FF_SCALE * common_t * SPEED_FEEDFORWARD;
-        else common_ff = target * SPEED_FEEDFORWARD;
-        float steer_ff = diff_t > BRAKING_DECEL_STEER_MIN_CM_S ? diff_t * SPEED_FEEDFORWARD : 0.0f;
+        /* Only clear positive integral windup on genuine overspeed, not 0-crossing noise
+         * while holding reduced turn_speed before a junction. */
+        if (overspeed > BRAKING_DECEL_INTEGRAL_CLEAR_CM_S && pid->integral > 0.0f) {
+            pid->integral = 0.0f;
+        }
+        /* Continuous feedforward fade over overspeed in [0, fade_band]:
+         *   overspeed <= 0       -> full steady-state feedforward (matches normal mode)
+         *   0 < overspeed < band -> linear ramp of common_ff from 1.0 down to 0.0
+         *   overspeed >= band    -> common_ff = 0.0 (full coasting decel)
+         * Steering differential above BRAKING_DECEL_STEER_MIN_CM_S stays active so
+         * line-tracking authority is preserved throughout deceleration. */
+        float fade_band = fmaxf(BRAKING_DECEL_FADE_BAND_MIN_CM_S,
+                                BRAKING_DECEL_FADE_BAND_RATIO * common_t);
+        float scale;
+        if (overspeed <= 0.0f) scale = 1.0f;
+        else if (overspeed < fade_band) scale = 1.0f - overspeed / fade_band;
+        else scale = 0.0f;
+        float common_ff = scale * common_t * SPEED_FEEDFORWARD;
+        float steer_ff = (diff_t > BRAKING_DECEL_STEER_MIN_CM_S ? 1.0f : scale) *
+                         diff_t * SPEED_FEEDFORWARD;
         float ff = common_ff + steer_ff;
         bool ok = pid_update_bounded(pid, target - measured, dt, 0.0f, MOTOR_PWM_LIMIT, ff, pwm);
         if (!ok) return SPEED_FAULT_PID;
-        if (target < measured && pid->integral < 0.0f) pid->integral = 0.0f;
-        if (common_ff == 0.0f && steer_ff == 0.0f && target < measured) *pwm = 0.0f;
+        if (overspeed > 0.0f && pid->integral < 0.0f) pid->integral = 0.0f;
+        if (common_ff == 0.0f && steer_ff == 0.0f && overspeed > 0.0f) *pwm = 0.0f;
         return SPEED_FAULT_NONE;
     }
     return pid_update_bounded(pid, target - measured, dt, 0.0f, MOTOR_PWM_LIMIT,

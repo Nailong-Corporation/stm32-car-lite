@@ -1675,7 +1675,8 @@ void route_update_pose(RoutePlanner *p,GrayObservation o,float d,float h,uint32_
         if((uint32_t)(now-p->phase_ms)>=route_action_timeout_ms(p)) {
             fail(p,ROUTE_FAILURE_ACTION_TIMEOUT);return;
         }
-        if(p->pose_mode && !p->passing_junction && ordinary_right_angle(s) &&
+        bool pivot_right_angle=right_angle_step(s) && !route_uses_corner_arc(p);
+        if(p->pose_mode && !p->passing_junction && pivot_right_angle &&
            !route_entering_dashed_row(p) && turn>=target) {
             begin_turn_exit_search(p,d,now);return;
         }

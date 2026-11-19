@@ -112,7 +112,7 @@
 | 长段 | 表内 `cruise_speed`（方案 1/4/8/9 中 `junction_count >= ROUTE_FAST_STRAIGHT_MIN_JUNCTIONS(3)` 行统一 `160`，`<3` 行保持 `80/120`） |
 | 弯前包络 | `base ≤ sqrt(v_entry² + 2·a_safe·d)`，末 `BRAKING_ENVELOPE_MARGIN_CM = 4` 硬压到入口速度 |
 | `a_safe` | `BRAKING_SAFE_DECEL_CM_S2 = 115`（9 组滑行标定取 0.8×min） |
-| 弯前撤前馈减速 | `>=3` 口行或 `corner_arc_enabled` 行包络生效且 `fast_measured + BRAKING_DECEL_ENGAGE_LEAD_CM_S(4) >= envelope_cap`（及圆弧收尾 `in_settle` / 刚出弯超速段）时激活 `decel_engaged`：`speed_control_update_decel()` 清正向速度积分并撤共模巡航前馈（贴近目标保留 `BRAKING_DECEL_FF_SCALE = 0.22` 平滑过渡及 `diff > BRAKING_DECEL_STEER_MIN_CM_S(1.2)` 外轮差速前馈） |
+| 弯前撤前馈减速 | `>=3` 口行或 `corner_arc_enabled` 行包络生效且 `fast_measured + BRAKING_DECEL_ENGAGE_LEAD_CM_S(4) >= envelope_cap`（及圆弧收尾 `in_settle` / 刚出弯超速段）时激活 `decel_engaged`：`speed_control_update_decel()` 在 `overspeed <= 0` 保持 100% 稳态前馈，在 `overspeed ∈ [0, max(3.0, 0.04·common_t)]` 连续线性撤除共模巡航前馈（保留 `diff > BRAKING_DECEL_STEER_MIN_CM_S(1.2)` 外轮差速前馈），并仅在 `overspeed > BRAKING_DECEL_INTEGRAL_CLEAR_CM_S(1.5)` 时清正向速度积分 |
 | 入口速度上限 / 转弯外轮 / 角点横线保持 / 滚动与环岛圆弧轴速 | 表内 `turn_speed`（≤ `WHEEL_TARGET_MAX_CM_S`，已解除 28 cm/s 钳制，本轮未改动各行 `turn_speed`）；实测轮速超限 → `ROUTE_BRAKING`（双轮 0） |
 | 入口 BRAKING 界限 | `2000 ms` / `24 cm` / 航向变化超限 → 转 `RECOVERING`（**不是**无线起转） |
 | 出弯 CLEARING 与提速 | 非圆弧 `min(turn_speed, JUNCTION_EXIT_SPEED_CM_S = 20)`；滚动圆弧保持 `arc_exit_speed_cm_s`（`turn_speed`）。圆弧与非圆弧转弯离口后均须通过 `post_turn_slow`/`post_turn_aligning` 门禁（连续 3 帧窄线居中 `\|position\|<=1.5`、陀螺仪航向对齐 `<=0.05 rad`、角速度 `<=0.40 rad/s`）：稳定前按 `POST_TURN_SLOW_ACCEL_CM_S2(50)` 缓升，达标后切 `TURN_EXIT_ACCEL_CM_S2(400)` 快速提速 |

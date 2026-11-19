@@ -600,10 +600,14 @@
 #define BRAKING_TARGET_JERK_CM_S3 2000.0f /* 包络加速度爬升率；800 时从 0 爬到 400 要 0.5 s，把 TARGET_RISE 的收益吃掉一半。 */
 /* 高速直行弯前减速前馈：实测滑行减速度（145~168 cm/s²）是在零正向驱动下标定的；
  * 当实测轮速贴近弯前减速包络（领先量 4 cm/s 覆盖 30 ms 轮速滤波滞后）时，
- * 撤除稳态巡航共模前馈与正向积分饱和以按滑行包络及时刹到 turn_speed，同时保留显著转向差速。 */
-#define BRAKING_DECEL_ENGAGE_LEAD_CM_S 4.0f
-#define BRAKING_DECEL_FF_SCALE         0.22f
-#define BRAKING_DECEL_STEER_MIN_CM_S   1.2f
+ * 在 overspeed ∈ [0, fade_band] 内连续线性撤除共模前馈，overspeed <= 0 时保持 100% 稳态前馈
+ * （避免降速到 turn_speed 后在路口前发生阶跃/极限环抖动），并仅在超速超过死区时清正向积分。 */
+#define BRAKING_DECEL_ENGAGE_LEAD_CM_S    4.0f
+#define BRAKING_DECEL_FF_SCALE            0.22f /* 兼容保留常量（现采用 [0, fade_band] 连续线性衰减）。 */
+#define BRAKING_DECEL_STEER_MIN_CM_S      1.2f
+#define BRAKING_DECEL_FADE_BAND_MIN_CM_S  3.0f
+#define BRAKING_DECEL_FADE_BAND_RATIO     0.04f
+#define BRAKING_DECEL_INTEGRAL_CLEAR_CM_S 1.5f
 #define MPU6050_CALIBRATION_MAX_BIAS_LSB 328.0f
 #define MPU6050_CALIBRATION_MAX_CENTRAL_SPAN_LSB 64.0f
 #define MPU6050_MAX_YAW_RATE_RAD_S 12.0f
