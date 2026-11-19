@@ -654,9 +654,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
     bool route_owned_gray_loss=route_owns_gray_loss(&f->route);
     RouteState previous_route = f->route.state;
     size_t previous_index = f->route.index;
-    float previous_exit_axis=route_uses_corner_arc(&f->route)
-        ? (f->route.arc_base_heading_rad+route_turn_target_rad(&f->route))
-        : (f->route.entry_heading+route_turn_target_rad(&f->route));
+    float previous_exit_axis=route_turn_exit_heading_rad(&f->route);
     bool right_angle_handoff=previous_route==ROUTE_EXECUTING &&
         !f->route.passing_junction && f->route.steps[previous_index].action!=HEXAGON &&
         fabsf(fabsf(route_turn_target_rad(&f->route))-JUNCTION_TURN_TARGET_RAD)<0.0001f;
@@ -849,7 +847,10 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
     /* A graphic cannot authorize segment-speed blind passage on <3-junction rows.
      * On >=3-junction fast straights, intermediate components and passed junctions
      * keep segment cruise without dropping to COMPONENT_RECOVERY_SPEED_CM_S. */
-    bool passing_without_exit=!fast_straight && ((f->route.passing_junction &&
+    bool on_dashed_row=route_scenario_dashed_row(&f->route.steps[f->route.index]);
+    bool entering_dashed=f->route.state==ROUTE_CLEARING &&
+        route_entering_dashed_row(&f->route);
+    bool passing_without_exit=!fast_straight && !on_dashed_row && ((f->route.passing_junction &&
         f->route.state==ROUTE_CLEARING &&
         (f->route.component_recovery_active || !stable ||
          !route_is_clear_line(&f->route,obs) || f->route.exit_count<LINE_CONFIRM_SAMPLES)) ||
@@ -987,12 +988,10 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
     }
 #endif
     /* Exit handoff stays slow even while previewing the next distance envelope;
-     * a rolling corner keeps its arc speed instead. */
+     * a rolling corner or INS entry into the dashed straight keeps turn_speed instead. */
     if(f->route.state==ROUTE_CLEARING && route_current_action(&f->route)!=STRAIGHT)
-        base_speed=fminf(base_speed,(route_uses_corner_arc(&f->route)||f->route.arc_just_exited)
-            ? ((f->route.arc_just_exited && f->route.arc_exit_speed_cm_s>0.0f)
-                ? f->route.arc_exit_speed_cm_s
-                : fminf(step.turn_speed,WHEEL_TARGET_MAX_CM_S))
+        base_speed=fminf(base_speed,(route_uses_corner_arc(&f->route)||f->route.arc_just_exited||entering_dashed)
+            ? fminf(step.turn_speed,WHEEL_TARGET_MAX_CM_S)
             : fminf(step.turn_speed,JUNCTION_EXIT_SPEED_CM_S));
     if (f->route.state==ROUTE_CANDIDATE &&
         route_target_ready(&f->route,f->odometry.distance_cm,true))
@@ -1018,10 +1017,6 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
     /* Keep the outgoing axis through entry clearance and the whole dashed row.
      * FOLLOW-only suppression leaves clearance/candidate fallbacks free to steer
      * at dash edges, and cross-track pursuit bends an otherwise straight hold. */
-    bool on_dashed_row=route_scenario_dashed_row(&f->route.steps[f->route.index]);
-    bool entering_dashed=f->route.state==ROUTE_CLEARING && !f->route.passing_junction &&
-        f->route.index+1<f->route.count &&
-        route_scenario_dashed_row(&f->route.steps[f->route.index+1]);
     bool dashed_straight=entering_dashed || (on_dashed_row &&
         (f->route.state==ROUTE_FOLLOW || f->route.state==ROUTE_CANDIDATE ||
          (f->route.state==ROUTE_CLEARING && f->route.passing_junction)));
@@ -1031,7 +1026,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             f->abnormal=true;f->abnormal_origin_cm=f->odometry.distance_cm;
         }
         float heading=entering_dashed
-            ?f->route.entry_heading+route_turn_target_rad(&f->route)
+            ?route_turn_exit_heading_rad(&f->route)
             :f->route.pose_seg_heading_rad;
         float correction=HEADING_KP_CM_S_PER_RAD*atan2f(
             sinf(heading-f->odometry.heading_rad),cosf(heading-f->odometry.heading_rad))-
@@ -1342,7 +1337,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                  * corner heading. The grey line is deliberately not used inside
                  * the turn, so a printed symbol cannot pull the pivot. */
                 pid_reset(&f->pid);
-                float target_heading=f->route.entry_heading+direction*fabsf(target);
+                float target_heading=route_turn_exit_heading_rad(&f->route);
                 float err=atan2f(sinf(target_heading-f->odometry.heading_rad),
                                  cosf(target_heading-f->odometry.heading_rad));
                 float corr;

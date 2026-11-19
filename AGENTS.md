@@ -92,10 +92,14 @@
    仍封 `turn_speed`，对 `junction_count >= 3` 行中段非角点保持（`PASS/SIDE` 及门禁前非角点横杠）只锁航向不封速。
    跨候选取消、非目标过口、2 cm 后 FOLLOW 都继续；斜笔画/短暂居中/多区域/无线都不提前恢复 PID。
    **EXECUTING 内不能新建**保持。
-2. **虚线行**（`route_scenario_dashed_row()`：前一行 35 cm 且 `short_link_cm>0`，本行 75 cm/+90°）：
-   入口 CLEARING 与整行 FOLLOW/候选/非目标 CLEARING 都固定出口轴/本行轴，冻结 PID；
-   丢线窗口放宽到 `DASHED_HOLD_LOSS_MS/CM = 3200 ms / 50 cm`；末端横杠要求 ≥`DASHED_NODE_MIN_WHITE`(6) 路
-   且仍须连续帧、位移、段距门禁；**持续空白仍停车**。
+2. **虚线行**（`route_scenario_dashed_row()`：前一行 35 cm 且 `short_link_cm>0`，本行 65/75 cm/+90°）：
+   - 转弯进入虚线行（`route_entering_dashed_row()`）：`pose_mode` 下枢轴目标直接锁定虚线行计划惯导轴
+     `route_turn_exit_heading_rad()`（消除上段 `entry_heading` 残差），仅按惯导角 `DASHED_ENTRY_EXIT_ANGLE_RAD`
+     （`0.02 rad` ≈ 1.15°）完成转弯，不沿用普通直角 `0.12 rad` 提前交棒、不触发搜口也不被虚线短划提前截断。
+   - 入口 CLEARING（保持 `turn_speed`，不再压到 20 cm/s）与整行 FOLLOW/候选/非目标 CLEARING 都锁定同一惯导轴、
+     冻结位置 PID；`route_cruise_speed()` 直接按表内 `cruise_speed`（方案 1/4/9 已提至 `100`，受弯前包络约束），
+     通过中间元件（R26）不降速；丢线窗口放宽到 `DASHED_HOLD_LOSS_MS/CM = 3200 ms / 50 cm`；
+     末端横杠要求 ≥`DASHED_NODE_MIN_WHITE`(6) 路且仍须连续帧、位移、段距门禁；**持续空白仍停车**。
 3. **R25 类空心电阻压在出口杆下**：宽线 + 航向与出口轴对齐时按“出口已过”交棒；
    `EXIT_COMPONENT_EXTEND_ENABLED` 只放宽**上限**（`+COMPONENT_CROSS_MS/CM`），
    **绝不要移动 `capture_line_ms` 基准**——无符号相减会溢出成“立即超时”，这正是上一轮无效的原因。

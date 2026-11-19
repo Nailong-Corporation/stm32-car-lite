@@ -101,8 +101,8 @@ const RouteStep route[] = {
     { 4, 50.0f, CUSTOM_TURN, 160,   -90.0f,true,  125.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 24: y40 西至 (95,40)，过 R25/x165/R23；实车标定 135 cm（原 145 cm 因前弯出弯已西移，2026-11-15 DAP 在 142.88 cm 处触发被判 passing_junction） */
     { 1, 50.0f, CUSTOM_TURN,  80,    90.0f,true,   85.0f, 0.0f, TURN_Q4_STRAIGHT_CM}, /* 25: x95 南下至 Q4(95,140)；几何 100 - 5 = 95 cm；与方案 4/9 共用起转距离 */
     { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 26: y140 西至 (55,140)，左转进入虚线；几何 40 - 5 = 35 cm */
-    { 2, 50.0f, CUSTOM_TURN,  80,    90.0f,false,   65.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 27: x55 虚线仅南下至 (55,220)，过 R26；实车门禁校准 65 cm（几何 80 - 5 = 75） */
-    { 1, 50.0f, CUSTOM_TURN,  80,    90.0f,true,   40.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 28: 底边西至 (0,220)；实车标定 40 cm（原几何 55 - 5 = 50 cm 因前弯出弯已西移，2026-11-15 DAP 在 47.71 cm 处触发被判 passing_junction） */
+    { 2, 50.0f, CUSTOM_TURN, 100,    90.0f,false,   65.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 27: x55 虚线仅南下至 (55,220)，过 R26；实车门禁校准 65 cm（几何 80 - 5 = 75） */
+    { 1, 50.0f, CUSTOM_TURN,  80,    90.0f,false,   40.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 28: 底边西至 (0,220)；实车标定 40 cm（原几何 55 - 5 = 50 cm 因前弯出弯已西移，2026-11-15 DAP 在 47.71 cm 处触发被判 passing_junction） */
     { 2, 50.0f, STOP       ,  80,     0.0f,false,  105.0f, 0.0f, 0.0f}, /* 29: STOP：x0 北上过 R27 至 P；几何 110 - 5 = 105 cm */
 
 #elif (ROUTE_SCHEME_SELECT == 2)
@@ -180,7 +180,7 @@ const RouteStep route[] = {
     { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 26: y140 西至 (55,140)，左转进入虚线；几何 40 - 5 = 35 cm */
     /* 2026-11-14 实车 DAP（route_index=26）：y=220 横杠在 75 cm 门禁(47.15 cm)前被当作过口，
      * 冲到 68.13 cm（赛道底边外）才触发并卡住超时（ROUTE_FAILURE_EXIT_LOST）。校准为 65 cm（门禁 37.15 cm）。 */
-    { 2, 50.0f, CUSTOM_TURN,  80,    90.0f,false,   65.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 27: x55 虚线仅南下至 (55,220)，过 R26；实车门禁校准 65 cm（几何 80 - 5 = 75） */
+    { 2, 50.0f, CUSTOM_TURN, 100,    90.0f,false,   65.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 27: x55 虚线仅南下至 (55,220)，过 R26；实车门禁校准 65 cm（几何 80 - 5 = 75） */
     { 1, 50.0f, CUSTOM_TURN,  80,    90.0f,false,   40.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 28: 底边西至 (0,220)；实车标定 40 cm（原几何 55 - 5 = 50 cm 因前弯出弯已西移，2026-11-15 DAP 在 47.71 cm 处触发被判 passing_junction） */
     { 2, 50.0f, STOP       ,  80,     0.0f,false,  105.0f, 0.0f, 0.0f}, /* 29: STOP：x0 北上过 R27 至 P；几何 110 - 5 = 105 cm */
 
@@ -304,7 +304,7 @@ const RouteStep route[] = {
     { 4, 50.0f, CUSTOM_TURN, 160,   -90.0f,false,  135.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 24: y40 西至 (95,40)，过 R25/x165/R23；实车标定 135 cm（原 145 cm 因前弯出弯已西移，2026-11-15 DAP 在 142.88 cm 处触发被判 passing_junction） */
     { 1, 50.0f, CUSTOM_TURN,  80,    90.0f,false,   95.0f, 0.0f, TURN_Q4_STRAIGHT_CM}, /* 25: x95 南下至 Q4(95,140)；几何 100 - 5 = 95 cm；与方案 4/9 共用起转距离 */
     { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 26: y140 西至 (55,140)，左转进入虚线；几何 40 - 5 = 35 cm */
-    { 2, 50.0f, CUSTOM_TURN,  80,    90.0f,false,   65.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 27: x55 虚线仅南下至 (55,220)，过 R26；实车门禁校准 65 cm（几何 80 - 5 = 75） */
+    { 2, 50.0f, CUSTOM_TURN, 100,    90.0f,false,   65.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 27: x55 虚线仅南下至 (55,220)，过 R26；实车门禁校准 65 cm（几何 80 - 5 = 75） */
     { 1, 50.0f, CUSTOM_TURN,  80,    90.0f,false,   40.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 28: 底边西至 (0,220)；实车标定 40 cm（原几何 55 - 5 = 50 cm 因前弯出弯已西移，2026-11-15 DAP 在 47.71 cm 处触发被判 passing_junction） */
     { 2, 50.0f, STOP       ,  80,     0.0f,false,  105.0f, 0.0f, 0.0f}, /* 29: STOP：x0 北上过 R27 至 P；几何 110 - 5 = 105 cm */
 #elif (ROUTE_SCHEME_SELECT == 10)

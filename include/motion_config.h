@@ -425,6 +425,11 @@
 #ifndef DASHED_NODE_MIN_WHITE
 #define DASHED_NODE_MIN_WHITE 6U
 #endif
+/* 转弯进入虚线行时的惯导角度完成容差（rad）：虚线行冻结位置 PID 且不补横偏，
+ * 不能沿用普通直角 0.12 rad (~6.9°) 的提前交棒余量，必须按陀螺仪转到位再进虚线。 */
+#ifndef DASHED_ENTRY_EXIT_ANGLE_RAD
+#define DASHED_ENTRY_EXIT_ANGLE_RAD 0.02f
+#endif
 /* 用户 2026-11-12 实车（R25）：短连接转弯再提前 1 cm 起转，让出弯后探头
  * 落在电阻图形之前，出弯线更容易捕到。0 = 保持“半个轮距”几何。 */
 #ifndef SHORT_LINK_TURN_EARLY_CM
