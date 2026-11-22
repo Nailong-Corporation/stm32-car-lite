@@ -17,6 +17,7 @@ run_case() {
         -Werror -pedantic -g -fsanitize=address,undefined -fno-omit-frame-pointer \
         -I"$project_dir/test/fakes" -I"$project_dir/include" \
         "$project_dir/test/test_imu_sample_stability.c" "$project_dir/src/mpu6050.c" \
+        "$project_dir/src/fast_math.c" \
         "$project_dir/src/tilt_guard.c" "$project_dir/src/line_follow.c" \
         "$project_dir/src/odometry.c" "$project_dir/src/gray_sensor.c" \
         "$project_dir/src/pid.c" "$project_dir/src/braking_planner.c" \

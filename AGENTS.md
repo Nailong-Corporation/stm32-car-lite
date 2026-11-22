@@ -64,17 +64,14 @@
 - 形状相同即计数，这是启发式，**不是语义识别**。窗口内虚线/图形也可能误触发，须实车回放校准 `junction_count`。
 - `passing_junction = !route_target_ready(...) && !bar_marks_corner(...)`：非目标节点只计一次并直行。
 
-## 4. 转弯几何：四种枢轴，各用各的依据
+## 4. 转弯几何：两套统一过弯机制（已移除旧版短连接与紧接角点特例）
 
-| 类型 | 识别依据 | 枢轴/接近方式 |
+| 类型 | 识别依据 | 过弯方式 |
 |---|---|---|
-| 普通直角 / 普通 `CUSTOM_TURN` | 表内 `turn_approach_cm = TURN_RIGHT_ANGLE_STRAIGHT_CM` (9 cm) | 节点确认后直走该距离；`0` 时退回 `TURN_PIVOT_APPROACH_CM`(24 cm) |
-| 三极管角点 | 第 9 列 = `TURN_TRANSISTOR_STRAIGHT_CM`(14) 或 `+5`(19)，且 ≥`TRANSISTOR_PIVOT_APPROACH_MIN_CM`(12) | `min(corner − track/2, d_confirm + TRANSISTOR_NODE_APPROACH_MAX_CM(16.85) − TRANSISTOR_PIVOT_LEAD_CM)`；累积里程只作上限 |
-| 电阻紧接转角（95/45/245 cm 链） | `route_scenario_close_corner()` 按表内容匹配，方案 1/4/5/8/9 | 枢轴放到**几何角点**，并保留前一弯枢轴/搜索的出口轴位移 |
-| 显式短连接 `short_link_cm>0` | 表内该列 | 前一口确认后的投影几何；`SHORT_LINK_TURN_EARLY_CM=1.0` 再提前 1 cm |
+| **主模式：局部 INS 滚动圆弧** | `corner_arc_enabled = true`（方案 1 绝大多数直角弯默认开启） | 节点确认瞬间锁存局部 INS，直接按 `CORNER_ARC_RADIUS_CM = 11.5 cm` 圆弧切入，内轮全程正转，陀螺仪达设定角退出并按 `extra_out` 回退下一段原点 |
+| **备用：紧凑切点枢轴** | `corner_arc_enabled = false`（如进虚线行等需精确对轴角点） | 确认后直走表内 `turn_approach_cm`（默认 `5.5 cm` / 三极管 `9.0 cm`），再由陀螺仪闭环精准转到设定角退出 |
 
-- **不要为了修一行去改全局常数**：三极管行统一提前曾让 Q18 提前转；把出口投影扣进普通行原点曾让 R19 被拉进窗口。
-- 枢轴中心对齐的是**出弯轴**：单轮枢轴的旋转中心在轮距中点，所以 90° 行在角点前 `track/2`(7 cm) 起转。
+- 随着探头前伸从 24 cm 缩至 `12.5 cm`，旧版重车遗留的显式短连接特例（`short_link`）、紧接电阻角点特例（`close_corner`）、盲行搜口（`turn_exit_search`）、回拨（`turn_rewind`）与 `component_recovery` 已从 `src/route.c` / `src/line_follow.c` 移除。
 - 滚动圆弧（局部 INS 重构，2026-11-18）：
   - 适用：`corner_arc_enabled=true` 且非显式短连接的 `LEFT`/`RIGHT`/`15°~180° CUSTOM_TURN`（出弯段已知正长度时需 `>= 2R + CORNER_ARC_MIN_LEG_MARGIN_CM(4)`）；方案 1 当前第 0/1/5 行 `corner_arc_enabled=true`，其余行与其它方案 `false`。
   - 几何与入弧：确认路口瞬间锁存局部 INS 状态（`arc_confirm_*`：里程/2D 轮轴位姿 + 航向，不受 `ROUTE_BRAKING` 滑行或累积全局 `waypoint` 漂移影响），若 `waypoint[index]` 与本地确认前伸距偏差 `<= 5 cm` 且更靠前则以 INS `waypoint` 封顶防止确认滞后令角点后移；`route_uses_corner_arc()` 为真时在 `begin_action()` 跳过 `turn_approaching`（`turn_approach_cm=0`），定位角点 `K` 与切线距 `L_tan = R·tan(|target|/2)`（`CORNER_ARC_RADIUS_CM=14`），按速度前瞻门限 `arc_roll_cm <= max(CORNER_ARC_ENTER_TOL_CM(2.0), v·CORNER_ARC_ENTRY_LEAD_S(0.080))` 切入圆弧；提前入弧段（`dphi < 0`）按已走弧长 `s_arc / R` 推进参考角，避免 `arc_progress_rad=0` 反抗入弯。

@@ -63,7 +63,7 @@ STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + 八路数字灰度（GPIO 
 - **无刷负压风扇驱动与动态协同**：新增 [`include/esc.h`](include/esc.h) / [`src/esc.c`](src/esc.c)（`PA15 / TIM2_CH1` + `TIM2_PARTIAL_1` 重映射，不碰 `PB10` 按键），实现上电 `1000 µs` 解锁、START `0.25 s` 预增压、直道/弯前重刹/圆弧动态负压调节与全异常急停联锁。
 - **灰度传感器三模编译开关**：新增 [`include/gray_bus_config.h`](include/gray_bus_config.h) 与 [`src/gray_driver.c`](src/gray_driver.c)，按 `GRAY_BUS_MODE` 仅编译所选接口（GPIO / 软件 I²C `PA4/PA5` / 硬件 USART2 `PA2/PA3`），省 Flash 且与 MPU6050 I²C1 物理隔离。
 - **MPU6050 任意 3D 轴映射与姿态无关防拿起**：[`src/mpu6050.c`](src/mpu6050.c) 支持 `MPU6050_YAW_AXIS` / `MPU6050_FWD_AXIS` 任意映射并暴露 `imu_gyro_raw[3]`；[`src/tilt_guard.c`](src/tilt_guard.c) 改用 3D 重力基准向量夹角，平装/倒装/竖装全自动防拿起。
-- **RAM 瘦身**：精简 `NavigationTrace`（128→64）与 `TurnTrace`（48→32），RAM 由 `11336 B (55.4%)` 降至 **`7780 B (38.0%)`**。
+- **固件大幅瘦身（Flash 降 20%+）**：移除旧版重车/24 cm 探头遗留的显式短连接特例（`short_link`）、紧接角点特例（`close_corner`）、出口盲行搜口（`turn_exit_search`）、回拨及 `!pose_mode` 历史捕获分支；彻底消除残留双精度 `double` / `hypotf`，统一使用 `fast_wrap_rad`，并开启 `-Os -flto -Wl,--gc-sections`；精简 `NavigationTrace`（128→64）与 `TurnTrace`（48→32），**Flash 从 `60580 B (92.4%)` 压降至 `~47.3 KB (72.2%)`，RAM 降至 `7668 B (37.4%)`**。
 
 历史版本记录与原始证据见 [`CHANGELOG.md`](CHANGELOG.md) 与 [`docs/evidence/`](docs/evidence/README.md)。当前生效的工程规则见 [`AGENTS.md`](AGENTS.md)。
 

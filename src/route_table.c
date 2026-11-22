@@ -69,35 +69,35 @@ const RouteStep route[] = {
     //{ 1, 50.0f, STOP        , 50,    0.0f, false ,  100.0f, 0.0f}, /* 调试 0；几何 60 - 5 = 55 cm */
 
 #elif (ROUTE_SCHEME_SELECT == 1)
-    /* 轻量化+负压正式赛道（stm32-car-lite 起调表）：全面启用局部 INS 滚动圆弧（R=11.5 cm），
-     * 实车完成编码器/轮速/减速度标定后，可按自查清单逐级拉高 turn_speed（70->110）与 cruise_speed（200->280）。 */
+    /* 轻量化+负压正式赛道（stm32-car-lite 起调表）：移除短连接特例（short_link_cm=0），
+     * 全面启用局部 INS 滚动圆弧（R=11.5 cm）；完成实车标定后可逐级拉高 turn_speed 与 cruise_speed。 */
     { 1, 70.0f, CUSTOM_TURN, 200,    90.0f,true,   95.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 0: P 北上至 (0,0) */
     { 2, 70.0f, CUSTOM_TURN, 140,    90.0f,true,   45.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 1: 顶边东至 (55,0) */
     { 2, 75.0f, CUSTOM_TURN, 220,   -90.0f,true,  130.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 2: x55 南下至 (55,140) */
     { 3, 70.0f, CUSTOM_TURN, 220,    90.0f,true,  180.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM},  /* 3: y140 东至 Q6(245,140) */
-    { 1, 60.0f, CUSTOM_TURN, 100,    90.0f,false,  25.0f, 28.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 4: x245 短连接南下至 (245,170) */
+    { 1, 65.0f, CUSTOM_TURN, 110,    90.0f,true,   25.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 4: x245 南下至 (245,170) */
     { 2, 75.0f, CUSTOM_TURN, 200,   -90.0f,true,  140.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 5: y170 西至 (95,170) */
     { 1, 70.0f, CUSTOM_TURN, 140,   -90.0f,true,   45.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 6: x95 南下至 (95,220) */
     { 5, 75.0f, CUSTOM_TURN, 220,   -90.0f,true,  270.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 7: 底边东至 (375,220) */
     { 2, 70.0f, CUSTOM_TURN, 180,   -90.0f,true,  105.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 8: x375 北上至 (375,110) */
-    { 1, 60.0f, CUSTOM_TURN, 100,   -90.0f,false,  25.0f, 30.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 9: y110 短连接西至 Q13(345,110) */
+    { 1, 65.0f, CUSTOM_TURN, 110,   -90.0f,true,   25.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM},  /* 9: y110 西至 Q13(345,110) */
     { 1, 75.0f, HEXAGON    , 150,   360.0f,false,  50.0f, 0.0f, HEXAGON_ARC_APPROACH_CM},      /* 10: HEXAGON R=32.5 cm 负压高速绕环 */
     { 1, 65.0f, CUSTOM_TURN, 110,   -90.0f,true,   45.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM},  /* 11: x345 南下至 (345,220) */
-    { 1, 60.0f, CUSTOM_TURN, 100,   -90.0f,false,  25.0f, 30.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 12: 底边东短连接至 (375,220) */
+    { 1, 65.0f, CUSTOM_TURN, 110,   -90.0f,true,   25.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 12: 底边东至 (375,220) */
     { 5, 75.0f, CUSTOM_TURN, 220,   -90.0f,true,  215.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 13: x375 北上至 (375,0) */
     { 3, 70.0f, CUSTOM_TURN, 180,   -90.0f,true,   90.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 14: 顶边西至 (275,0) */
     { 1, 65.0f, CUSTOM_TURN, 120,   -90.0f,true,   45.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM},  /* 15: x275 南下至 Q18(275,50) */
     { 2, 70.0f, CUSTOM_TURN, 140,   -90.0f,true,   65.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 16: y50 东至 (345,50) */
     { 1, 65.0f, CUSTOM_TURN, 120,   -90.0f,true,   45.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM},  /* 17: x345 北上至 Q16(345,0) */
     { 6, 75.0f, CUSTOM_TURN, 200,   -90.0f,true,  245.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM},  /* 18: 顶边西至 Q22(95,0) */
-    { 1, 60.0f, CUSTOM_TURN, 100,   -90.0f,false,  35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 19: x95 南下至 (95,40) */
+    { 1, 65.0f, CUSTOM_TURN, 120,   -90.0f,true,   35.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 19: x95 南下至 (95,40) */
     { 2, 70.0f, CUSTOM_TURN, 140,    90.0f,true,   65.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 20: y40 东至 (165,40) */
-    { 1, 60.0f, CUSTOM_TURN, 100,   -90.0f,false,  35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 21: x165 南下至 (165,80) */
+    { 1, 65.0f, CUSTOM_TURN, 120,   -90.0f,true,   35.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 21: x165 南下至 (165,80) */
     { 2, 70.0f, CUSTOM_TURN, 140,   -90.0f,true,   75.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 22: y80 东至 (245,80) */
-    { 1, 60.0f, CUSTOM_TURN, 100,   -90.0f,false,  35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 23: x245 北上至 (245,40) */
+    { 1, 65.0f, CUSTOM_TURN, 120,   -90.0f,true,   35.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 23: x245 北上至 (245,40) */
     { 4, 75.0f, CUSTOM_TURN, 200,   -90.0f,true,  135.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 24: y40 西至 (95,40) */
     { 1, 70.0f, CUSTOM_TURN, 150,    90.0f,true,   90.0f, 0.0f, TURN_Q4_STRAIGHT_CM},          /* 25: x95 南下至 Q4(95,140) */
-    { 1, 60.0f, CUSTOM_TURN, 100,   -90.0f,false,  35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 26: y140 西至 (55,140) 进虚线 */
+    { 1, 60.0f, CUSTOM_TURN, 100,   -90.0f,false,  35.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 26: y140 西至 (55,140) 进虚线（精确对轴） */
     { 2, 70.0f, CUSTOM_TURN, 140,    90.0f,true,   70.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 27: x55 虚线南下至 (55,220) */
     { 1, 65.0f, CUSTOM_TURN, 120,    90.0f,true,   45.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 28: 底边西至 (0,220) */
     { 2, 60.0f, STOP       , 140,     0.0f,false, 105.0f, 0.0f, 0.0f},                         /* 29: STOP x0 北上至 P */
@@ -312,74 +312,22 @@ const RouteStep route[] = {
 
 const size_t route_count = sizeof(route) / sizeof(route[0]);
 
-/* 几何枢轴特例：R17 后的 95 cm、紧接的 Q18 45 cm、随后的 Q16 45 cm 与 Q22 245 cm。
- * 按相邻段内容识别，不绑定索引或正直走距离的具体值。保留前一弯的出口轴位移，
- * 段距门禁与角点前半轮距的枢轴使用同一原点，避免目标图形在门禁前被当作过口。
- * 三极管 L 形角点（Q16/Q22 所在顶边）只在车轴快到角点时才能给出中心+分支证据，
- * 若按“确认点 + 配置直走距离（14 cm）”起转，枢轴中心就落过角点，出弯与目标线
- * 平行偏开，探头再也压不到线（2026-11-12 实车：Q16 未标记 → Q22 段原点整体后移，
- * 出弯与 x=95 平行偏开，12 cm 出口搜索耗尽后 EXIT_RECAPTURE）。因此同一链上的
- * 角点必须共用“角点前半个轮距”的几何规则，与确认时刻无关。
- * 方案 1/4/5/8/9 的这四行内容相同，规则一并生效。 */
-/* 虚线行：进入虚线的那一行是 35 cm + 40 cm 短连接，虚线行紧随其后（75 cm）。
- * 只按表内容识别，不绑定索引。 */
+/* 虚线行：位于 35 cm 前置段之后、紧跟末段(40/45/50 cm)+STOP 的 65/70/75 cm +90° 行。 */
 bool route_scenario_dashed_row(const RouteStep *step)
 {
 #if (ROUTE_SCHEME_SELECT == 1 || ROUTE_SCHEME_SELECT == 4 || \
      ROUTE_SCHEME_SELECT == 5 || ROUTE_SCHEME_SELECT == 8 || ROUTE_SCHEME_SELECT == 9)
-    for(size_t i=1;i<route_count;++i) {
-        const RouteStep *r=&route[i];
-        if(step!=r) continue;
-        if((r->segment_length_cm!=75.0f &&
-            !(r->segment_length_cm==65.0f && i+1<route_count &&
-              (route[i+1].segment_length_cm==50.0f ||
-               route[i+1].segment_length_cm==40.0f))) || r->angle_deg!=90.0f) return false;
-        const RouteStep *prev=&route[i-1];
-        return prev->segment_length_cm==35.0f && prev->short_link_cm>0.0f;
+    for (size_t i = 1; i + 2U < route_count; ++i) {
+        const RouteStep *r = &route[i];
+        if (step != r) continue;
+        return r->angle_deg == 90.0f &&
+               (r->segment_length_cm == 65.0f || r->segment_length_cm == 70.0f || r->segment_length_cm == 75.0f) &&
+               route[i - 1U].segment_length_cm == 35.0f &&
+               route[i + 2U].action == STOP;
     }
 #endif
-    (void)step;return false;
-}
-
-bool route_scenario_close_corner(const RouteStep *step)
-{
-#if (ROUTE_SCHEME_SELECT == 1 || ROUTE_SCHEME_SELECT == 4 || \
-     ROUTE_SCHEME_SELECT == 5 || ROUTE_SCHEME_SELECT == 8 || ROUTE_SCHEME_SELECT == 9)
-    for(size_t i=1;i<route_count;++i) {
-        const RouteStep *r=&route[i];
-        if(step!=r || r->action!=CUSTOM_TURN || r->corner_arc_enabled ||
-           r->short_link_cm!=0.0f || (r->angle_deg!=-90.0f && r->angle_deg!=-85.0f) ||
-           !(r->turn_approach_cm>0.0f)) continue;
-        float prev=route[i-1].segment_length_cm;
-        if((r->segment_length_cm==95.0f || r->segment_length_cm==92.0f) &&
-           (prev==215.0f || prev==220.0f))
-            return true;
-        if(i>=2 && r->segment_length_cm==45.0f && (prev==95.0f || prev==92.0f)) {
-            const RouteStep *prior=&route[i-1];
-            float long_leg=route[i-2].segment_length_cm;
-            if(prior->action==CUSTOM_TURN && prior->angle_deg==-90.0f &&
-               !prior->corner_arc_enabled && prior->short_link_cm==0.0f &&
-               prior->turn_approach_cm>0.0f &&
-               (long_leg==215.0f || long_leg==220.0f)) return true;
-        }
-        if(i>=2 && (r->segment_length_cm==245.0f || r->segment_length_cm==235.0f ||
-                    r->segment_length_cm==232.0f) &&
-           (prev==45.0f || prev==44.0f || prev==42.0f || prev==38.0f)) {
-            const RouteStep *prior=&route[i-1];
-            if(prior->action==CUSTOM_TURN && (prior->angle_deg==-90.0f || prior->angle_deg==-85.0f) &&
-               !prior->corner_arc_enabled && prior->short_link_cm==0.0f &&
-               prior->turn_approach_cm>0.0f && route[i-2].segment_length_cm==65.0f)
-                return true;
-        }
-        /* Q16：紧接 Q18(45) 与 65 cm 横段的 45 cm 三极管角点。它若在自己的角点上
-         * 起转，出口就晚半个轮距，245 cm 段的原点整体后移，Q22 枢轴便落到自己
-         * 的角点上而不是角点前半个轮距，出弯与 x=95 平行偏半个轮距。 */
-        if(i>=2 && (r->segment_length_cm==45.0f || r->segment_length_cm==44.0f ||
-                    r->segment_length_cm==42.0f || r->segment_length_cm==38.0f) &&
-           prev==65.0f && route[i-2].segment_length_cm==45.0f) return true;
-    }
-#endif
-    (void)step;return false;
+    (void)step;
+    return false;
 }
 
 

@@ -15,6 +15,7 @@ for invert in 0 1; do
         -DENCODER_CONTROL_ENABLED=1 -DMPU6050_ENABLED=0 -DPOSE_NAV_ENABLED=0 \
         "$project_dir/test/test_control_schedule.c" \
         "$project_dir/src/control_schedule.c" \
+        "$project_dir/src/fast_math.c" \
         "$project_dir/src/gray_sensor.c" \
         "$project_dir/src/pid.c" \
         "$project_dir/src/odometry.c" \

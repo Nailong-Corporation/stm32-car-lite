@@ -76,3 +76,17 @@ float fast_sqrtf(float x)
     y = 0.5f * (y + x / y);
     return y;
 }
+
+float fast_wrap_rad(float a)
+{
+    if (!isfinite(a)) return 0.0f;
+    const float pi = 3.1415926536f;
+    const float two_pi = 6.2831853072f;
+    if (a > pi || a < -pi) {
+        int32_t k = (int32_t)(a * 0.1591549431f + (a >= 0.0f ? 0.5f : -0.5f));
+        a -= (float)k * two_pi;
+        if (a > pi) a -= two_pi;
+        else if (a < -pi) a += two_pi;
+    }
+    return a;
+}
