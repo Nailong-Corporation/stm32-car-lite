@@ -1,12 +1,38 @@
 #ifndef BOARD_CONFIG_H
 #define BOARD_CONFIG_H
 
+#include "gray_bus_config.h"
 #include "stm32f1xx_hal.h"
 
+/* 灰度传感器引脚映射由 gray_bus_config.h 的 GRAY_BUS_MODE 单选开关决定。 */
+
 /* S0..S7 viewed from behind the car looking in its forward direction. */
+#if GRAY_BUS_MODE == GRAY_BUS_GPIO
 #define GRAY_A_PINS (GPIO_PIN_0 | GPIO_PIN_1 | GPIO_PIN_2 | GPIO_PIN_3 | GPIO_PIN_4 | GPIO_PIN_5)
 #define GRAY_B_PINS (GPIO_PIN_0 | GPIO_PIN_1)
 #define GRAY_INPUT_PULL GPIO_PULLUP
+#elif GRAY_BUS_MODE == GRAY_BUS_I2C
+#define GRAY_I2C_PORT GPIOA
+#define GRAY_I2C_SCL_PIN GPIO_PIN_4
+#define GRAY_I2C_SDA_PIN GPIO_PIN_5
+#ifndef GRAY_I2C_ADDR_7BIT
+#define GRAY_I2C_ADDR_7BIT 0x4CU /* 常见 8 路感为/数字灰度默认 7-bit I2C 地址，按实物核对 */
+#endif
+#ifndef GRAY_I2C_DIGITAL_REG
+#define GRAY_I2C_DIGITAL_REG 0xDD /* 数字 8 位掩码寄存器，按灰度模块手册核对 */
+#endif
+#elif GRAY_BUS_MODE == GRAY_BUS_UART
+#define GRAY_UART_INSTANCE USART2
+#define GRAY_UART_PORT GPIOA
+#define GRAY_UART_TX_PIN GPIO_PIN_2
+#define GRAY_UART_RX_PIN GPIO_PIN_3
+#ifndef GRAY_UART_BAUDRATE
+#define GRAY_UART_BAUDRATE 115200U /* 高速巡线建议模块配置到 115200 或 460800 */
+#endif
+#ifndef GRAY_UART_STALE_TIMEOUT_MS
+#define GRAY_UART_STALE_TIMEOUT_MS 20U /* 超过此时间无新字节则判定通信超时 */
+#endif
+#endif
 #define MOTOR_DIRECTION_PORT GPIOB
 #define MOTOR_LEFT_IN1 GPIO_PIN_12
 #define MOTOR_LEFT_IN2 GPIO_PIN_13
@@ -73,12 +99,23 @@
 
 /* 负压无刷风扇电调（1103 8500KV + 微型无刷电调）：使用尚未占用的 PA15 (TIM2_CH1) 输出 PWM。
  * 启用 PA15 前须配置 __HAL_AFIO_REMAP_SWJ_NOJTAG()（保留 SWD PA13/PA14）
- * 及 __HAL_AFIO_REMAP_TIM2_ENABLE()（TIM2_CH1=PA15；PB10 保持按键输入）。
+ * 及 __HAL_AFIO_REMAP_TIM2_PARTIAL_1()（TIM2_CH1=PA15，不触碰 PB10 按键输入）。
  * 硬件 PA15 外接 10 kΩ 下拉电阻（R5），上电复位期间保持低电平防止电调误解锁。 */
+#ifndef ESC_ENABLED
+#define ESC_ENABLED 1
+#endif
+#if ESC_ENABLED != 0 && ESC_ENABLED != 1
+#error "ESC_ENABLED must be 0 or 1"
+#endif
 #define ESC_PWM_TIMER TIM2
 #define ESC_PWM_PORT GPIOA
 #define ESC_PWM_PIN GPIO_PIN_15
 #define ESC_PWM_CHANNEL TIM_CHANNEL_1
+/* 50 Hz 兼容全部传统电调；若所用微电调支持 400 Hz PWM，可改为 400U 获得 8x 动态负压响应。 */
+#ifndef ESC_PWM_HZ
 #define ESC_PWM_HZ 50U
+#endif
+#define ESC_MIN_US 1000U
+#define ESC_MAX_US 2000U
 
 #endif

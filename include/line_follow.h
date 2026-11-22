@@ -91,8 +91,8 @@ typedef struct {
     float clearing_turn_rad, minimum_turn_rad, handoff_turn_rad;
     uint8_t clearing_mask, handoff_mask;
 } TurnExitDiagnostics;
-/* 最近的转弯采样，停车后保留；20 ms 间隔，循环覆盖。 */
-#define TURN_TRACE_CAPACITY 48U
+/* 最近的转弯采样，停车后保留；20 ms 间隔，循环覆盖（轻量化精简至 32 帧省 RAM）。 */
+#define TURN_TRACE_CAPACITY 32U
 typedef struct {
     uint32_t ms;
     float distance_cm, turn_rad, position;
@@ -104,9 +104,8 @@ typedef struct {
     uint32_t last_ms;
     uint8_t next, count;
 } TurnTrace;
-/* Full control-period input/output-state record; freezes at first stop.
- * Raw GPIO enables offline replay through the actual sensor filter. */
-#define NAVIGATION_TRACE_CAPACITY 128U
+/* Full control-period input/output-state record; freezes at first stop（精简至 64 帧省 ~3.5 KB RAM）。 */
+#define NAVIGATION_TRACE_CAPACITY 64U
 typedef struct {
     uint32_t ms;
     float dt_s, heading_rad, distance_cm, left_speed_cm_s, right_speed_cm_s;
@@ -215,4 +214,6 @@ void line_follow_update_heading_sample(LineFollow *follow, GrayObservation obser
                         EncoderCounts counts, uint32_t now_ms, float dt, bool start_request,
                         HeadingSample imu_sample, float imu_heading_rad);
 bool line_follow_have_recent_position(const LineFollow *follow, uint32_t now_ms);
+/* 根据当前运动状态（停车/直道巡航/弯前重刹/入弯前瞻/圆弧或环岛）给出推荐无刷负压风扇油门 [0, 1]。 */
+float line_follow_recommended_esc_throttle(const LineFollow *follow);
 #endif

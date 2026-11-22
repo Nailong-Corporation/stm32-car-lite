@@ -15,24 +15,22 @@
 #define MPU_REG_GYRO_CONFIG   0x1BU
 #define MPU_REG_INT_STATUS    0x3AU
 #define MPU_REG_ACCEL_XOUT_H  0x3BU
+#define MPU_REG_GYRO_XOUT_H   0x43U
 #define MPU_REG_GYRO_ZOUT_H   0x47U
 #define MPU_REG_PWR_MGMT_1    0x6BU
 #define MPU_REG_WHO_AM_I      0x75U
 #define MPU_GYRO_LSB_PER_DPS  16.4f
 #define MPU_ACCEL_LSB_PER_G   16384.0f
 #define DEG_TO_RAD            0.017453292519943295f
-/* issue #10：INT_STATUS(0x3A) 与 ACCEL_XOUT_H(0x3B) 在寄存器空间相邻，
- * 地址自动递增，因此一次 15 字节连读（0x3A..0x48）即可同时取到 DATA_RDY
- * 与加速度/温度/陀螺载荷。旧实现在同一控制周期做两次阻塞事务
- * （1 字节状态 + 14 字节载荷），最坏 2×MPU6050_I2C_TIMEOUT_MS = 4 ms，
- * 已逼近 CONTROL_PERIOD_MS=5 的时序预算；现在最坏只有一次超时窗口。 */
+/* 单次 15 字节连读（0x3A..0x48）同时覆盖 INT_STATUS + ACCEL_X/Y/Z + TEMP + GYRO_X/Y/Z，
+ * 支持任意三轴映射（MPU6050_YAW_AXIS / MPU6050_FWD_AXIS）且每周期仅一次 I2C 事务。 */
 #define MPU_BURST_ACCEL_OFFSET  (MPU_REG_ACCEL_XOUT_H - MPU_REG_INT_STATUS) /* 1 */
+#define MPU_BURST_GYRO_X_OFFSET (MPU_REG_GYRO_XOUT_H - MPU_REG_INT_STATUS)  /* 9 */
 #define MPU_BURST_GYRO_Z_OFFSET (MPU_REG_GYRO_ZOUT_H - MPU_REG_INT_STATUS)  /* 13 */
 #define MPU_RUNTIME_BURST_LEN   (MPU_BURST_GYRO_Z_OFFSET + 2U)              /* 15 */
-/* 编译期守住上面的固定布局：signed_word() 只有两个字节，越界不会被编译器发现。 */
 typedef char mpu_burst_layout_check[
     (MPU_RUNTIME_BURST_LEN == 15U && MPU_BURST_ACCEL_OFFSET == 1U &&
-     MPU_BURST_GYRO_Z_OFFSET == 13U) ? 1 : -1];
+     MPU_BURST_GYRO_X_OFFSET == 9U && MPU_BURST_GYRO_Z_OFFSET == 13U) ? 1 : -1];
 
 static int16_t signed_word(const uint8_t *bytes)
 {
@@ -105,11 +103,14 @@ static bool recover_bus(Mpu6050 *imu)
     return ok;
 }
 
-static bool read_gyro_z(Mpu6050 *imu, int16_t *raw)
+static bool read_gyro_yaw(Mpu6050 *imu, int16_t *raw)
 {
-    uint8_t bytes[2];
-    if (!read_reg(imu, MPU_REG_GYRO_ZOUT_H, bytes, sizeof(bytes))) return false;
-    *raw = (int16_t)((uint16_t)((uint16_t)bytes[0] << 8U) | bytes[1]);
+    uint8_t bytes[6];
+    if (!read_reg(imu, MPU_REG_GYRO_XOUT_H, bytes, sizeof(bytes))) return false;
+    imu->gyro_raw[0] = signed_word(&bytes[0]);
+    imu->gyro_raw[1] = signed_word(&bytes[2]);
+    imu->gyro_raw[2] = signed_word(&bytes[4]);
+    *raw = imu->gyro_raw[MPU6050_YAW_AXIS];
     return true;
 }
 /* 运行期有界重试：只在本轮之前没有失败链时多试一次，短暂 NACK 可在同一
@@ -239,7 +240,7 @@ static bool mpu6050_init_once(Mpu6050 *imu)
             HAL_Delay(MPU6050_GYRO_CALIBRATION_MS);
             int16_t sample;
             if (!read_reg(imu, MPU_REG_INT_STATUS, &status, 1) || !(status & 0x01U) ||
-                !read_gyro_z(imu, &sample)) return false;
+                !read_gyro_yaw(imu, &sample)) return false;
             imu->gyro_z_raw = sample;
             uint32_t j = i;
             while (j > 0 && samples[j-1U] > sample) {
@@ -259,16 +260,17 @@ static bool mpu6050_init_once(Mpu6050 *imu)
         if (fabsf(imu->gyro_z_bias_lsb)>MPU6050_CALIBRATION_MAX_BIAS_LSB ||
             imu->gyro_z_calibration_central_span_lsb>MPU6050_CALIBRATION_MAX_CENTRAL_SPAN_LSB) continue;
 #if MPU6050_PITCH_STOP_ENABLED
-        /* Static gravity baseline; a failed read only disables accel estimation. */
+        /* Static 3D gravity baseline: auto-adapts to upright, inverted, or vertical mounting. */
         uint8_t gravity[14];
         if (read_reg(imu, MPU_REG_ACCEL_XOUT_H, gravity, sizeof(gravity))) {
-            float ax=signed_word(&gravity[0])/MPU_ACCEL_LSB_PER_G;
-            float ay=signed_word(&gravity[2])/MPU_ACCEL_LSB_PER_G;
-            float az=signed_word(&gravity[4])/MPU_ACCEL_LSB_PER_G;
-            float norm=sqrtf(ax*ax+ay*ay+az*az);
-            if(norm>=MPU6050_PITCH_MIN_G && norm<=MPU6050_PITCH_MAX_G) {
-                imu->accel_x_baseline_g=ax;
-                imu->accel_baseline_valid=true;
+            float accel[3] = {
+                signed_word(&gravity[0]) / MPU_ACCEL_LSB_PER_G,
+                signed_word(&gravity[2]) / MPU_ACCEL_LSB_PER_G,
+                signed_word(&gravity[4]) / MPU_ACCEL_LSB_PER_G
+            };
+            if (tilt_guard_set_baseline(&imu->pitch_guard, accel[0], accel[1], accel[2])) {
+                imu->accel_x_baseline_g = (float)MPU6050_FWD_SIGN * accel[MPU6050_FWD_AXIS];
+                imu->accel_baseline_valid = true;
             }
         }
 #endif
@@ -341,24 +343,25 @@ Mpu6050Sample mpu6050_update_sample(Mpu6050 *imu, float dt, float *heading_rad)
         return record_sample(imu, MPU6050_SAMPLE_STALE);
     }
     imu->update_stale_s = 0.0f;
+    imu->gyro_raw[0] = signed_word(&burst[MPU_BURST_GYRO_X_OFFSET]);
+    imu->gyro_raw[1] = signed_word(&burst[MPU_BURST_GYRO_X_OFFSET + 2U]);
+    imu->gyro_raw[2] = signed_word(&burst[MPU_BURST_GYRO_X_OFFSET + 4U]);
+    int16_t raw = imu->gyro_raw[MPU6050_YAW_AXIS];
 #if MPU6050_PITCH_STOP_ENABLED
-    /* 同一个连读里的陀螺 Z 与加速度，供航向积分与俯仰保护共用。 */
-    int16_t raw = signed_word(&burst[MPU_BURST_GYRO_Z_OFFSET]);
-    float ax=signed_word(&burst[MPU_BURST_ACCEL_OFFSET])/MPU_ACCEL_LSB_PER_G;
-    float ay=signed_word(&burst[MPU_BURST_ACCEL_OFFSET+2U])/MPU_ACCEL_LSB_PER_G;
-    float az=signed_word(&burst[MPU_BURST_ACCEL_OFFSET+4U])/MPU_ACCEL_LSB_PER_G;
-    if (!tilt_guard_update(&imu->pitch_guard,ax,ay,az,dt))
+    float accel[3] = {
+        signed_word(&burst[MPU_BURST_ACCEL_OFFSET]) / MPU_ACCEL_LSB_PER_G,
+        signed_word(&burst[MPU_BURST_ACCEL_OFFSET + 2U]) / MPU_ACCEL_LSB_PER_G,
+        signed_word(&burst[MPU_BURST_ACCEL_OFFSET + 4U]) / MPU_ACCEL_LSB_PER_G
+    };
+    if (!tilt_guard_update(&imu->pitch_guard, accel[0], accel[1], accel[2], dt))
         return record_sample(imu, MPU6050_SAMPLE_FAULT_DATA);
-    float norm=sqrtf(ax*ax+ay*ay+az*az);
-    float yz=sqrtf(ay*ay+az*az);
-    float pitch_shift=atan2f(ax,yz)-atan2f(imu->accel_x_baseline_g,yz);
-    if(imu->accel_baseline_valid && norm>=MPU6050_PITCH_MIN_G &&
-       norm<=MPU6050_PITCH_MAX_G && fabsf(pitch_shift)<=BRAKING_IMU_TILT_LIMIT_DEG*DEG_TO_RAD) {
-        imu->accel_x_cm_s2=BRAKING_IMU_ACCEL_SIGN*(ax-imu->accel_x_baseline_g)*981.0f;
-        imu->accel_valid=true;
+    float norm = sqrtf(accel[0] * accel[0] + accel[1] * accel[1] + accel[2] * accel[2]);
+    if (imu->accel_baseline_valid && norm >= MPU6050_PITCH_MIN_G &&
+        norm <= MPU6050_PITCH_MAX_G && imu->pitch_guard.pitch_deg <= BRAKING_IMU_TILT_LIMIT_DEG) {
+        float fwd_g = (float)MPU6050_FWD_SIGN * accel[MPU6050_FWD_AXIS];
+        imu->accel_x_cm_s2 = BRAKING_IMU_ACCEL_SIGN * (fwd_g - imu->accel_x_baseline_g) * 981.0f;
+        imu->accel_valid = true;
     }
-#else
-    int16_t raw = signed_word(&burst[MPU_BURST_GYRO_Z_OFFSET]);
 #endif
     float rate = (float)MPU6050_YAW_SIGN *
                  ((float)raw - imu->gyro_z_bias_lsb) /
@@ -368,6 +371,7 @@ Mpu6050Sample mpu6050_update_sample(Mpu6050 *imu, float dt, float *heading_rad)
     float next = imu->heading_rad + rate * dt;
     if (!isfinite(next)) return record_sample(imu, MPU6050_SAMPLE_FAULT_DATA);
     imu->gyro_z_raw = raw;
+    imu->gyro_z_rate_rad_s = rate;
     imu->heading_rad = next;
     *heading_rad = next;
     return record_sample(imu, MPU6050_SAMPLE_OK);

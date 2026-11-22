@@ -10,7 +10,7 @@
 
 ## 0. 工作边界与报告口径
 
-- 本项目：STM32F103C8T6 + TB6612FNG + 八路 GPIO 数字灰度巡线小车，C / STM32Cube HAL，
+- 本项目（`stm32-car-lite`）：STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇（`PA15/TIM2_CH1`）+ 八路数字灰度（`GRAY_BUS_MODE` 编译期三选一：GPIO / 软件 I²C `PA4/PA5` / 硬件 USART2 `PA2/PA3`）+ 1000 线 1:10 编码器（25 mm 轮）+ MPU6050（支持任意 3D 竖装轴映射），C / STM32Cube HAL，
   HSI/2 × PLL16 = 64 MHz，唯一 PlatformIO 环境 `genericSTM32F103C8`。
 - **默认只做软件与主机验证**：可以读代码、改固件/测试/文档、跑 `sh test/run_host_tests.sh` 与 `pio run`。
 - **不要擅自烧录、复位、写内存、发 START 或驱动电机**。需要现场信息时，先只读（DAP halt → 读 → resume → detach），
@@ -39,8 +39,8 @@
 **正段距必须先达到，再由随后确认的灰度节点授权动作。** 计数先满不能放行，位姿到达计算角点也不能授权。
 
 - 门禁值：`d + ROUTE_GATE_LOOKAHEAD_CM − origin ≥ segment_length_cm`，
-  `ROUTE_GATE_LOOKAHEAD_CM = GRAY_FORWARD_OFFSET_CM(24) + GRAY_SENSOR_HALF_SPAN_CM(3.85) = 27.85 cm`
-  （按**探头最外通道**计；只按轮轴里程会让角点提前约 24 cm 被当成“通过型节点”丢掉）。
+  `ROUTE_GATE_LOOKAHEAD_CM = GRAY_FORWARD_OFFSET_CM(12.5) + GRAY_SENSOR_HALF_SPAN_CM(3.85) = 16.35 cm`
+  （按**探头最外通道**计）。
 - 节点证据：最近连续中心线 → 候选分型 → 多帧/位移 → 去重（见 §4）。门禁未达的节点只计数、直行通过。
 - `segment_length_cm == 0` 的行按 `junction_count` 授权（旧表兼容），且禁止位姿交棒。
 - `junction_count == 0` 忽略计数、只看距离；两者同时 0 → 表非法。
@@ -111,13 +111,13 @@
 | `segment_length_cm ≤ ROUTE_LONG_SEGMENT_CM`(70) | `ROUTE_SHORT_SPEED_CM_S = 60` |
 | 长段 | 表内 `cruise_speed`（> 70 cm 及虚线行均直接按表内 `cruise_speed`） |
 | 弯前包络 | `base ≤ sqrt(v_entry² + 2·a_safe·d)`，末 `BRAKING_ENVELOPE_MARGIN_CM = 4` 硬压到入口速度 |
-| `a_safe` | `BRAKING_SAFE_DECEL_CM_S2 = 115`（9 组滑行标定取 0.8×min） |
-| 弯前撤前馈减速 | 所有 `segment_length_cm > 0 && action != STOP` 行包络生效且 `fast_measured + BRAKING_DECEL_ENGAGE_LEAD_CM_S(4) >= envelope_cap`（及圆弧收尾 `in_settle` / 刚出弯超速段）时激活 `decel_engaged`：`speed_control_update_decel()` 在 `overspeed <= 0` 保持 100% 稳态前馈，在 `overspeed ∈ [0, max(3.0, 0.04·common_t)]` 连续线性撤除共模巡航前馈（保留 `diff > BRAKING_DECEL_STEER_MIN_CM_S(1.2)` 外轮差速前馈），并仅在 `overspeed > BRAKING_DECEL_INTEGRAL_CLEAR_CM_S(1.5)` 时清正向速度积分 |
-| 入口速度上限 / 转弯外轮 / 角点横线保持 / 滚动与环岛圆弧轴速 | 表内 `turn_speed`（≤ `WHEEL_TARGET_MAX_CM_S`，已解除 28 cm/s 钳制）；实测轮速超限 → `ROUTE_BRAKING`（双轮 0） |
+| `a_safe` | `BRAKING_SAFE_DECEL_CM_S2 = 350`（轻量化 <200g + 负压起调值，待实车标定） |
+| 弯前撤前馈减速 | 所有 `segment_length_cm > 0 && action != STOP` 行包络生效且 `fast_measured + BRAKING_DECEL_ENGAGE_LEAD_CM_S(4) >= envelope_cap`（及圆弧收尾 `in_settle` / 刚出弯超速段）时激活 `decel_engaged`：`speed_control_update_decel()` 在 `overspeed <= 0` 保持 100% 稳态前馈，在 `overspeed ∈ [0, max(3.0, 0.04·common_t)]` 连续线性撤除共模巡航前馈（保留 `diff > BRAKING_DECEL_STEER_MIN_CM_S(1.2)` 外轮差速前馈），并仅在 `overspeed > BRAKING_DECEL_INTEGRAL_CLEAR_CM_S(1.5)` 时清正向速度积分；正常驱动启用 `SPEED_STEER_PRIORITY_ENABLED=1` 转向优先防推头 |
+| 入口速度上限 / 转弯外轮 / 角点横线保持 / 滚动与环岛圆弧轴速 | 表内 `turn_speed`（≤ `WHEEL_TARGET_MAX_CM_S`）；实测轮速超限 → `ROUTE_BRAKING`（双轮 0） |
 | 入口 BRAKING 界限 | `2000 ms` / `24 cm` / 航向变化超限 → 转 `RECOVERING`（**不是**无线起转） |
-| 出弯 CLEARING 与提速 | 非圆弧 `min(turn_speed, JUNCTION_EXIT_SPEED_CM_S = 20)`；滚动圆弧保持 `arc_exit_speed_cm_s`（`turn_speed`）。圆弧与非圆弧转弯离口后均须严格通过 `post_turn_slow`/`post_turn_aligning` 门禁（连续 3 帧窄线居中 `\|position\|<=1.5`、陀螺仪航向严格对齐 `<=0.05 rad`、角速度 `<=0.40 rad/s`）：未达标前按 `POST_TURN_SLOW_ACCEL_CM_S2(50)` 缓升并封顶 `60 cm/s`，严格达标后切 `TURN_EXIT_ACCEL_CM_S2(600)` 快速提速 |
+| 出弯 CLEARING 与提速 | 非圆弧 `min(turn_speed, JUNCTION_EXIT_SPEED_CM_S = 60)`；滚动圆弧保持 `arc_exit_speed_cm_s`（`turn_speed`）。圆弧与非圆弧转弯离口后经 `post_turn_aligning` 门禁（连续 3 帧窄线居中 `\|position\|<=1.5`、航向 `<=0.06 rad`、角速度 `<=0.50 rad/s`）：未达标前按 `POST_TURN_SLOW_ACCEL_CM_S2(250)` 缓升并封顶 `90 cm/s`，达标后切 `TURN_EXIT_ACCEL_CM_S2(1000)` 弹射提速 |
 | 通过型节点 | `<3` 口行 `COMPONENT_RECOVERY_SPEED_CM_S = 60`；`>=3` 口行不降速、不重置 `braking_slew`、非目标过口 `enter_clear` 不置 `post_turn_slow` |
-| 满速 / 前馈 | `VEHICLE_MAX_SPEED_CM_S = 190`，`SPEED_FEEDFORWARD = 255/190` |
+| 满速 / 前馈 | `VEHICLE_MAX_SPEED_CM_S = 240`（初值，待 25 mm 轮实测），`SPEED_FEEDFORWARD = 255/240` |
 | 单轮天花板 | `WHEEL_TARGET_MAX_CM_S = 500`（表值不得超过） |
 
 - 目标不是实测。降目标不等于已降速；堵转/反向/速度 PID 保护照旧。
@@ -173,9 +173,8 @@
 - 编码器降级航向 `turn = (Δl − Δr)/WHEEL_TRACK_CM × ODOMETRY_HEADING_SCALE(0.748)`；
   标定步骤：读 `handoff_turn_rad` + 量车体实际角 → `新系数 = 当前系数 × A/(handoff×180/π)`。
   同一条 90° 行 IMU 与编码器分支的交棒角应差 ≤4°。
-- **未实现**：`include/mpu6050.h` 里声明了 `mpu6050_recovery_probe()`、
-  `motion_config.h` 里有 `MPU6050_RECOVERY_PROBE_INTERVAL_FRAMES` 等“自动切回 IMU”常量，
-  但 `src/` 无实现、无调用。不要据此宣称已支持运行期自恢复。
+- **轴映射与 3D 防拿起**：`MPU6050_YAW_AXIS`（`0=X / 1=Y / 2=Z`，竖装默认 `1=Y`）与 `MPU6050_FWD_AXIS`（竖装默认 `2=Z`），`g_diagnostics.imu_gyro_raw[0..2]` 暴露原始三轴便于核对；`tilt_guard_set_baseline()` 在启动静止时锁存 3D 重力单位基线，平装/倒装/竖装全自动防拿起。
+- 运行期自恢复未启用，已清理旧残留宏与未实现声明。
 
 ## 9. PC13 状态灯
 
@@ -188,10 +187,11 @@
 
 ## 10. 控制周期与计时保护
 
-- 固定 5 ms，PID 用实际 `dt`；单次间隔 > `CONTROL_MAX_INTERVAL_MS`(15 ms) → 锁存停车。
-- 计算耗时用 DWT（1/64 µs）写入 `task_duration_us`：**单周期 ≥5 ms 只记录**；
-  连续 2 周期超预算或单次 ≥10 ms 才锁存 `LINE_STOP_FAULT`（只在受控行驶时 arm）。
+- 固定 **2 ms（500 Hz）**，PID 用实际 `dt`；单次间隔 > `CONTROL_MAX_INTERVAL_MS`(6 ms) → 锁存停车。
+- 计算耗时用 DWT（1/64 µs）写入 `task_duration_us`：**单周期 ≥2 ms 只记录**；
+  连续 2 周期超预算或单次 ≥4 ms 才锁存 `LINE_STOP_FAULT`（只在受控行驶时 arm）。
   触发值写 `task_timing_fault_us`，IDLE/STOPPED 只留峰值 `task_overrun_peak_us`。
+- 无刷负压风扇（`src/esc.c`）：`PA15 / TIM2_CH1`（`TIM2_PARTIAL_1` + `SWJ_NOJTAG`），上电 `1000 µs` 解锁，IMU 校准期间停转，START 先软启动预增压 `0.25 s` 再起步，直道/刹车/圆弧动态协同，任何停止或异常立即归零停转。
   **不要放宽**：若仍超预算，先看 `imu_retry_count/imu_fault_count` 与实测分布。
 - IWDG 只作卡死复位退路；不要在运行中冻结看门狗后宣称“暂停会安全停车”。
 

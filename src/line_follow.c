@@ -53,6 +53,16 @@ void line_follow_acknowledge_tilt(LineFollow *f)
         f->stop_reason = LINE_STOP_NONE;
 }
 
+/* 速度自适应转向增益：高速直道按速度平滑降低离散灰度位置外环灵敏度，
+ * 配合加强后的陀螺仪角速度内环阻尼（STRAIGHT_YAW_DAMPING），抑制轻量化车身高速画龙。 */
+static float steer_speed_scale(float speed_cm_s)
+{
+    if (speed_cm_s <= STEER_SPEED_SCHED_REF_CM_S || STEER_SPEED_SCHED_REF_CM_S <= 1.0f)
+        return 1.0f;
+    float s = STEER_SPEED_SCHED_REF_CM_S / speed_cm_s;
+    return s < STEER_SPEED_SCHED_MIN_GAIN ? STEER_SPEED_SCHED_MIN_GAIN : s;
+}
+
 /* 只记录请求结果，不排队、不放宽连续白线与故障门禁。 */
 static bool start_allowed(LineFollow *f, bool stable)
 {
@@ -1112,10 +1122,11 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             if(!pid_update(&f->pid,obs.position,dt,.5f*next,&correction)) {
                 line_follow_stop(f,LINE_STOP_FAULT);return;
             }
-            /* 横摆阻尼只用实测角速度压抖动；横向偏差永远由灰度 PID 决定。 */
-            correction-=(f->route.arc_just_exited||f->route.state==ROUTE_CLEARING)
-                ?CORNER_ARC_EXIT_DAMPING*f->turn_yaw_rate_rad_s
-                :STRAIGHT_YAW_DAMPING*f->turn_yaw_rate_rad_s;
+            /* 速度自适应调度 + 陀螺仪角速度阻尼内环：高速柔和离散灰度跳变，强化角速度阻尼稳直道。 */
+            correction *= steer_speed_scale(fmaxf(base, fmaxf(f->odometry.left_speed_cm_s, f->odometry.right_speed_cm_s)));
+            correction -= (f->route.arc_just_exited || f->route.state == ROUTE_CLEARING)
+                ? CORNER_ARC_EXIT_DAMPING * f->turn_yaw_rate_rad_s
+                : STRAIGHT_YAW_DAMPING * f->turn_yaw_rate_rad_s;
             f->state=LINE_TRACKING;
             outer_targets(f,base,correction,dt);
         } else {
@@ -1437,6 +1448,8 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                 line_follow_stop(f, LINE_STOP_FAULT);
                 return;
             }
+            correction *= steer_speed_scale(fmaxf(base, fmaxf(f->odometry.left_speed_cm_s, f->odometry.right_speed_cm_s)));
+            correction -= STRAIGHT_YAW_DAMPING * f->turn_yaw_rate_rad_s;
         } else {
             pid_reset(&f->pid);
             correction=HEADING_KP_CM_S_PER_RAD*
@@ -1666,4 +1679,20 @@ void line_follow_update(LineFollow *f, GrayObservation obs, EncoderCounts counts
                         uint32_t now_ms, float dt, bool start_request)
 {
     line_follow_update_heading(f, obs, counts, now_ms, dt, start_request, false, 0.0f);
+}
+
+float line_follow_recommended_esc_throttle(const LineFollow *f)
+{
+    if (!f || f->state == LINE_IDLE || f->state == LINE_STOPPED) return 0.0f;
+#if PRESET_ROUTE_ENABLED
+    if (f->route.state == ROUTE_BRAKING || f->braking_reverse_active)
+        return ESC_BRAKE_THROTTLE;
+    if (f->route.state == ROUTE_EXECUTING || f->route.arc_active || f->route.arc_just_exited)
+        return ESC_CORNER_THROTTLE;
+    /* 弯前重刹或临近角点（前瞻 <= 25 cm）提前增压，补偿无刷风扇转速建立时间。 */
+    if ((f->braking_active && f->braking_required_cm_s2 > 150.0f) ||
+        (f->route.pose_mode && isfinite(f->route.pose_gap_bar_cm) && f->route.pose_gap_bar_cm <= 25.0f))
+        return fmaxf(ESC_BRAKE_THROTTLE, ESC_CORNER_THROTTLE);
+#endif
+    return ESC_CRUISE_THROTTLE;
 }

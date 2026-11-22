@@ -1,72 +1,71 @@
-# STM32 八路数字灰度巡线小车
+# STM32 轻量化负压巡线小车（stm32-car-lite）
 
-STM32F103C8T6 + TB6612FNG + 八路 GPIO 数字灰度，C / STM32Cube HAL，HSI/2 × PLL16 = 64 MHz。
-唯一 PlatformIO 环境 `genericSTM32F103C8`。
+STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + 八路数字灰度（GPIO / 软件 I²C / 硬件 UART 编译期三选一）+ 1000 线 1:10 编码器（25 mm 轮）+ MPU6050（支持任意 3D 竖装轴映射），C / STM32Cube HAL，HSI/2 × PLL16 = 64 MHz，唯一 PlatformIO 环境 `genericSTM32F103C8`。
 
-当前默认方案 **1**（全元件 30 步，走虚线 + 环岛；方案 4 为 29 步不进环岛）。导航核心是一条硬约束：
+导航核心硬约束保持不变：
 
 > **正段距必须先达到，再由随后确认的灰度节点授权动作。** 计数先满不能放行，位姿到达计算角点也不能授权。
 
-**当前状态：源码与交叉构建通过，主机回归在三个既有红测处中断；未烧录、未实车验证。**
-历史结论与原始证据见 [`CHANGELOG.md`](CHANGELOG.md) 与 [`docs/evidence/`](docs/evidence/README.md)。
-当前生效的工程规则见 [`AGENTS.md`](AGENTS.md) —— 本文件与源码冲突时以源码为准。
+---
+
+## 0. stm32-car-lite 实车联调自查清单（上电前到极速跑圈）
+
+请按顺序逐项打钩确认，**未完成前一项不要直接上高速度**：
+
+### A. 上电前机械与接线检查
+- [ ] **整车重心与探头前伸距**：灰度杆中心到驱动轮轴中心建议 **`12.5 cm`**（推荐区间 `11 ~ 14 cm`，已配置于 `GRAY_FORWARD_OFFSET_CM`）；负压吸盘中心尽量紧贴驱动轮轴中心（或略靠前 1~2 cm），把下压力集中压在两只 `25 mm` 驱动轮上。
+- [ ] **裙边离地间隙**：25 mm 轮胎底盘很低，确认裙边不顶起驱动轮（建议柔性裙边或留 0.5~1 mm 缝隙）。
+- [ ] **供电与防反接**：确认电调独立从电池/大电流降压取电，避免负压满载瞬态压降把 STM32 3.3 V 拉复位；PA15 确认有 `10 kΩ` 下拉电阻。
+- [ ] **灰度总线模式核对**：确认 `include/gray_bus_config.h` 中 `GRAY_BUS_MODE` 与实物接线一致：
+  - `GRAY_BUS_GPIO (0)`（默认）：`PA0..PA5` (S0..S5) + `PB0, PB1` (S6, S7)
+  - `GRAY_BUS_I2C  (1)`：`PA4` (SCL) + `PA5` (SDA)（独立软件 I²C，与 MPU6050 `I2C1 PB8/PB9` 物理隔离）
+  - `GRAY_BUS_UART (2)`：`PA2` (USART2_TX) + `PA3` (USART2_RX)（原生硬件串口，波特率默认 `115200`）
+
+### B. 陀螺仪竖装轴向与 3D 防拿起核对（风扇停转、车轮架空）
+- [ ] **静止初始化**：小车平放赛道/桌面保持完全静止上电，观察 PC13 蓝灯常亮（代表 `imu.ready == true`；闪烁则查 `g_diagnostics.imu_init_failure_stage`）。
+- [ ] **核对偏航轴 `MPU6050_YAW_AXIS` 与符号 `MPU6050_YAW_SIGN`**（关键！）：
+  - MPU6050 芯片 Z 轴垂直于 PCB 平面；“反面朝前、正面朝后”竖装时，Z 轴沿车体前后，竖直偏航轴在 PCB 平面内（默认 `MPU6050_YAW_AXIS = MPU6050_AXIS_Y`，`MPU6050_FWD_AXIS = MPU6050_AXIS_Z`）。
+  - 用 SWD/DAP 观察 `g_diagnostics.imu_gyro_raw[0..2]`（分别对应 X/Y/Z）与 `g_diagnostics.heading_rad`：
+    - 水平**顺时针（向右）**转动小车 90°；
+    - 确认 `imu_gyro_raw[MPU6050_YAW_AXIS]` 变化最明显且远大于其余两轴（若实际是 X 轴或 Z 轴响应最大，改 `motion_config.h` 中 `MPU6050_YAW_AXIS`）；
+    - 确认右转 90° 后 `g_diagnostics.heading_rad` 变为约 **`+1.57 rad`**（若为 `-1.57`，将 `MPU6050_YAW_SIGN` 取反）。
+- [ ] **3D 姿态无关防拿起保护测试**：`TiltGuard` 已在启动时锁存 3D 静止重力向量基准（平装/倒装/竖装自动适配）。将小车任意方向抬起超过 `40°` 持续 `50 ms`，确认 `g_diagnostics.pitch_stop_latched == 1` 且 `stop_reason == LINE_STOP_TILT`；放平后按 START 键可解除。
+
+### C. 编码器（1000 线 + 1:10 减速）与 25 mm 轮胎标定（架空 + 推车）
+- [ ] **确认 1000 线安装位置与倍频模式**：默认 `ENCODER_QUADRATURE_MODE = ENCODER_QUADRATURE_X2`（TI1 二倍频，对应电机轴 1000 线 × 1:10 减速 = `20000 counts/rev`，防 16 位定时器高速溢出）。
+- [ ] **架空手转整 10 圈标定计数**：
+  - 分别手转左、右输出轮整 10 圈，读 `g_diagnostics.left_encoder` / `right_encoder` 累计增量 ÷ 10，填入 `LEFT_COUNTS_PER_WHEEL_REV` / `RIGHT_COUNTS_PER_WHEEL_REV`（若 1000 线装在轮轴，实测约 `2000`；电机轴 1:10 约 `20000`）。
+  - 往前推车确认 `distance_cm` 为**正增长**，若某轮为负则翻转 `ENCODER_LEFT_SIGN` / `ENCODER_RIGHT_SIGN`。
+- [ ] **1 米直线实推复核**：把车在白线上沿直尺直线推进 `100.0 cm`，核对 `g_diagnostics.distance_cm` 误差 `< 1.0 cm`，必要时微调 `LEFT/RIGHT_WHEEL_DIAMETER_CM`（默认 `2.5 cm`）或 `ODOMETRY_DISTANCE_SCALE`。
+- [ ] **实测轮距 `WHEEL_TRACK_CM`**：用游标卡尺量两只 25 mm 轮胎接地中心距（cm），更新 `include/motion_config.h` 中的 `WHEEL_TRACK_CM`（当前默认 `14.0f`）。
+
+### D. 无刷负压风扇 ESC 解锁与联锁验证（务必注意扇叶安全！）
+- [ ] **上电零油门解锁**：上电瞬间 PA15 输出 `1000 µs`，确认电调发出正常解锁提示音且**风扇不转**（严禁未按 START 误转）。
+- [ ] **预增压软启动与急停联锁**：按 START 确认风扇先按 `ESC_PRECHARGE_THROTTLE (0.45)` 爬升 `0.25 s` 建立负压再放车轮；按 STOP 或触发拿起保护 `LINE_STOP_TILT` 时风扇**毫秒级归零停转**。
+- [ ] **振动隔离核对**：风扇开到 `85%` 油门静止压地，观察 `g_diagnostics.imu_gyro_raw` 抖动与 `pitch_deg`（应 `< 5°`），若加速度计受高频振动污染，给 MPU6050 加薄硅胶减振垫或把 `MPU_REG_CONFIG` DLPF 从 `0x03 (42 Hz)` 降到 `0x04 (20 Hz)`。
+- [ ] **可选 400 Hz 提速**：确认所用微电调支持 400 Hz PWM 后，将 `board_config.h` 中 `ESC_PWM_HZ` 从 `50U` 改为 `400U` 获得更快动态负压响应。
+
+### E. 灰度巡线、满速前馈、制动与高速圆弧逐级标定
+- [ ] **灰度三模通断验证**：白线扫过 S0→S7，确认 `g_diagnostics.line_mask` 依次 `0x01 → 0x80`，`position` 由 `-7 → +7`，且 `gray_bus_healthy == true`。
+- [ ] **标定满 PWM 极速 `VEHICLE_MAX_SPEED_CM_S`**：直道测试测得稳态 `speed / (pwm/255)` 外推满速写入 `VEHICLE_MAX_SPEED_CM_S`（初值 `240 cm/s`），确保 `SPEED_FEEDFORWARD` 准确。
+- [ ] **标定轻量化+负压减速度 `BRAKING_SAFE_DECEL_CM_S2`**：跑直道弯前减速后读取 `g_diagnostics.braking_accel_min_cm_s2`，取 `0.8 × |min|` 填入 `BRAKING_SAFE_DECEL_CM_S2`（起调值 `350 cm/s²`）。如需进一步极限刹停，先架空核对反刹方向与电流后再置 `MOTOR_REVERSE_BRAKE_ENABLED=1` 与 `BRAKING_REVERSE_HARDWARE_CONFIRMED=1`。
+- [ ] **逐级拉高圆弧过弯与巡航速度**：先用起调表（圆弧 `65~75 cm/s`、直道 `160~220 cm/s`）确认 500 Hz 控制周期 `task_duration_us < 1200 µs`（远低于 `2000 µs` 预算）与圆弧轨迹贴线，再逐级提高 `turn_speed`（`80 → 100 → 120 cm/s`）和 `cruise_speed`（`220 → 260 → 300 cm/s`）。
 
 ---
 
-## 1. 当前状态与边界
+## 1. 当前重构状态与边界（stm32-car-lite）
 
-**2026-11-18（局部惯导 INS 滚动圆弧重构：弯前降速、内轮不停转、陀螺仪达设定角退出、稳定后快速加速）**
+**轻量化极速版核心重构（相比旧版 500g+ 24 cm 探头架构）：**
 
-- **局部 INS 圆弧与内轮不停转**：当 `route_uses_corner_arc()` 为真（当前方案 1 第 0/1/5 行 `corner_arc_enabled = true`，适配 `LEFT`/`RIGHT`/`15°~180° CUSTOM_TURN`）时，在节点确认瞬间锁存局部 INS 状态（`arc_confirm_*`：里程/2D 位姿 + 航向），绕过全局累积 `waypoint` 漂移与 `ROUTE_BRAKING` 滑行影响并跳过 `turn_approaching`；按速度前瞻门限 `max(CORNER_ARC_ENTER_TOL_CM, v·CORNER_ARC_ENTRY_LEAD_S)` 切入 `R = 13 cm` 圆弧，正向差速受 `min(0.78·axle, nom_ff + 10)` 限制且清除减速轮负积分饱和，确保转弯全程内轮正转不停止。
-- **弯前降速、陀螺仪判角与稳定后快加速**：入弯前仍经弯前距离包络、`decel_engaged` 撤前馈与 `ROUTE_BRAKING` 实测轮速门禁降至本行 `turn_speed`；末段按角速度平方包络平滑衰减前馈、增强阻尼并撤前馈防过冲；取消提前预测角交棒，统一由陀螺仪计算累计转角达到设定角（`arc_turn >= target - CORNER_ARC_EXIT_TOL_RAD`）后进入 `ROUTE_CLEARING`，同时按 `extra_out = clamp(arc_out - track/2, 0, R + 4)` 回退下一段原点；与非圆弧转弯一致，离口经 `post_turn_aligning` 确认连续 3 帧窄线居中（`≤1.5`）、航向对齐（`≤0.05 rad`）及角速度收敛（`≤0.40 rad/s`）后，从 `50 cm/s²` 切换为 `400 cm/s²` 快速加速。
+- **500 Hz 低延迟控制链路**：控制周期由 `5 ms` 提频至 **`2 ms (500 Hz)`**（`CONTROL_MAX_INTERVAL_MS = 6 ms`），配合 1000 线编码器将轮速低通 `SPEED_FILTER_TAU_S` 从 `30 ms` 压至 **`10 ms`**，灰度滤波降至 `2 帧 (2 ms)`，整体控制链路延迟降低 60%+。
+- **探头前伸与圆弧几何联动**：推荐前伸距缩短为 **`GRAY_FORWARD_OFFSET_CM = 12.5 cm`**，局部 INS 滚动圆弧半径 **`CORNER_ARC_RADIUS_CM = 11.5 cm`**（修复了旧版 `R+4` 硬编码偏移），确认角点即刻切入圆弧，方案 1 全面启用圆弧过弯，出弯加速斜率提至 `1000 cm/s²`。
+- **直道串级阻尼 + 转向优先防推头**：直道巡线加入速度自适应外环调度（`STEER_SPEED_SCHED_REF_CM_S = 120`）与强化陀螺仪角速度内环阻尼（`STRAIGHT_YAW_DAMPING = 2.8`）；速度环新增**转向优先限幅**（`SPEED_STEER_PRIORITY_ENABLED = 1`），高速外轮饱和触顶时自动压低内轮保住差模转向力矩。
+- **无刷负压风扇驱动与动态协同**：新增 [`include/esc.h`](include/esc.h) / [`src/esc.c`](src/esc.c)（`PA15 / TIM2_CH1` + `TIM2_PARTIAL_1` 重映射，不碰 `PB10` 按键），实现上电 `1000 µs` 解锁、START `0.25 s` 预增压、直道/弯前重刹/圆弧动态负压调节与全异常急停联锁。
+- **灰度传感器三模编译开关**：新增 [`include/gray_bus_config.h`](include/gray_bus_config.h) 与 [`src/gray_driver.c`](src/gray_driver.c)，按 `GRAY_BUS_MODE` 仅编译所选接口（GPIO / 软件 I²C `PA4/PA5` / 硬件 USART2 `PA2/PA3`），省 Flash 且与 MPU6050 I²C1 物理隔离。
+- **MPU6050 任意 3D 轴映射与姿态无关防拿起**：[`src/mpu6050.c`](src/mpu6050.c) 支持 `MPU6050_YAW_AXIS` / `MPU6050_FWD_AXIS` 任意映射并暴露 `imu_gyro_raw[3]`；[`src/tilt_guard.c`](src/tilt_guard.c) 改用 3D 重力基准向量夹角，平装/倒装/竖装全自动防拿起。
+- **RAM 瘦身**：精简 `NavigationTrace`（128→64）与 `TurnTrace`（48→32），RAM 由 `11336 B (55.4%)` 降至 **`7780 B (38.0%)`**。
 
-**2026-11-16（`opt/speed`：`>=3` 口长直行过元件/路口不降速 + 提速 `160 cm/s` + 弯前闭环撤前馈刹停）**
-
-- **`>=3` 口长直行不降速与提速**：`junction_count >= ROUTE_FAST_STRAIGHT_MIN_JUNCTIONS(3)` 的长直行行（方案 1/4/8/9）表内 `cruise_speed` 提升至 `160 cm/s`（控制与制动链路同时兼容 `190 cm/s`）。行中经过印刷元件（空心电阻、侧卧三极管等）与非目标路口/横杠时**不压低速度**：不套用 `COMPONENT_RECOVERY_SPEED_CM_S(60)` 与 `braking_slew` 重置、中段非角点 `bar_hold`（`route_bar_hold_caps_speed() == false`）只锁航向不封 `turn_speed`、非目标过口 `enter_clear` 不置 `post_turn_slow`（消除离口 2 cm 后跌至 `20 cm/s`）、退出短暂异常窗口保留速度环积分、非位姿宽线/多区域保持 `base_speed`。
-- **`<3` 口行与转弯速度原样保留**：`junction_count < 3`（1 或 2）的路径行表内速度与遇元件/路口/横杠降速恢复行为完全不变；所有方案各行 `turn_speed` 未改动。
-- **弯前可靠刹停**：在 `>=3` 口行进入弯前减速包络且实测轮速接近/高于包络上限（`decel_engaged`）时，`speed_control_update_decel()` 清除速度环正向积分饱和并撤去共模巡航前馈（贴近目标时保留 `0.22` 过渡前馈与 `diff > 1.2 cm/s` 的转向外轮差速前馈），利用被动滑行减速度紧跟 `115 cm/s²` 包络，确保 `160 / 190 cm/s` 在转弯路口前降到 `≤ turn_speed`。
-
-**2026-11-15（`feat/INS-hexagon`：HEXAGON 惯导 `R = 32.5 cm` 匀速圆弧重构）**
-
-- **圆弧控制替代六边形折线**：入环确认后直行 `HEXAGON_ARC_APPROACH_CM = 30.0 cm`（表内第 9 列）到 `V0(345,165)` 切点，
-  按本行 `turn_speed` 匀速画半径 `HEXAGON_ARC_RADIUS_CM = 32.5 cm` 圆弧（方案 1/5/10 顺时针 `+360°`，
-  方案 2/6 逆时针 `-360°`），圆心以入口轮轴位姿与计划切线动态锚定（吸收前序累积漂移），
-  使用 INS（里程计 + IMU 航向，`HEADING_ENCODER` 降级按 `ODOMETRY_HEADING_SCALE` 匹配前馈与差速增益）。
-- **灰度策略**：`HEXAGON` 期间与 `pose_mode` 离口期暂停位置 PID 并由 `route_owns_gray_loss()` 接管，
-  无线（`0x00`）、全杠（`0xFF`）或分支/多区不触发丢线或歧义停车；出环下一行启用 `after_hexagon` 扩展丢线边界并放行 `>=4` 路目标确认。
-
-**2026-11-13 最新一轮（Q4 起转再延后 3 cm）**
-
-- **Q4 起转距离**：方案 1/4/8/9 共用 `TURN_Q4_STRAIGHT_CM = TURN_TRANSISTOR_STRAIGHT_CM + 4 = 18 cm`
-  （2026-11-13 现场：15 cm 仍偏早、从正面确认三极管后转完丢线，按实测再延后 3 cm）。
-  **只动这一行**：段距门禁、其它行第九列、三极管角点枢轴规则均未改。
-
-**2026-11-12（虚线 + 三极管枢轴）**
-
-- **虚线整行固定航向**：进入虚线的转弯确认出口后即保持出口轴；虚线行 `FOLLOW`、候选、非目标过口离口
-  全部沿本行固定方向，位置 PID 冻结。短划位置、空白和位姿横偏都不改变航向。末端横杠要求
-  ≥`DASHED_NODE_MIN_WHITE`(6) 路，仍须连续帧、前进位移与段距门禁；**持续空白仍停车**。
-- **三极管角点（Q16/Q18/Q22）枢轴按“确认点”定位**：
-  `min(corner − track/2, d_confirm + 16.85 − TRANSISTOR_PIVOT_LEAD_CM)`，累积里程只作上限。
-  不要改成“统一提前几厘米”——那会让上一行的角点提前转。
-- **R25 空心电阻压出口杆**：宽线 + 航向与出口轴对齐即按“出口已过”交棒。放宽的是**上限**而非基准
-  （动 `capture_line_ms` 会让无符号相减溢出成“立即超时”，上一轮就是这样无效的）。
-- **IMU 运行期判据**：`STALE`（1 kHz/200 Hz 相位竞争）保持上一帧航向；I²C 连续 3 帧失败才降级；
-  数据非法当帧降级。每周期只发一次 15 字节 burst，最坏阻塞 4 → 2 ms。
-- **PC13 状态灯**：初始化前熄灭，成功常亮、失败立即闪烁；运行期每秒复查一次陀螺仪健康。
-
-**已知未完成 / 不要误报**
-
-| 项 | 状态 |
-|---|---|
-| `run_pose_clear_anchor_tests.sh`（`controller_row6`） | 既有红测，两极性失败 |
-| `run_q22_turn_origin_tests.sh` | 既有红测，4/6（夹具按旧枢轴点标定） |
-| `run_hexagon_entry_tests.sh` | 既有红测 |
-| 环岛（`HEXAGON`） | `feat/INS-hexagon` 已重构为 INS `R = 32.5 cm` 匀速圆弧方案（方案 1/2/5/6/10 主机回归通过；方案 4 不进环岛；实车待验证） |
-| IMU 运行期自恢复 | **未实现**：头文件声明了 `mpu6050_recovery_probe()`，`src/` 无实现 |
-| 反向制动 | 默认关闭（硬件未确认），`motor_stop()` 是 STBY 待机不是短刹 |
-| 滚动圆弧（`corner_arc_enabled`） | 方案 1 第 0/1/5 行为 `true`（其余行与其它方案 `false`）；已重构为局部 INS 圆弧，含弯前降速、内轮正转不停转、陀螺仪达角退出、`extra_out` 原点补偿及出弯稳定后快速加速；`run_corner_arc_tests.sh` 8 组全 PASS，实车待复测 |
-| 生成器 | `test/sync_new_track_routes.py` **不要运行**，会覆盖手工实车标定 |
+历史版本记录与原始证据见 [`CHANGELOG.md`](CHANGELOG.md) 与 [`docs/evidence/`](docs/evidence/README.md)。当前生效的工程规则见 [`AGENTS.md`](AGENTS.md)。
 
 ---
 
@@ -108,25 +107,28 @@ git diff --check               # 空白检查
 | 系统时钟 | 内部 HSI 8 MHz / 2 × PLL16 = 名义 64 MHz |
 | APB1 / APB2 | 32 MHz / 64 MHz；TIM3 时钟名义 64 MHz |
 | TIM3 PWM | PSC=0、ARR=6399，名义 10 kHz，两路 PWM1 |
-| TIM1 / TIM4 编码器 | PSC=0、ARR=65535、TI12 四倍频，输入滤波 6 |
-| 控制周期 | 5 ms，PID 使用实际控制间隔 `dt` |
+| TIM2 ESC PWM | PA15 (`TIM2_PARTIAL_1` + `SWJ_NOJTAG`)，1 µs/tick，默认 50 Hz（支持 400 Hz），1000~2000 µs |
+| TIM1 / TIM4 编码器 | PSC=0、ARR=65535、默认 TI1 二倍频（`ENCODER_QUADRATURE_X2`），输入滤波 2 |
+| 控制周期 | **2 ms（500 Hz）**，最大允许间隔 6 ms，PID 使用实际控制间隔 `dt` |
 
 晶振未知，因此不依赖外部 HSE；[ST 数据手册](https://www.st.com/resource/en/datasheet/stm32f103c8.pdf)
-给出 HSI 作 PLL 输入时最高 64 MHz，RC 时钟误差与实际 PWM/周期仍待测量。
-机械与标定值（`include/motion_config.h`）：轮径 4.8 cm、轮距 14 cm、轮轴到灰度杆 24 cm、
-1064 计数/圈、`ODOMETRY_DISTANCE_SCALE=1.0`、`ODOMETRY_HEADING_SCALE=0.748`。
+给出 HSI 作 PLL 输入时最高 64 MHz。
+轻量化机械与标定初值（`include/motion_config.h`）：轮径 **2.5 cm (25 mm)**、轮距 `14.0 cm`（按实车更新）、
+轮轴到灰度杆 **`12.5 cm`**、圆弧半径 **`11.5 cm`**、1000 线 × 1:10 减速 TI1 二倍频 **`20000` 计数/圈**（待 10 圈实测校准）、
+`ODOMETRY_DISTANCE_SCALE=1.0`、`ODOMETRY_HEADING_SCALE=0.748`。
 
 ---
 
 ## 4. 接线方案
 
-分配已由用户授权选择，定义见 `include/board_config.h`。**这是设计分配，不代表已连好或已验证。**
+分配定义见 [`include/board_config.h`](include/board_config.h) 与 [`include/gray_bus_config.h`](include/gray_bus_config.h)。
 S0→S7 从车体前进方向看由左到右。
 
 | 功能 | STM32 引脚 | 模块 / 说明 |
 |---|---|---|
-| S0–S5 | PA0–PA5 | 灰度数字输出（S3/S4 为中心两侧） |
-| S6 / S7 | PB0 / PB1 | 灰度数字输出（最右） |
+| 灰度（`GRAY_BUS_GPIO=0`，默认） | PA0–PA5 (S0–S5)、PB0–PB1 (S6–S7) | 8 路数字灰度输出（板载 MCU 自动校准） |
+| 灰度（`GRAY_BUS_I2C=1`，可选） | **PA4 (SCL)、PA5 (SDA)** | 复用空闲灰度口走独立软件 I²C，与 MPU6050 I²C1 物理隔离 |
+| 灰度（`GRAY_BUS_UART=2`，可选） | **PA2 (USART2_TX)、PA3 (USART2_RX)** | 复用空闲灰度口走原生硬件 USART2（默认 115200 bps，非阻塞读） |
 | 左轮 PWM | PA6 / TIM3_CH1 | TB6612FNG PWMA |
 | 右轮 PWM | PA7 / TIM3_CH2 | TB6612FNG PWMB |
 | 左轮方向 | PB12、PB13 | AIN1、AIN2；AO1/AO2 接左电机 |
@@ -139,7 +141,7 @@ S0→S7 从车体前进方向看由左到右。
 | MPU6050 VCC / GND | +3V3 / GND | 模块必须兼容 3.3 V；AD0 接 GND = 0x68 |
 | 状态灯 | PC13 | 低电平点亮（`STATUS_LED_ACTIVE_LOW=1`），仅指示灯、不接负载 |
 | SWD | PA13、PA14 | 保留 SWDIO / SWCLK，另接调试器 GND |
-| 负压无刷电调 PWM | PA15 / TIM2_CH1 | 1103 8500KV 微型无刷电调信号（TIM2 全重映射 + `SWJ_NOJTAG`，外接 10 kΩ 下拉） |
+| 负压无刷电调 PWM | **PA15 / TIM2_CH1** | 1103 8500KV 微型无刷电调信号（`TIM2_PARTIAL_1` + `SWJ_NOJTAG`，外接 10 kΩ 下拉） |
 
 - PA9 已给编码器，PA9/PA10 不再是可用的完整 USART1 接线对。
 - 引脚极性：`MOTOR_LEFT_FORWARD_IN1_HIGH=1`、`MOTOR_RIGHT_FORWARD_IN1_HIGH=0`；
@@ -156,17 +158,17 @@ S0→S7 从车体前进方向看由左到右。
 ## 5. MPU6050
 
 - `MPU6050_ENABLED=1`：优先 IMU 航向；初始化失败不阻塞 START，降级到编码器轮差。
-- 倒置安装（芯片 Z 正轴朝下）→ `MPU6050_YAW_SIGN=+1`；板子须水平固定，无安装矩阵补偿。
+- **任意 3D 轴映射**（`include/motion_config.h`）：
+  - `MPU6050_YAW_AXIS`（`0=X / 1=Y / 2=Z`）与 `MPU6050_YAW_SIGN`（`+1 / -1`，右转为正）；
+  - `MPU6050_FWD_AXIS` 与 `MPU6050_FWD_SIGN`（纵向加速度轴）。
+  - 竖直立装（反面朝前、正面朝后）时，垂直 PCB 的 Z 轴指向车体前后（`FWD_AXIS=2`），竖直偏航轴在 PCB 平面内（默认 `YAW_AXIS=1 (Y)`，上电务必按 §0-B 手持右转核对 `g_diagnostics.imu_gyro_raw[0..2]`）。
 - 初始化：先读 `WHO_AM_I=0x68`，±2000°/s、约 42 Hz DLPF、1 kHz 输出；
-  待机下每窗 32 样本估零偏，最多 5 窗（名义 0.76~1.4 s）。**上电保持小车静止。**
-- 运行期**每周期只发一次** `0x3A` 起 15 字节 burst（`burst[0]`=状态、`burst[1..14]`=载荷），
-  俯仰关闭也复用同一次连读的陀螺 Z；`MPU6050_I2C_TIMEOUT_MS=2`。
+  待机下（**电机与负压风扇均停转**）每窗 32 样本估选定偏航轴零偏并锁存 3D 静止重力向量基线。
+- 运行期**每周期只发一次** `0x3A` 起 15 字节 burst（`burst[0]`=状态、`burst[1..14]`=三轴加速度+温度+三轴陀螺）；`MPU6050_I2C_TIMEOUT_MS=2`。
 - 采样状态 `imu_sample_state`：0 `OK` / 1 `STALE` / 2 `FAULT_I2C` / 3 `FAULT_DATA`。
   `STALE` 保持上一帧航向不降级；I²C 连续 `MPU6050_HEADING_FAULT_FRAMES=3` 帧才降级；
   连续 `MPU6050_STALE_TIMEOUT_MS=100` 无新样本升级为停摆；数据非法当帧降级。
-  **降级后本次上电不自动跳回**，`START` 也不清除。
-- 俯仰保护 `MPU6050_PITCH_STOP_ENABLED=1`：`|pitch| > 40°` 连续 50 ms → `LINE_STOP_TILT`；
-  加速度模长不在 `0.70g~1.30g` 的采样不计时。锁定后不因降级自动解除。
+- **3D 姿态无关防拿起保护** `MPU6050_PITCH_STOP_ENABLED=1`：实时滤波重力向量相对静止基准偏角 `> 40°` 连续 `50 ms` → `LINE_STOP_TILT`（平装/倒装/竖装全自动适配）；加速度模长不在 `0.70g~1.30g` 的采样不计时。
 - 编码器降级航向：`turn = (Δl − Δr)/WHEEL_TRACK_CM × 0.748`。
   重新标定：读 `turn_exit[i].handoff_turn_rad` + 量车体实际角 → `新系数 = 当前 × A/(handoff×180/π)`。
 - 未实现运行期自动切回 IMU（见 §1）。

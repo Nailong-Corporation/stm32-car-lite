@@ -527,9 +527,12 @@ static void begin_action(RoutePlanner *p,float d,float h,uint32_t now)
         if(p->pose_cross_valid &&
            fabsf(wrap_rad(p->pose_seg_heading_rad-p->entry_heading))<=POST_TURN_ALIGNED_HEADING_RAD)
             hbase=p->entry_heading+wrap_rad(p->pose_seg_heading_rad-p->entry_heading);
-        float extra_lead=fmaxf(0.0f,p->steps[p->index].turn_approach_cm-9.0f);
-        float corner_lead_cm=fmaxf(CORNER_ARC_RADIUS_CM+4.0f,
-            GRAY_FORWARD_OFFSET_CM-CORNER_ARC_CONFIRM_LAG_CM)+extra_lead;
+        float extra_lead = (p->steps[p->index].turn_approach_cm >= TRANSISTOR_PIVOT_APPROACH_MIN_CM)
+            ? fmaxf(0.0f, p->steps[p->index].turn_approach_cm - TRANSISTOR_PIVOT_APPROACH_MIN_CM)
+            : 0.0f;
+        /* 随 GRAY_FORWARD_OFFSET_CM 自动联动（不再强行抬高到 R+4 cm），适配 12.5 cm 短探头。 */
+        float corner_lead_cm = fmaxf(CORNER_ARC_RADIUS_CM,
+            GRAY_FORWARD_OFFSET_CM - CORNER_ARC_CONFIRM_LAG_CM) + extra_lead;
         float base_confirm_cm=have_confirm?confirm_cm:d;
         p->arc_base_heading_rad=hbase;
         p->arc_desired_heading_rad=hbase;
@@ -547,7 +550,7 @@ static void begin_action(RoutePlanner *p,float d,float h,uint32_t now)
                 if(p->index<p->count) {
                     float wp_ahead=(p->waypoint_x_cm[p->index]-ax)*ux+
                                    (p->waypoint_y_cm[p->index]-ay)*uy;
-                    if(wp_ahead>=CORNER_ARC_RADIUS_CM+2.0f &&
+                    if(wp_ahead>=CORNER_ARC_RADIUS_CM &&
                        fabsf(wp_ahead-corner_lead_cm)<=5.0f &&
                        wp_ahead<corner_lead_cm) {
                         corner_lead_cm=wp_ahead;

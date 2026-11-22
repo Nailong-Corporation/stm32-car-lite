@@ -35,8 +35,10 @@ void speed_control_init(SpeedControl *s)
  * stall 保存低速累计秒数，pwm 接收含前馈及抗饱和 PID 的输出。
  */
 static SpeedFault wheel(Pid *pid, float target, float measured, float other_target, float dt,
-                        float *stall, bool reverse_brake, bool decel_engaged, float *pwm)
+                        float *stall, bool reverse_brake, bool decel_engaged,
+                        float *pwm, float *overshoot)
 {
+    *overshoot = 0.0f;
     if (!isfinite(target) || target < 0.0f || target > WHEEL_TARGET_MAX_CM_S ||
         !isfinite(measured)) return SPEED_FAULT_INPUT;
     if (target == 0.0f) {
@@ -51,32 +53,23 @@ static SpeedFault wheel(Pid *pid, float target, float measured, float other_targ
     /* 仅显式请求才对正向超速施加反向力矩；PID 抗饱和限制负 PWM。 */
     if (reverse_brake && measured > BRAKING_REVERSE_MIN_SPEED_CM_S &&
         measured > target + REVERSE_BRAKE_MARGIN_CM_S) {
-        /* Same speed PID error and anti-windup as forward drive; negative PWM
-         * represents torque against positive motion, never a reverse speed target. */
-        float effort=0;
-        if(!pid_update_bounded(pid,target-measured,dt,-REVERSE_BRAKE_MAX_PWM,0,
-                               0,&effort)) return SPEED_FAULT_PID;
-        *pwm=effort;
+        float effort = 0.0f;
+        if (!pid_update_bounded(pid, target - measured, dt, -REVERSE_BRAKE_MAX_PWM, 0.0f,
+                                0.0f, &effort)) return SPEED_FAULT_PID;
+        *pwm = effort;
         return SPEED_FAULT_NONE;
     }
 #else
     (void)reverse_brake;
 #endif
+    float ff = target * SPEED_FEEDFORWARD;
     if (decel_engaged) {
         float common_t = fminf(target, other_target);
         float diff_t = target - common_t;
         float overspeed = measured - target;
-        /* Only clear positive integral windup on genuine overspeed, not 0-crossing noise
-         * while holding reduced turn_speed before a junction. */
         if (overspeed > BRAKING_DECEL_INTEGRAL_CLEAR_CM_S && pid->integral > 0.0f) {
             pid->integral = 0.0f;
         }
-        /* Continuous feedforward fade over overspeed in [0, fade_band]:
-         *   overspeed <= 0       -> full steady-state feedforward (matches normal mode)
-         *   0 < overspeed < band -> linear ramp of common_ff from 1.0 down to 0.0
-         *   overspeed >= band    -> common_ff = 0.0 (full coasting decel)
-         * Steering differential above BRAKING_DECEL_STEER_MIN_CM_S stays active so
-         * line-tracking authority is preserved throughout deceleration. */
         float fade_band = fmaxf(BRAKING_DECEL_FADE_BAND_MIN_CM_S,
                                 BRAKING_DECEL_FADE_BAND_RATIO * common_t);
         float scale;
@@ -86,15 +79,23 @@ static SpeedFault wheel(Pid *pid, float target, float measured, float other_targ
         float common_ff = scale * common_t * SPEED_FEEDFORWARD;
         float steer_ff = (diff_t > BRAKING_DECEL_STEER_MIN_CM_S ? 1.0f : scale) *
                          diff_t * SPEED_FEEDFORWARD;
-        float ff = common_ff + steer_ff;
-        bool ok = pid_update_bounded(pid, target - measured, dt, 0.0f, MOTOR_PWM_LIMIT, ff, pwm);
-        if (!ok) return SPEED_FAULT_PID;
+        ff = common_ff + steer_ff;
+        if (!pid_update_bounded(pid, target - measured, dt, 0.0f, MOTOR_PWM_LIMIT, ff, pwm))
+            return SPEED_FAULT_PID;
         if (overspeed > 0.0f && pid->integral < 0.0f) pid->integral = 0.0f;
         if (common_ff == 0.0f && steer_ff == 0.0f && overspeed > 0.0f) *pwm = 0.0f;
         return SPEED_FAULT_NONE;
     }
-    return pid_update_bounded(pid, target - measured, dt, 0.0f, MOTOR_PWM_LIMIT,
-                              target * SPEED_FEEDFORWARD, pwm) ? SPEED_FAULT_NONE : SPEED_FAULT_PID;
+    if (!pid_update_bounded(pid, target - measured, dt, 0.0f, MOTOR_PWM_LIMIT, ff, pwm))
+        return SPEED_FAULT_PID;
+#if SPEED_STEER_PRIORITY_ENABLED
+    /* 记录外轮触顶时的未饱和需求余量，供双轮混控同步压低内轮、完整保住差模转向力矩防推头。 */
+    if (*pwm >= MOTOR_PWM_LIMIT - 0.01f && target > other_target) {
+        float raw = ff + pid->config.kp * (target - measured) + pid->config.ki * pid->integral;
+        if (raw > MOTOR_PWM_LIMIT) *overshoot = fminf(MOTOR_PWM_LIMIT, raw - MOTOR_PWM_LIMIT);
+    }
+#endif
+    return SPEED_FAULT_NONE;
 }
 
 /* Feedback is already filtered by odometry. A single raw reverse count at
@@ -149,13 +150,13 @@ bool speed_control_update_decel(SpeedControl *s, float lt, float rt, float lm, f
             return true; /* command remains disabled; no integrator windup. */
         }
     }
-    float l = 0, r = 0;
+    float l = 0.0f, r = 0.0f, l_over = 0.0f, r_over = 0.0f;
     if (fault == SPEED_FAULT_NONE) {
-        fault = wheel(&s->left, lt, lm, rt, dt, &s->left_stall_s, reverse_brake, decel_engaged, &l);
+        fault = wheel(&s->left, lt, lm, rt, dt, &s->left_stall_s, reverse_brake, decel_engaged, &l, &l_over);
         failed_wheel = 1;
     }
     if (fault == SPEED_FAULT_NONE) {
-        fault = wheel(&s->right, rt, rm, lt, dt, &s->right_stall_s, reverse_brake, decel_engaged, &r);
+        fault = wheel(&s->right, rt, rm, lt, dt, &s->right_stall_s, reverse_brake, decel_engaged, &r, &r_over);
         failed_wheel = 2;
     }
     if (fault != SPEED_FAULT_NONE) {
@@ -164,6 +165,10 @@ bool speed_control_update_decel(SpeedControl *s, float lt, float rt, float lm, f
         s->fault_wheel = failed_wheel;
         return false;
     }
+#if SPEED_STEER_PRIORITY_ENABLED
+    if (l_over > 0.0f && r > 0.0f) r = fmaxf(0.0f, r - l_over);
+    if (r_over > 0.0f && l > 0.0f) l = fmaxf(0.0f, l - r_over);
+#endif
     *command = (MotorCommand){l, r, lt > 0.0f || rt > 0.0f};
     return true;
 }

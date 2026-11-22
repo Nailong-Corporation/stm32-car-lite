@@ -10,6 +10,9 @@ trap 'rm -f "$test_binary"' EXIT HUP INT TERM
 run_case() {
     pitch="$1"
     "${CC:-cc}" -DMPU6050_ENABLED=1 -DMPU6050_PITCH_STOP_ENABLED="$pitch" \
+        -DMPU6050_YAW_AXIS=2U -DMPU6050_FWD_AXIS=0U -DCONTROL_MAX_INTERVAL_MS=15U \
+        -DLEFT_WHEEL_DIAMETER_CM=4.8f -DRIGHT_WHEEL_DIAMETER_CM=4.8f \
+        -DLEFT_COUNTS_PER_WHEEL_REV=1064.0f -DRIGHT_COUNTS_PER_WHEEL_REV=1064.0f \
         -DPOSE_NAV_ENABLED=0 -std=c11 -Wall -Wextra -Wno-missing-field-initializers \
         -Werror -pedantic -g -fsanitize=address,undefined -fno-omit-frame-pointer \
         -I"$project_dir/test/fakes" -I"$project_dir/include" \

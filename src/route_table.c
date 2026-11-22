@@ -1,12 +1,12 @@
 #include "route.h"
 
-/* 转弯前直走总距离（cm）：普通行遇全排横线从首个滤波帧锁航向，无横线则从节点确认起。 */
-#define TURN_RIGHT_ANGLE_STRAIGHT_CM  9.0f
-#define TURN_TRANSISTOR_STRAIGHT_CM   14.0f
-/* Q4 南下右转（方案 1/4/8/9 共用）：原 14+3 → 14+1（提前 2 cm）→ 14+4。
- * 2026-11-13 现场：14+1 时从正面确认三极管后起转仍偏早，转完丢线，
- * 按用户要求整体延后 3 cm（15 → 18）。只作用于 Q4 这一行，其它行不动。 */
-#define TURN_Q4_STRAIGHT_CM (TURN_TRANSISTOR_STRAIGHT_CM + 4.0f)
+/* 轻量化新车（GRAY_FORWARD_OFFSET_CM = 12.5 cm）转弯前直走参考值（cm）：
+ *   - 非圆弧直角备用：12.5 - 7.0(半轮距) = 5.5 cm；
+ *   - 三极管角点：9.0 cm（>= TRANSISTOR_PIVOT_APPROACH_MIN_CM=8.0）。
+ * 启用 corner_arc_enabled=true 的行直接由局部 INS 滚动圆弧切入，不使用该直走段。 */
+#define TURN_RIGHT_ANGLE_STRAIGHT_CM  5.5f
+#define TURN_TRANSISTOR_STRAIGHT_CM   9.0f
+#define TURN_Q4_STRAIGHT_CM (TURN_TRANSISTOR_STRAIGHT_CM + 3.0f)
 
 /* 字段：最多路口数、转弯速度、动作、巡航速度、右正左负角度、圆弧开关、总段距离、短段几何长度、
  *       转弯前直走总距离（turn_approach_cm，非追加量）。
@@ -69,41 +69,38 @@ const RouteStep route[] = {
     //{ 1, 50.0f, STOP        , 50,    0.0f, false ,  100.0f, 0.0f}, /* 调试 0；几何 60 - 5 = 55 cm */
 
 #elif (ROUTE_SCHEME_SELECT == 1)
-    /* 正式赛道：走虚线、进六边形环岛（调试中） */
-    { 1, 40.0f, CUSTOM_TURN,  160,    90.0f,true,  85.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 0: P 北上至 (0,0)；几何 110 - 5 = 105 cm */
-    { 2, 50.0f, CUSTOM_TURN,  100,    90.0f,true,   30.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 1: 顶边东至 (55,0)；R2 在上一转弯传感器扫过区内，不再计数；几何 55 - 5 = 50 cm */
-    { 2, 50.0f, CUSTOM_TURN,  190,   -90.0f,true,  125.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 2: x55 南下至 (55,140)，过 R3；几何 140 - 5 = 135 cm */
-    { 3, 50.0f, CUSTOM_TURN, 190,    90.0f,false,  175.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM + 5.0f}, /* 3: y140 东至 Q6(245,140)，右转南下；Q4 位于上一转弯传感器扫过区，计 R5/目标；几何 190 - 5 = 185 cm */
-    { 1, 50.0f, CUSTOM_TURN,  80,    90.0f,false,  25.0f, 28.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 4: x245 南下至 (245,170)；几何 30 - 5 = 25 cm */
-    { 2, 50.0f, CUSTOM_TURN,  160,   -90.0f,true,  130.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 5: y170 西至 (95,170)，过 Q11；几何 150 - 5 = 145 cm */
-    { 1, 50.0f, CUSTOM_TURN,  120,   -90.0f,true,   45.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 6: x95 南下至 (95,220)；几何 50 - 5 = 45 cm */
-    /* 2026-11-10 实车：角点在段进度239.61确认，275门禁247.15已晚7.54 cm。
-     * 本行按动作完成点的实测里程校准为265，门禁237.15；前节点205.56仍只通过。
-     * 几何原长280不变；此列现为实车门禁标定值，/ 生成器会覆盖手工标定。 */
-    { 5, 50.0f, CUSTOM_TURN, 190,   -90.0f,true,  265.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 7: 底边东至 (375,220)，过 R8/R9/R10；段距门禁实车校准265 cm */
-    // 右下角
-    { 2, 50.0f, CUSTOM_TURN,  160,   -90.0f,true,  105.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 8: x375 北上至 (375,110)，过 R12；几何 110 - 5 = 105 cm */
-    { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   25.0f, 30.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 9: y110 西至 Q13(345,110)；几何 30 - 5 = 25 cm */
-    { 1, 50.0f, HEXAGON    ,  120,   360.0f,false,   50.0f, 0.0f, HEXAGON_ARC_APPROACH_CM}, /* 10: HEXAGON：第 2 列 turn_speed(50) 控制入环与 R=32.5 cm 绕环圆弧速度，第 4 列 cruise_speed 仅用于入环前直行；几何 55 - 5 = 50 cm */
-    { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,  40.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM + 5.0f}, /* 11: x345 南下至 (345,220)；实车标定 40 cm + 19 cm 直行接近，接显式短连接 12 */
-    { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,  25.0f, 30.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 12: 底边东至 (375,220)，显式 30 cm 短连接写死左转北上（转弯后探头可能已过角点）；几何 30 - 5 = 25 cm */
-    { 5, 28.0f, CUSTOM_TURN, 160,   -90.0f,false,  215.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 13: x375 北上至 (375,0)，过 R12/R15/y110/y50；几何 220 - 5 = 215 cm */
-    { 3, 50.0f, CUSTOM_TURN, 160,   -90.0f,false,   85.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM - 3.0f}, /* 14: 顶边西至 (275,0)，过 Q16/R17；几何 100 - 5 = 95 cm */
-    { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   45.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 15: x275 南下至 Q18(275,50)；几何 50 - 5 = 45 cm */
-    { 2, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   65.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 16: y50 东至 (345,50)，过 R19；几何 70 - 5 = 65 cm */
-    { 1, 28.0f, CUSTOM_TURN,  80,   -90.0f,false,   42.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 17: x345 北上至 Q16(345,0)；几何 50 - 5 = 45 cm，实车校准 42 cm + 降速 28 防过转 */
-    { 6, 50.0f, CUSTOM_TURN, 100,   -90.0f,false,  245.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 18: 顶边西至 Q22(95,0)，过 R17/x275/x245/R20/R21；几何 250 - 5 = 245 cm */
-    { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 19: x95 南下至 (95,40)；几何 40 - 5 = 35 cm */
-    { 2, 50.0f, CUSTOM_TURN,  80,    90.0f,false,   65.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 20: y40 东至 (165,40)，过 R23；几何 70 - 5 = 65 cm */
-    { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 21: x165 南下至 (165,80)；几何 40 - 5 = 35 cm */
-    { 2, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   75.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 22: y80 东至 (245,80)，过 R24；几何 80 - 5 = 75 cm */
-    { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 23: x245 北上至 (245,40)；几何 40 - 5 = 35 cm */
-    { 4, 50.0f, CUSTOM_TURN, 160,   -90.0f,true,  120.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 24: y40 西至 (95,40)，过 R25/x165/R23；实车标定 135 cm（原 145 cm 因前弯出弯已西移，2026-11-15 DAP 在 142.88 cm 处触发被判 passing_junction） */
-    { 1, 50.0f, CUSTOM_TURN,  80,    90.0f,true,   85.0f, 0.0f, TURN_Q4_STRAIGHT_CM}, /* 25: x95 南下至 Q4(95,140)；几何 100 - 5 = 95 cm；与方案 4/9 共用起转距离 */
-    { 1, 50.0f, CUSTOM_TURN,  80,   -90.0f,false,   35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 26: y140 西至 (55,140)，左转进入虚线；几何 40 - 5 = 35 cm */
-    { 2, 50.0f, CUSTOM_TURN, 100,    90.0f,false,   65.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 27: x55 虚线仅南下至 (55,220)，过 R26；实车门禁校准 65 cm（几何 80 - 5 = 75） */
-    { 1, 50.0f, CUSTOM_TURN,  80,    90.0f,false,   40.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 28: 底边西至 (0,220)；实车标定 40 cm（原几何 55 - 5 = 50 cm 因前弯出弯已西移，2026-11-15 DAP 在 47.71 cm 处触发被判 passing_junction） */
-    { 2, 50.0f, STOP       ,  80,     0.0f,false,  105.0f, 0.0f, 0.0f}, /* 29: STOP：x0 北上过 R27 至 P；几何 110 - 5 = 105 cm */
+    /* 轻量化+负压正式赛道（stm32-car-lite 起调表）：全面启用局部 INS 滚动圆弧（R=11.5 cm），
+     * 实车完成编码器/轮速/减速度标定后，可按自查清单逐级拉高 turn_speed（70->110）与 cruise_speed（200->280）。 */
+    { 1, 70.0f, CUSTOM_TURN, 200,    90.0f,true,   95.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 0: P 北上至 (0,0) */
+    { 2, 70.0f, CUSTOM_TURN, 140,    90.0f,true,   45.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 1: 顶边东至 (55,0) */
+    { 2, 75.0f, CUSTOM_TURN, 220,   -90.0f,true,  130.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 2: x55 南下至 (55,140) */
+    { 3, 70.0f, CUSTOM_TURN, 220,    90.0f,true,  180.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM},  /* 3: y140 东至 Q6(245,140) */
+    { 1, 60.0f, CUSTOM_TURN, 100,    90.0f,false,  25.0f, 28.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 4: x245 短连接南下至 (245,170) */
+    { 2, 75.0f, CUSTOM_TURN, 200,   -90.0f,true,  140.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 5: y170 西至 (95,170) */
+    { 1, 70.0f, CUSTOM_TURN, 140,   -90.0f,true,   45.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 6: x95 南下至 (95,220) */
+    { 5, 75.0f, CUSTOM_TURN, 220,   -90.0f,true,  270.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 7: 底边东至 (375,220) */
+    { 2, 70.0f, CUSTOM_TURN, 180,   -90.0f,true,  105.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 8: x375 北上至 (375,110) */
+    { 1, 60.0f, CUSTOM_TURN, 100,   -90.0f,false,  25.0f, 30.0f, TURN_TRANSISTOR_STRAIGHT_CM}, /* 9: y110 短连接西至 Q13(345,110) */
+    { 1, 75.0f, HEXAGON    , 150,   360.0f,false,  50.0f, 0.0f, HEXAGON_ARC_APPROACH_CM},      /* 10: HEXAGON R=32.5 cm 负压高速绕环 */
+    { 1, 65.0f, CUSTOM_TURN, 110,   -90.0f,true,   45.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM},  /* 11: x345 南下至 (345,220) */
+    { 1, 60.0f, CUSTOM_TURN, 100,   -90.0f,false,  25.0f, 30.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 12: 底边东短连接至 (375,220) */
+    { 5, 75.0f, CUSTOM_TURN, 220,   -90.0f,true,  215.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 13: x375 北上至 (375,0) */
+    { 3, 70.0f, CUSTOM_TURN, 180,   -90.0f,true,   90.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 14: 顶边西至 (275,0) */
+    { 1, 65.0f, CUSTOM_TURN, 120,   -90.0f,true,   45.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM},  /* 15: x275 南下至 Q18(275,50) */
+    { 2, 70.0f, CUSTOM_TURN, 140,   -90.0f,true,   65.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 16: y50 东至 (345,50) */
+    { 1, 65.0f, CUSTOM_TURN, 120,   -90.0f,true,   45.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM},  /* 17: x345 北上至 Q16(345,0) */
+    { 6, 75.0f, CUSTOM_TURN, 200,   -90.0f,true,  245.0f, 0.0f, TURN_TRANSISTOR_STRAIGHT_CM},  /* 18: 顶边西至 Q22(95,0) */
+    { 1, 60.0f, CUSTOM_TURN, 100,   -90.0f,false,  35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 19: x95 南下至 (95,40) */
+    { 2, 70.0f, CUSTOM_TURN, 140,    90.0f,true,   65.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 20: y40 东至 (165,40) */
+    { 1, 60.0f, CUSTOM_TURN, 100,   -90.0f,false,  35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 21: x165 南下至 (165,80) */
+    { 2, 70.0f, CUSTOM_TURN, 140,   -90.0f,true,   75.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 22: y80 东至 (245,80) */
+    { 1, 60.0f, CUSTOM_TURN, 100,   -90.0f,false,  35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 23: x245 北上至 (245,40) */
+    { 4, 75.0f, CUSTOM_TURN, 200,   -90.0f,true,  135.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 24: y40 西至 (95,40) */
+    { 1, 70.0f, CUSTOM_TURN, 150,    90.0f,true,   90.0f, 0.0f, TURN_Q4_STRAIGHT_CM},          /* 25: x95 南下至 Q4(95,140) */
+    { 1, 60.0f, CUSTOM_TURN, 100,   -90.0f,false,  35.0f, 40.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 26: y140 西至 (55,140) 进虚线 */
+    { 2, 70.0f, CUSTOM_TURN, 140,    90.0f,true,   70.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 27: x55 虚线南下至 (55,220) */
+    { 1, 65.0f, CUSTOM_TURN, 120,    90.0f,true,   45.0f, 0.0f, TURN_RIGHT_ANGLE_STRAIGHT_CM}, /* 28: 底边西至 (0,220) */
+    { 2, 60.0f, STOP       , 140,     0.0f,false, 105.0f, 0.0f, 0.0f},                         /* 29: STOP x0 北上至 P */
 
 #elif (ROUTE_SCHEME_SELECT == 2)
     /* 正式赛道：不走虚线（调试中） */

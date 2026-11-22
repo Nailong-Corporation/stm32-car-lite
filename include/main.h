@@ -79,6 +79,12 @@ typedef struct {
     uint8_t imu_sample_state; /* Mpu6050Sample：0 OK / 1 STALE / 2 FAULT_I2C / 3 FAULT_DATA */
     uint8_t imu_fault_streak;
     uint32_t imu_ok_count, imu_stale_count, imu_fault_count, imu_retry_count;
+    /* stm32-car-lite 新增硬件诊断：三轴原始陀螺（便于 10 秒核对竖装轴向）、灰度总线与负压风扇状态。 */
+    int16_t imu_gyro_raw[3]; /* [0]=X, [1]=Y, [2]=Z */
+    uint8_t gray_bus_mode;   /* 0=GPIO, 1=I2C, 2=UART */
+    bool gray_bus_healthy;
+    bool esc_enabled, esc_precharging;
+    float esc_throttle;
 } ControlDiagnostics;
 
 /* Debugger access only. 0 = none, 1 = one-shot start, 2 = stop. No ISR writes. */

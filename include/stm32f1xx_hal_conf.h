@@ -1,6 +1,8 @@
 #ifndef STM32F1XX_HAL_CONF_H
 #define STM32F1XX_HAL_CONF_H
 
+#include "gray_bus_config.h"
+
 #define HAL_MODULE_ENABLED
 #define HAL_GPIO_MODULE_ENABLED
 #define HAL_DMA_MODULE_ENABLED /* Required by HAL TIM handle, not sensor acquisition. */
@@ -11,6 +13,9 @@
 #define HAL_TIM_MODULE_ENABLED
 #define HAL_I2C_MODULE_ENABLED
 #define HAL_IWDG_MODULE_ENABLED
+#if GRAY_BUS_MODE == GRAY_BUS_UART
+#define HAL_UART_MODULE_ENABLED
+#endif
 #define HSE_VALUE 8000000U /* Unused: application selects HSI/2 * 16. */
 #define HSE_STARTUP_TIMEOUT 100U
 #define HSI_VALUE 8000000U
@@ -31,6 +36,9 @@
 #include "stm32f1xx_hal_tim.h"
 #include "stm32f1xx_hal_i2c.h"
 #include "stm32f1xx_hal_iwdg.h"
+#ifdef HAL_UART_MODULE_ENABLED
+#include "stm32f1xx_hal_uart.h"
+#endif
 #define assert_param(expr) ((void)0U)
 
 #endif

@@ -35,10 +35,17 @@
 #error "FLOOR_SEAM_FILTER_ENABLED must be 0 or 1"
 #endif
 
-/* Initial bench values only; no track or motor calibration has been performed. */
-#define CONTROL_PERIOD_MS           5U
-#define CONTROL_MAX_INTERVAL_MS     15U
-#define SENSOR_FILTER_SAMPLES       3U
+/* 轻量化高速控制时基：500 Hz (2 ms) 控制周期，较旧版 5 ms 链路延迟减半以上。
+ * 允许主机旧夹具通过 -D 覆盖 CONTROL_PERIOD_MS / CONTROL_MAX_INTERVAL_MS。 */
+#ifndef CONTROL_PERIOD_MS
+#define CONTROL_PERIOD_MS           2U
+#endif
+#ifndef CONTROL_MAX_INTERVAL_MS
+#define CONTROL_MAX_INTERVAL_MS     6U
+#endif
+#ifndef SENSOR_FILTER_SAMPLES
+#define SENSOR_FILTER_SAMPLES       2U /* 500 Hz 下 2 帧一致投票 = 2 ms 抗单帧毛刺 */
+#endif
 #include "motion_config.h"
 #if ENCODER_CONTROL_ENABLED
 #define SENSOR_MAX_REGION_WIDTH     6U /* 连续 1～6 路有效；7～8 路按超宽歧义处理。 */
@@ -67,7 +74,7 @@
 #define MOTOR_LEFT_DEADZONE         0.0f
 #define MOTOR_RIGHT_DEADZONE        0.0f
 #define PID_INTEGRAL_LIMIT         20.0f
-#define PID_DERIVATIVE_TAU_S        0.020f
+#define PID_DERIVATIVE_TAU_S        0.010f
 #define BUTTON_DEBOUNCE_MS          20U
 
 #endif

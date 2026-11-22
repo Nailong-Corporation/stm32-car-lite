@@ -9,6 +9,9 @@ for invert in 0 1; do
     "${CC:-cc}" -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g \
         -fsanitize=address,undefined -fno-omit-frame-pointer \
         -I"$project_dir/test/fakes" -I"$project_dir/include" -DGRAY_INVERT_ENABLED="$invert" \
+        -DCONTROL_PERIOD_MS=5U -DCONTROL_MAX_INTERVAL_MS=15U -DSENSOR_FILTER_SAMPLES=3U \
+        -DLEFT_WHEEL_DIAMETER_CM=4.8f -DRIGHT_WHEEL_DIAMETER_CM=4.8f \
+        -DLEFT_COUNTS_PER_WHEEL_REV=1064.0f -DRIGHT_COUNTS_PER_WHEEL_REV=1064.0f \
         -DENCODER_CONTROL_ENABLED=1 -DMPU6050_ENABLED=0 -DPOSE_NAV_ENABLED=0 \
         "$project_dir/test/test_control_schedule.c" \
         "$project_dir/src/control_schedule.c" \

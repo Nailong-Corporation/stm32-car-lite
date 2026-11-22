@@ -3,6 +3,8 @@
 #include "control_config.h"
 #include "control_schedule.h"
 #include "encoder.h"
+#include "esc.h"
+#include "gray_driver.h"
 #include "motor.h"
 #include "motion_config.h"
 #include "mpu6050.h"
@@ -17,6 +19,7 @@ static TimingGuard timing_guard;
 static bool cycle_counter_ready;
 static GraySensor sensor;
 static LineFollow follow;
+static EscRamp esc_ramp;
 #if MPU6050_ENABLED
 static Mpu6050 imu;
 /* 驱动采样结果 → 控制器航向采样状态（显式映射，避免两个枚举值偶然耦合）。 */
@@ -59,28 +62,14 @@ static bool clock_init(void)
            HAL_RCC_GetSysClockFreq() == BOARD_SYSCLK_HZ;
 }
 
-static void sensor_gpio_init(void)
+static void button_gpio_init(void)
 {
-    __HAL_RCC_GPIOA_CLK_ENABLE();
     __HAL_RCC_GPIOB_CLK_ENABLE();
     GPIO_InitTypeDef pins = {0};
     pins.Mode = GPIO_MODE_INPUT;
-    pins.Pull = GRAY_INPUT_PULL;
-    pins.Pin = GRAY_A_PINS;
-    HAL_GPIO_Init(GPIOA, &pins);
-    pins.Pin = GRAY_B_PINS;
-    HAL_GPIO_Init(GPIOB, &pins);
     pins.Pin = START_STOP_PIN;
     pins.Pull = GPIO_PULLUP;
     HAL_GPIO_Init(START_STOP_PORT, &pins);
-}
-
-static uint8_t read_raw(void)
-{
-    /* One register snapshot per port; channels remain eight separate GPIO inputs. */
-    uint32_t a = GPIOA->IDR;
-    uint32_t b = GPIOB->IDR;
-    return (uint8_t)((a & 0x3FU) | ((b & 0x03U) << 6U));
 }
 
 static bool button_press(uint32_t now_ms)
@@ -155,9 +144,13 @@ static void publish_imu_init(void)
 void Error_Handler(void)
 {
     motor_stop();
+    esc_stop();
+    esc_ramp_stop(&esc_ramp);
     g_diagnostics.state = LINE_STOPPED;
     g_diagnostics.stop_reason = LINE_STOP_FAULT;
     g_diagnostics.left_command = g_diagnostics.right_command = 0.0f;
+    g_diagnostics.esc_throttle = 0.0f;
+    g_diagnostics.esc_precharging = false;
     __disable_irq();
     for (;;) { /* Watchdog resets if it has already been enabled. */ }
 }
@@ -165,24 +158,25 @@ void Error_Handler(void)
 int main(void)
 {
     motor_safe_gpio_init();
+    esc_safe_gpio_init();
     if (HAL_Init() != HAL_OK || !clock_init()) Error_Handler();
     cycle_counter_ready = cycle_counter_init();
-    sensor_gpio_init();
-    /* PC13 状态灯：初始化前熄灭（陀螺仪初始化最长约 1.4 s，期间不亮） */
+    button_gpio_init();
+    if (!gray_driver_init()) Error_Handler();
+    /* PC13 状态灯：初始化前熄灭（陀螺仪初始化期间电机与负压风扇均保持完全停转） */
     status_led_init();
 #if MPU6050_ENABLED
-    /* One bounded startup sequence, never while driving. Failed IMU calibration
-     * no longer traps START in a retry-only loop: the controller uses encoders. */
+    /* One bounded startup sequence, never while driving or fan running. */
     bool imu_init_ok = mpu6050_init(&imu);
     publish_imu_init();
-    /* 初始化结果先落灯：成功常亮；失败代表陀螺仪异常，立即开始闪烁。
-     * 之后的运行期复查由控制循环里的 status_led_update() 每秒执行。 */
     status_led_set_imu_init_result(imu_init_ok && imu.ready);
 #endif
 #if ENCODER_CONTROL_ENABLED
     if (!encoder_init()) Error_Handler();
 #endif
     if (!motor_init()) Error_Handler();
+    if (!esc_init()) Error_Handler();
+    esc_ramp_init(&esc_ramp);
     gray_sensor_init(&sensor);
     OdometryCalibration calibration = {
         LEFT_WHEEL_DIAMETER_CM, RIGHT_WHEEL_DIAMETER_CM,
@@ -215,6 +209,9 @@ int main(void)
                           cycle_counter_ready, CONTROL_PERIOD_MS,
                           CONTROL_MAX_INTERVAL_MS, BOARD_SYSCLK_HZ);
     bool start_pending = false;
+    bool esc_precharge_armed = false;
+    g_diagnostics.gray_bus_mode = (uint8_t)GRAY_BUS_MODE;
+    g_diagnostics.esc_enabled = ESC_ENABLED != 0;
     (void)button_press(init_ms);
     for (;;) {
         uint32_t now_ms = HAL_GetTick();
@@ -223,12 +220,26 @@ int main(void)
         uint32_t request = g_control_request;
         g_control_request = 0;
         if (pressed && request != 2U)
-            request = (follow.state == LINE_IDLE || follow.state == LINE_STOPPED) ? 1U : 2U;
+            request = ((follow.state == LINE_IDLE || follow.state == LINE_STOPPED) && !esc_precharge_armed) ? 1U : 2U;
         if (request == 2U) {
             line_follow_stop(&follow, LINE_STOP_REQUEST);
             motor_stop();
+            esc_stop();
+            esc_ramp_stop(&esc_ramp);
             start_pending = false;
-        } else if (request == 1U) start_pending = true;
+            esc_precharge_armed = false;
+        } else if (request == 1U) {
+#if ESC_ENABLED
+            if ((follow.state == LINE_IDLE || follow.state == LINE_STOPPED) &&
+                ESC_PRECHARGE_TIME_S > 0.0f && !esc_precharge_armed) {
+                esc_precharge_armed = true;
+            } else {
+                start_pending = true;
+            }
+#else
+            start_pending = true;
+#endif
+        }
 
         /* 本轮控制工作开始时刻（CPU 周期，精确到 1/64 us），同时用于 dt 与耗时测量。 */
         uint32_t work_start_cycles = cycle_counter_ready ? DWT->CYCCNT : 0U;
@@ -236,12 +247,24 @@ int main(void)
         float dt_s = 0.0f;
         if (control_schedule_step(&schedule, now_ms, work_start_cycles,
                                   cycle_counter_ready, &interval, &dt_s)) {
+            if (esc_precharge_armed) {
+                float pre_t = esc_ramp_update(&esc_ramp, true, ESC_CRUISE_THROTTLE,
+                    ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, ESC_SLEW_PER_S, dt_s);
+                esc_set_throttle(pre_t);
+                if (esc_ramp.precharge_done) {
+                    esc_precharge_armed = false;
+                    start_pending = true;
+                }
+            }
             bool start_this_cycle = start_pending;
             EncoderCounts counts = {0};
 #if ENCODER_CONTROL_ENABLED
             if (!encoder_read(&counts)) Error_Handler();
 #endif
-            GrayObservation observation = gray_sensor_update(&sensor, read_raw(),
+            uint8_t raw_mask = 0xFFU;
+            bool gray_ok = gray_driver_read(now_ms, &raw_mask);
+            g_diagnostics.gray_bus_healthy = gray_ok;
+            GrayObservation observation = gray_sensor_update(&sensor, raw_mask,
                 line_follow_have_recent_position(&follow, now_ms), follow.reliable_position);
             bool imu_valid = false;
             float imu_heading_rad = 0.0f;
@@ -263,6 +286,9 @@ int main(void)
             }
             g_diagnostics.imu_ready = imu_valid;
             g_diagnostics.imu_gyro_z_raw = imu.gyro_z_raw;
+            g_diagnostics.imu_gyro_raw[0] = imu.gyro_raw[0];
+            g_diagnostics.imu_gyro_raw[1] = imu.gyro_raw[1];
+            g_diagnostics.imu_gyro_raw[2] = imu.gyro_raw[2];
 #if MPU6050_PITCH_STOP_ENABLED
             g_diagnostics.pitch_deg = imu.pitch_guard.pitch_deg;
             g_diagnostics.pitch_over_threshold_ms = imu.pitch_guard.above_threshold_s * 1000.0f;
@@ -306,31 +332,47 @@ int main(void)
             g_diagnostics.pitch_monitor_available = MPU6050_ENABLED && MPU6050_PITCH_STOP_ENABLED &&
                 imu_valid && follow.heading_source == HEADING_IMU;
 #if MPU6050_ENABLED && MPU6050_PITCH_STOP_ENABLED
-            /* Tilt is a latched safety stop even in IDLE or a route auto-resume.
-             * Run before motor_apply so no motor command from this cycle reaches STBY. */
-            if (imu.pitch_guard.tripped) line_follow_stop(&follow, LINE_STOP_TILT);
+            /* Tilt is a latched safety stop even in IDLE or precharge. */
+            if (imu.pitch_guard.tripped) {
+                line_follow_stop(&follow, LINE_STOP_TILT);
+                esc_precharge_armed = false;
+                esc_stop();
+                esc_ramp_stop(&esc_ramp);
+            }
 #endif
             start_pending = false; /* One-shot; failed start is never queued for later. */
             motor_apply(follow.command);
 #if PRESET_ROUTE_ENABLED
             if (follow.stop_reason == LINE_STOP_ROUTE_COMPLETE) {
                 motor_stop();
+                esc_stop();
+                esc_ramp_stop(&esc_ramp);
                 route_dispatch_stop_callback(&follow.route);
             }
 #endif
-            /* 2026-11-08：旧实现用 HAL_GetTick() 的 1 ms 分辨率判断“计算耗时达到 5 ms”，
-             * 4.x ms 的真实周期跨过 tick 边界就会被读成 5 ms 并锁存 LINE_STOP_FAULT，
-             * 之后所有 START 都是 REJECTED_FAULT（现场表现为按下启动键完全没反应）。
-             * 现在用 DWT 周期计数器精确测量：单个超预算周期只记录，连续 2 个周期或
-             * 单次达到 2 倍预算才锁存故障。 */
+            bool driving = follow.state == LINE_TRACKING || follow.state == LINE_GAP_HOLD ||
+                follow.state == LINE_JUNCTION;
+#if ESC_ENABLED
+            if (driving) {
+                float target_esc = line_follow_recommended_esc_throttle(&follow);
+                float out_esc = esc_ramp_update(&esc_ramp, true, target_esc,
+                    ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, ESC_SLEW_PER_S, dt_s);
+                esc_set_throttle(out_esc);
+            } else if (!esc_precharge_armed) {
+                esc_stop();
+                esc_ramp_stop(&esc_ramp);
+            }
+#endif
+            g_diagnostics.esc_precharging = esc_precharge_armed;
+            g_diagnostics.esc_throttle = esc_ramp.throttle;
             uint32_t duration_us = cycle_counter_ready
                 ? cycle_microseconds(work_start_cycles)
                 : (uint32_t)(HAL_GetTick() - now_ms) * 1000U;
-            bool driving = follow.state == LINE_TRACKING || follow.state == LINE_GAP_HOLD ||
-                follow.state == LINE_JUNCTION;
             if (timing_guard_update(&timing_guard, duration_us, driving)) {
                 line_follow_stop(&follow, LINE_STOP_FAULT);
                 motor_stop();
+                esc_stop();
+                esc_ramp_stop(&esc_ramp);
             }
             ++g_diagnostics.control_count;
             g_diagnostics.last_sample_ms = now_ms;

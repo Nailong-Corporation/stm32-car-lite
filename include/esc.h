@@ -1,0 +1,36 @@
+#ifndef ESC_H
+#define ESC_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+/* 无刷负压风扇斜坡与预增压状态机（纯软件逻辑，支持主机单测）。 */
+typedef struct {
+    float throttle;        /* 当前输出油门 [0.0, 1.0] */
+    float precharge_s;     /* START 后已累计预增压时间（秒） */
+    bool active;           /* 是否处于激活运行态 */
+    bool precharge_done;   /* 负压是否已完成启动预建立 */
+} EscRamp;
+
+void esc_ramp_init(EscRamp *ramp);
+void esc_ramp_stop(EscRamp *ramp);
+
+/* 按目标油门与斜率限幅推进负压状态；返回当前应下发的油门 [0.0, 1.0]。
+ * active=false 时立即归零（安全停转，不做慢降）；active=true 时先以 precharge_throttle
+ * 预建立负压至 precharge_time_s，之后跟随 target_throttle。 */
+float esc_ramp_update(EscRamp *ramp, bool active, float target_throttle,
+                      float precharge_throttle, float precharge_time_s,
+                      float slew_per_s, float dt);
+
+#ifndef HOST_UNIT_TEST
+/* 上电早期将 PA15 预装低电平并释放 JTAG（保留 SWD），防止电调误触发。 */
+void esc_safe_gpio_init(void);
+/* 初始化 TIM2_CH1 (PA15) 1 us 分辨率 PWM 并立即发送 1000 us 解锁脉宽。 */
+bool esc_init(void);
+/* 下发油门 [0.0, 1.0] -> [ESC_MIN_US, ESC_MAX_US]；非法值或未就绪立即停转。 */
+void esc_set_throttle(float throttle);
+/* 紧急/正常停转：立即写入 ESC_MIN_US (1000 us)。 */
+void esc_stop(void);
+#endif
+
+#endif

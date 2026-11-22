@@ -34,7 +34,11 @@ static bool timer_init(TIM_HandleTypeDef *timer, TIM_TypeDef *instance)
     timer->Init.Period = 65535U; // 计数器回绕
     timer->Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
     TIM_Encoder_InitTypeDef config = {0};
+#if ENCODER_QUADRATURE_MODE == ENCODER_QUADRATURE_X2
+    config.EncoderMode = TIM_ENCODERMODE_TI1;
+#else
     config.EncoderMode = TIM_ENCODERMODE_TI12;
+#endif
     config.IC1Polarity = config.IC2Polarity = TIM_ICPOLARITY_RISING;
     config.IC1Selection = config.IC2Selection = TIM_ICSELECTION_DIRECTTI;
     config.IC1Prescaler = config.IC2Prescaler = TIM_ICPSC_DIV1;
