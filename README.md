@@ -139,6 +139,7 @@ S0→S7 从车体前进方向看由左到右。
 | MPU6050 VCC / GND | +3V3 / GND | 模块必须兼容 3.3 V；AD0 接 GND = 0x68 |
 | 状态灯 | PC13 | 低电平点亮（`STATUS_LED_ACTIVE_LOW=1`），仅指示灯、不接负载 |
 | SWD | PA13、PA14 | 保留 SWDIO / SWCLK，另接调试器 GND |
+| 负压无刷电调 PWM | PA15 / TIM2_CH1 | 1103 8500KV 微型无刷电调信号（TIM2 全重映射 + `SWJ_NOJTAG`，外接 10 kΩ 下拉） |
 
 - PA9 已给编码器，PA9/PA10 不再是可用的完整 USART1 接线对。
 - 引脚极性：`MOTOR_LEFT_FORWARD_IN1_HIGH=1`、`MOTOR_RIGHT_FORWARD_IN1_HIGH=0`；

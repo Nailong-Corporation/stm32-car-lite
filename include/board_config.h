@@ -71,4 +71,14 @@
 #define IMU_I2C_SCL_PIN GPIO_PIN_8
 #define IMU_I2C_SDA_PIN GPIO_PIN_9
 
+/* 负压无刷风扇电调（1103 8500KV + 微型无刷电调）：使用尚未占用的 PA15 (TIM2_CH1) 输出 PWM。
+ * 启用 PA15 前须配置 __HAL_AFIO_REMAP_SWJ_NOJTAG()（保留 SWD PA13/PA14）
+ * 及 __HAL_AFIO_REMAP_TIM2_ENABLE()（TIM2_CH1=PA15；PB10 保持按键输入）。
+ * 硬件 PA15 外接 10 kΩ 下拉电阻（R5），上电复位期间保持低电平防止电调误解锁。 */
+#define ESC_PWM_TIMER TIM2
+#define ESC_PWM_PORT GPIOA
+#define ESC_PWM_PIN GPIO_PIN_15
+#define ESC_PWM_CHANNEL TIM_CHANNEL_1
+#define ESC_PWM_HZ 50U
+
 #endif
