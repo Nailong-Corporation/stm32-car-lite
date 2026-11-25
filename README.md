@@ -63,7 +63,7 @@ STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + 八路数字灰度（GPIO 
 - **无刷负压风扇驱动与动态协同**：新增 [`include/esc.h`](include/esc.h) / [`src/esc.c`](src/esc.c)（`PA15 / TIM2_CH1` + `TIM2_PARTIAL_1` 重映射，不碰 `PB10` 按键），实现上电 `1000 µs` 解锁、START `0.25 s` 预增压、直道/弯前重刹/圆弧动态负压调节与全异常急停联锁。
 - **灰度传感器三模编译开关**：新增 [`include/gray_bus_config.h`](include/gray_bus_config.h) 与 [`src/gray_driver.c`](src/gray_driver.c)，按 `GRAY_BUS_MODE` 仅编译所选接口（GPIO / 软件 I²C `PA4/PA5` / 硬件 USART2 `PA2/PA3`），省 Flash 且与 MPU6050 I²C1 物理隔离。
 - **MPU6050 任意 3D 轴映射与姿态无关防拿起**：[`src/mpu6050.c`](src/mpu6050.c) 支持 `MPU6050_YAW_AXIS` / `MPU6050_FWD_AXIS` 任意映射并暴露 `imu_gyro_raw[3]`；[`src/tilt_guard.c`](src/tilt_guard.c) 改用 3D 重力基准向量夹角，平装/倒装/竖装全自动防拿起。
-- **固件大幅瘦身（Flash 降 20%+）**：移除旧版重车/24 cm 探头遗留的显式短连接特例（`short_link`）、紧接角点特例（`close_corner`）、出口盲行搜口（`turn_exit_search`）、回拨及 `!pose_mode` 历史捕获分支；彻底消除残留双精度 `double` / `hypotf`，统一使用 `fast_wrap_rad`，并开启 `-Os -flto -Wl,--gc-sections`；精简 `NavigationTrace`（128→64）与 `TurnTrace`（48→32），**Flash 从 `60580 B (92.4%)` 压降至 `~47.3 KB (72.2%)`，RAM 降至 `7668 B (37.4%)`**。
+- **清空旧赛道预设路径与特例，保留通用算法（2026-11-25）**：因决赛赛道地图与规则完全改变，`PRESET_ROUTE_ENABLED` 默认改为 `0`（纯高速巡线 + IMU 阻尼 + 负压风扇）；[`src/route_table.c`](src/route_table.c) 删除旧赛道方案 0~10 仅保留 1 项通用 `STOP` 占位模板；移除旧赛道特例（`route_scenario_start_pose`、`route_scenario_dashed_row`、`route_scenario_close_corner`、三极管提前量、固定环岛坐标及 `RoutePlanner` 残留短连接/搜口字段），完整保留通用 `waypoint` 链与全部控制/导航算法（局部 INS 滚动圆弧、紧凑切点枢轴、动态锚定 INS 环岛、弯前减速包络、出弯对齐加速）。默认 `PRESET_ROUTE_ENABLED=0` Flash 占 `22560 B (34.4%)`、`PRESET_ROUTE_ENABLED=1` 占 `44240 B (67.5%)`，RAM `7568 B (37.0%)`。
 
 历史版本记录与原始证据见 [`CHANGELOG.md`](CHANGELOG.md) 与 [`docs/evidence/`](docs/evidence/README.md)。当前生效的工程规则见 [`AGENTS.md`](AGENTS.md)。
 

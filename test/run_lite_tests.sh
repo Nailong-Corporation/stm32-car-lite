@@ -2,7 +2,7 @@
 set -eu
 
 CC="${CC:-cc}"
-CFLAGS="-std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -DHOST_UNIT_TEST -Iinclude"
+CFLAGS="-std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -DHOST_UNIT_TEST -DPRESET_ROUTE_ENABLED=1 -Iinclude"
 
 for invert in 0 1; do
     out="/tmp/test_lite_refactor_inv${invert}"

@@ -15,12 +15,12 @@
 #endif
 
 /* 预设路径开关：0 仅沿白线巡线，1 按 route_table.c 执行距离/路口/STOP。
- * 当前为 1；设 0 可单独测试巡线，仍保留明确启动、丢线及故障停车。
+ * 当前默认 0（等待新赛道地图与规则，保留全部通用路径与控制算法，设 1 或 -D 覆盖即可启用）。
  * 路径使用厘米定位，置 1 时必须同时开启 ENCODER_CONTROL_ENABLED。
  * 编译环境不覆盖模式；修改本文件后使用同一个编译/上传入口。
  */
 #ifndef PRESET_ROUTE_ENABLED
-#define PRESET_ROUTE_ENABLED          1
+#define PRESET_ROUTE_ENABLED          0
 #endif
 #if PRESET_ROUTE_ENABLED != 0 && PRESET_ROUTE_ENABLED != 1
 #error "PRESET_ROUTE_ENABLED must be 0 or 1"
@@ -432,73 +432,8 @@
 #define JUNCTION_SHORT_LINK_EXIT_EDGE_STABLE_CM 0.5f
 #define JUNCTION_CAPTURE_MIN_RAD       0.70f
 #define JUNCTION_EXIT_ALIGNMENT_RAD    0.15f /* Capture alone does not certify a completed 90-degree turn. */
-/* 旧表（turn_approach_cm==0）的 ±90° 轮轴接近距离。
- * 当前路径表的正值由 route_table.c 两个宏直接配置：普通直角 4 cm、三极管 6 cm，
- * 不叠加本常量。以下为旧几何依据：节点由 8 路杆先看到（杆在轮轴前 GRAY_FORWARD_OFFSET_CM=24 cm），
- * 而原地枢轴是绕轮轴旋转、轮轴本身不前进，所以“探头到角点”就等于“轮轴到角点”：
- * 从灰度确认路口到起转应走满 24 cm。该值与仿真器 TURN_PIVOT_APPROACH_CM 同步。
- * 2026-11-10 实车：取 24 - track/2 = 17 cm 时，枢轴在角点前 6.5 cm 起转，转完轮轴
- * 停在出弯线外侧 6.5 cm，24 cm 前伸的探头看不到线 → 盲行、与线平行、丢线停车。
- * 另：旧记录“用户要求检测到路口再走 10 cm”已被用户明确否认，不要再采用 10 cm。 */
+/* 旧表（turn_approach_cm==0）的 ±90° 轮轴接近距离（默认取探头前伸距）。 */
 #define TURN_PIVOT_APPROACH_CM         GRAY_FORWARD_OFFSET_CM
-/* 2026-11-12 用户实车要求：三极管角点再提前几厘米起转，让枢轴中心落在角点
- * （三极管中心），而不是“晚一口”在角点之后。几何枢轴行本来已按“角点前半
- * 个轮距”起转；本常量把它们再沿入口方向前移这么多，直接抵消实车残余的
- * 提前/滞后。三极管 V 形斜臂沿导线提前约 3.5~4.9 cm，故取 4 cm 为初值。
- * 只作用于三极管角点行（表内第 9 列 = TURN_TRANSISTOR_STRAIGHT_CM），
- * 普通直角行与 R17 95 cm 行不变。0 关闭。 */
-/* 三极管角点的枢轴按“确认点”定位，而不是只靠累积里程的角点估计：
- * 探头在车轴前 24 cm，8 路杆半跨 3.85 cm，三极管 V 形斜臂沿导线提前约 4 cm，
- * 因此从确认到起转应为 24 + 3.85 − 7(半个轮距) − 4 ≈ 16.85 cm。累积里程
- * 每行会有几厘米误差，用固定提前量补偿会“修好这行、弄坏上一行”
- * （2026-11-12 实车：+6 cm 提前量把 Q18 变成提前转）。 */
-/* 三极管角点枢轴最大前伸：随 GRAY_FORWARD_OFFSET_CM 自动联动，不再硬编码旧 24 cm 数值。 */
-#ifndef TRANSISTOR_NODE_APPROACH_MAX_CM
-#define TRANSISTOR_NODE_APPROACH_MAX_CM \
-    (GRAY_FORWARD_OFFSET_CM + GRAY_SENSOR_HALF_SPAN_CM - 0.5f * WHEEL_TRACK_CM - 2.0f)
-#endif
-/* 虚线行（x=55 的 5/5 cm 虚线）特殊处理：转弯进入虚线后，24 cm 前伸杆经常正好
- * 落在两个短划之间的空白上，被误判成丢线。虚线行（以及进入它的那一行）放宽
- * 有界丢线窗口，按位姿航向直行捕线，而不是 2000 ms/30 cm 就停车。 */
-#ifndef DASHED_HOLD_LOSS_MS
-#define DASHED_HOLD_LOSS_MS 3200U
-#endif
-#ifndef DASHED_HOLD_LOSS_CM
-#define DASHED_HOLD_LOSS_CM 50.0f
-#endif
-/* 虚线行内的路口判据（用户 2026-11-12）：短划只有窄窄一条，不能当路口；
- * 只有末端那一条“一排光电管全检测到”的实线才算。车身与实线有夹角时可能有
- * 几个通道漏检，所以按覆盖 8 路中的至少 6 路计，短划（1~3 路）一律不计数。 */
-/* 虚线行盲行余量（超出整行长度后仍允许的距离，cm）。 */
-#ifndef DASHED_HOLD_EXTRA_CM
-#define DASHED_HOLD_EXTRA_CM 15.0f
-#endif
-#ifndef DASHED_NODE_MIN_WHITE
-#define DASHED_NODE_MIN_WHITE 6U
-#endif
-/* 转弯进入虚线行时的惯导角度完成容差（rad）：虚线行冻结位置 PID 且不补横偏，
- * 不能沿用普通直角 0.12 rad (~6.9°) 的提前交棒余量，必须按陀螺仪转到位再进虚线。 */
-#ifndef DASHED_ENTRY_EXIT_ANGLE_RAD
-#define DASHED_ENTRY_EXIT_ANGLE_RAD 0.02f
-#endif
-/* 用户 2026-11-12 实车（R25）：短连接转弯再提前 1 cm 起转，让出弯后探头
- * 落在电阻图形之前，出弯线更容易捕到。0 = 保持“半个轮距”几何。 */
-#ifndef SHORT_LINK_TURN_EARLY_CM
-#define SHORT_LINK_TURN_EARLY_CM 1.0f
-#endif
-/* 宽线（空心电阻/极板）不是歧义：出口搜索在图形下允许额外延长一次
- * （COMPONENT_CROSS_MS / MAX_CM），不再把 R25 这类元件当丢线停车。 */
-#ifndef EXIT_COMPONENT_EXTEND_ENABLED
-#define EXIT_COMPONENT_EXTEND_ENABLED 1
-#endif
-/* 保留的微调量：在按确认点定位的基础上再提前/延后（0 = 按上面的几何值）。 */
-#ifndef TRANSISTOR_PIVOT_LEAD_CM
-#define TRANSISTOR_PIVOT_LEAD_CM       0.0f
-#endif
-/* 表内第 9 列达到该值即视为三极管角点（与 route_table.c TURN_TRANSISTOR_STRAIGHT_CM 同步）。 */
-#ifndef TRANSISTOR_PIVOT_APPROACH_MIN_CM
-#define TRANSISTOR_PIVOT_APPROACH_MIN_CM 8.0f
-#endif
 /* 局部惯导滚动圆弧转弯（轻量化 + 负压默认主过弯方式）：
  * 半径 R=11.5 cm 与 12.5 cm 探头前伸高度匹配（确认角点即刻入弧）。 */
 #ifndef CORNER_ARC_RADIUS_CM
@@ -663,34 +598,13 @@
 #define JUNCTION_ADJACENT_EXIT_CM 0.30f
 #define OPPORTUNISTIC_FALLBACK_ENABLED 0
 
-/* ==================== HEXAGON: all values are uncalibrated bounds ====================
- * Signed angle is net unwrapped yaw since action entry, NOT polygon vertex count.
- * Entry/exit guides assume tangent straight exit with an opposite-side branch.
+/* ==================== HEXAGON: generic INS circular-arc roundabout bounds ====================
+ * Signed angle is net unwrapped yaw since action entry.
  */
 #define HEXAGON_MAX_ANGLE_DEG          720.0f
-/* 2026-11-09 环岛提速：顶点枢轴 24→28；直边单独用 HEXAGON_LEG_SPEED_CM_S，
- * 因为 6 条 35 cm 直边原本只跑 24 cm/s、占环岛时间 ~70%（约 13.4 s 中的 9 s）。
- * 直边用 a_safe 向下一顶点做减速包络，枢轴仍从切点起步；顶点目标角精度靠
- * HEXAGON_TURN_KP/DAMPING（40 / 2.0，原 24 / 2.5 在高速时 settle 太慢）。 */
-#define HEXAGON_SPEED_CM_S             28.0f /* 历史环岛枢轴参考值；实际入环与顶点枢轴速度直接读取本行 turn_speed。 */
-#define HEXAGON_LEG_SPEED_CM_S         45.0f
-#define HEXAGON_PIVOT_LEAD_CM           4.0f /* 顶点切点提前量：track/2·tan(30°)≈4 cm */
-#define HEXAGON_TURN_KP                40.0f
-#define HEXAGON_TURN_DAMPING            2.0f
-#define HEXAGON_ENTRY_MIN_RAD           0.35f
-#define HEXAGON_ENTRY_TIMEOUT_MS     3000U
-#define HEXAGON_ENTRY_MAX_CM           30.0f
 #define HEXAGON_ACTION_TIMEOUT_MS    30000U /* Separate from ordinary 3000/4500 ms turns. */
 #define HEXAGON_ACTION_MAX_CM         400.0f
-#define HEXAGON_EXIT_TIMEOUT_MS       3000U
-#define HEXAGON_EXIT_MAX_CM            30.0f
 #define HEXAGON_OVERANGLE_RAD           2.0943951f /* at most 120 deg after minimum yaw */
-#define HEXAGON_EXIT_CONFIRM_MS        100U
-#define HEXAGON_EXIT_CONFIRM_CM          0.5f
-/* Entry may need to cross the branch before seeing the ring. Bounded blind guide. */
-#define HEXAGON_ENTRY_LOST_MS         1200U
-#define HEXAGON_ENTRY_LOST_CM           12.0f
-/* Once ring line is captured, use existing 400 ms/8 cm bounds plus one graphic recovery. */
 
 /* 2026-11-19: total-segment planning; table cruise applies above 70 cm (covers 85 cm rows). */
 #ifndef ROUTE_SHORT_SPEED_CM_S
@@ -721,12 +635,16 @@
  * 只在 count<=ROUTE_MAX_STEPS 时启用，超限的行数会被 route_init 判定为非法，
  * 而不是静默退化成纯灰度。2026-11-10 由 32 提到 64（方案 1 已用 30 行）。 */
 #define ROUTE_MAX_STEPS 64U
-/* 生产赛道的默认位姿锚点 P(0,110) 朝北。路线表可用强定义
- * route_scenario_start_pose() 覆盖（方案 8 环岛测试锚在 (345,110) 朝南），
- * 见 src/route_table.c；调试/回归仍可用这三个宏。 */
+/* 通用起点位姿锚点（原点 (0,0)、航向 0 rad）；后续新赛道可在表或编译参数中覆盖。 */
+#ifndef ROUTE_START_X_CM
 #define ROUTE_START_X_CM 0.0f
-#define ROUTE_START_Y_CM 110.0f
-#define ROUTE_START_HEADING_RAD (-1.570796327f) /* track frame: 0=+x east, +pi/2=+y south */
+#endif
+#ifndef ROUTE_START_Y_CM
+#define ROUTE_START_Y_CM 0.0f
+#endif
+#ifndef ROUTE_START_HEADING_RAD
+#define ROUTE_START_HEADING_RAD 0.0f
+#endif
 #define ROUTE_WAYPOINT_MARGIN_CM          5.0f
 #define ROUTE_WAYPOINT_CONFIRM_CM         2.5f /* 已停用：普通行动作只由“段距+灰度节点”授权，配置保留供旧夹具/仿真对照 */
 /* 2026-11-10：普通行的段距门禁按「探头位置」计，而不是轮轴里程。
@@ -767,20 +685,10 @@
 #ifndef STRAIGHT_YAW_DAMPING
 #define STRAIGHT_YAW_DAMPING 2.8f /* (cm/s)/(rad/s)，输出轮速半差 */
 #endif
-/* Hexagon ring geometry: regular hexagon, side 35 cm, right vertex (345,165).
- * Pose polygon: entry turn 30 deg at V0, five 60 deg vertices, exit turn 30 deg. */
-#define HEXAGON_CENTER_X_CM 310.0f
-#define HEXAGON_CENTER_Y_CM 165.0f
-#define HEXAGON_SIDE_CM 35.0f
-#define HEXAGON_TURN_RAD 1.047197551f
-#define HEXAGON_ENTRY_TURN_RAD 0.523598776f
-#define HEXAGON_TURN_TOL_RAD 0.06f
+/* Generic INS circular-arc roundabout parameters (dynamically anchored at entry). */
 #define HEXAGON_ENTRY_APPROACH_MAX_CM  35.0f
-#define HEXAGON_LEG_CROSS_MAX_CM       10.0f
-/* INS circular-arc hexagon traversal (2026-11-15): constant-speed circle of
- * radius R = 32.5 cm tangent to V0(345,165), gray PID paused throughout. */
 #define HEXAGON_ARC_RADIUS_CM          32.5f
-#define HEXAGON_ARC_APPROACH_CM        (GRAY_FORWARD_OFFSET_CM + 6.0f) /* 30.0 cm: 24 cm sensor offset + ~6 cm 30-deg fork lead to V0 */
+#define HEXAGON_ARC_APPROACH_CM        (GRAY_FORWARD_OFFSET_CM + 6.0f)
 #define HEXAGON_ARC_HEADING_KP         24.0f /* (cm/s)/rad wheel half-diff per rad tangent heading error */
 #define HEXAGON_ARC_RADIAL_KP          0.04f /* rad tangent heading trim per cm of (r - R) radial error */
 #define HEXAGON_ARC_RADIAL_MAX_RAD     0.25f /* max radial heading trim (rad) */

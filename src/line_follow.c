@@ -123,10 +123,8 @@ void line_follow_stop(LineFollow *f, LineStopReason reason)
         f->stop_snapshot = (LineStopSnapshot){
             .exit_recovery_active=f->exit_recovery_active,
             .exit_lateral_error_cm=f->exit_lateral_error_cm,
-            .component_recovery_age_ms=f->route.component_recovery_used?
-                (uint32_t)(f->sample_ms-f->route.component_recovery_ms):0U,
-            .component_recovery_progress_cm=f->route.component_recovery_used?
-                fabsf(f->odometry.distance_cm-f->route.component_recovery_cm):0.0f,
+            .component_recovery_age_ms=0U,
+            .component_recovery_progress_cm=0.0f,
             .braking_accel_cm_s2=f->braking_accel_cm_s2,
             .braking_required_cm_s2=f->braking_required_cm_s2,
             .braking_reverse_ms=f->braking_reverse_ms,
@@ -246,22 +244,21 @@ static float post_turn_expected_heading(const LineFollow *f, bool in_clearing)
     return f->post_turn_heading_rad;
 }
 
-static bool post_turn_line_centered(GrayObservation obs, bool dashed_row)
+static bool post_turn_line_centered(GrayObservation obs)
 {
-    return dashed_row ||
-        (route_is_narrow_line(obs) &&
-         obs.white_count <= JUNCTION_STRAIGHT_EXIT_MAX_WIDTH &&
-         !route_gray_shows_branch(obs) &&
-         fabsf(obs.position) <= POST_TURN_CENTER_LIMIT);
+    return route_is_narrow_line(obs) &&
+           obs.white_count <= JUNCTION_STRAIGHT_EXIT_MAX_WIDTH &&
+           !route_gray_shows_branch(obs) &&
+           fabsf(obs.position) <= POST_TURN_CENTER_LIMIT;
 }
 
 static bool post_turn_frame_aligned(const LineFollow *f, GrayObservation obs,
-                                    float ref_heading, bool dashed_row)
+                                    float ref_heading)
 {
     bool heading_ok = fabsf(wrap_angle_rad(ref_heading - f->odometry.heading_rad)) <=
                           POST_TURN_ALIGNED_HEADING_RAD &&
                       fabsf(f->turn_yaw_rate_rad_s) <= POST_TURN_ALIGNED_YAW_RATE_RAD_S;
-    return heading_ok && post_turn_line_centered(obs, dashed_row);
+    return heading_ok && post_turn_line_centered(obs);
 }
 #endif
 
@@ -637,23 +634,16 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
 #endif
     bool pose_bounded_loss=(f->route.pose_mode || bar_hold_loss) &&
         (f->route.state==ROUTE_FOLLOW || f->route.state==ROUTE_CANDIDATE);
-    /* 虚线行（用户 2026-11-12 实车）：24 cm 前伸杆常正好落在短划之间的空白上，
-     * 那是虚线本身的结构，不是丢线。虚线行（含进入它的那一弯）按位姿航向
-     * 直行，短划和空白都不接管位置 PID，直到末端路口授权转弯。 */
-    bool dashed_hold=PRESET_ROUTE_ENABLED && route_dashed_hold(&f->route);
     bool after_hexagon=PRESET_ROUTE_ENABLED && f->route.pose_mode &&
         f->route.index>0 && f->route.steps[f->route.index-1].action==HEXAGON &&
         (f->route.state==ROUTE_FOLLOW || f->route.state==ROUTE_CANDIDATE);
-    uint32_t lost_ms=dashed_hold?DASHED_HOLD_LOSS_MS:
-        (pose_bounded_loss?POSE_BOUNDED_LOSS_MS:INTERFERENCE_TIMEOUT_MS);
-    float lost_cm=dashed_hold?DASHED_HOLD_LOSS_CM:
-        (pose_bounded_loss?POSE_BOUNDED_LOSS_CM:INTERFERENCE_MAX_DISTANCE_CM);
-    if(dashed_hold || after_hexagon) {
-        /* 虚线整行或环岛出环直行段允许覆盖本行段距并留有余量，避免未到下一路口即按 30 cm 判丢线。 */
+    uint32_t lost_ms=pose_bounded_loss?POSE_BOUNDED_LOSS_MS:INTERFERENCE_TIMEOUT_MS;
+    float lost_cm=pose_bounded_loss?POSE_BOUNDED_LOSS_CM:INTERFERENCE_MAX_DISTANCE_CM;
+    if(after_hexagon) {
+        /* 环岛出环直行段允许覆盖本行段距并留有余量，避免未到下一路口即按 30 cm 判丢线。 */
         float row_len=f->route.index<f->route.count
             ?f->route.steps[f->route.index].segment_length_cm:0.0f;
-        float extra=dashed_hold?DASHED_HOLD_EXTRA_CM:10.0f;
-        lost_cm=fmaxf(lost_cm,row_len+ROUTE_WAYPOINT_MARGIN_CM+extra);
+        lost_cm=fmaxf(lost_cm,row_len+ROUTE_WAYPOINT_MARGIN_CM+10.0f);
         uint32_t row_ms=(uint32_t)((lost_cm/10.0f)*1000.0f);
         if(row_ms>lost_ms) lost_ms=row_ms;
     }
@@ -715,11 +705,8 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
     }
     if(f->route.state==ROUTE_CLEARING && !f->route.passing_junction &&
        route_current_action(&f->route)!=STRAIGHT) {
-        size_t next_idx=f->route.lap_boundary?0U:f->route.index+1U;
-        bool next_dashed=next_idx<f->route.count &&
-            route_scenario_dashed_row(&f->route.steps[next_idx]);
         float ref_h=post_turn_expected_heading(f,true);
-        if(post_turn_frame_aligned(f,obs,ref_h,next_dashed)) {
+        if(post_turn_frame_aligned(f,obs,ref_h)) {
             if(f->post_turn_align_samples<LINE_CONFIRM_SAMPLES)
                 ++f->post_turn_align_samples;
         } else {
@@ -735,9 +722,8 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                 wrap_angle_rad(f->route.pose_seg_heading_rad-f->odometry.heading_rad);
         if(f->route.state==ROUTE_FOLLOW &&
            !route_bar_hold_active(&f->route,f->odometry.distance_cm)) {
-            bool cur_dashed=route_scenario_dashed_row(&f->route.steps[f->route.index]);
             float ref_h=post_turn_expected_heading(f,false);
-            if(post_turn_frame_aligned(f,obs,ref_h,cur_dashed)) {
+            if(post_turn_frame_aligned(f,obs,ref_h)) {
                 if(f->post_turn_align_samples<LINE_CONFIRM_SAMPLES)
                     ++f->post_turn_align_samples;
             } else {
@@ -764,9 +750,8 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         if(f->route.state==ROUTE_FOLLOW &&
            !route_bar_hold_active(&f->route,f->odometry.distance_cm) &&
            !f->component_cross_latched) {
-            bool cur_dashed=route_scenario_dashed_row(&f->route.steps[f->route.index]);
             float ref_h=post_turn_expected_heading(f,false);
-            if(post_turn_frame_aligned(f,obs,ref_h,cur_dashed)) {
+            if(post_turn_frame_aligned(f,obs,ref_h)) {
                 if(f->post_turn_align_samples<LINE_CONFIRM_SAMPLES)
                     ++f->post_turn_align_samples;
                 if(f->post_turn_align_samples>=LINE_CONFIRM_SAMPLES) {
@@ -847,13 +832,9 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
     /* A graphic cannot authorize segment-speed blind passage on <3-junction rows.
      * On >=3-junction fast straights, intermediate components and passed junctions
      * keep segment cruise without dropping to COMPONENT_RECOVERY_SPEED_CM_S. */
-    bool on_dashed_row=route_scenario_dashed_row(&f->route.steps[f->route.index]);
-    bool entering_dashed=f->route.state==ROUTE_CLEARING &&
-        route_entering_dashed_row(&f->route);
-    bool passing_without_exit=!fast_straight && !on_dashed_row && ((f->route.passing_junction &&
+    bool passing_without_exit=!fast_straight && ((f->route.passing_junction &&
         f->route.state==ROUTE_CLEARING &&
-        (f->route.component_recovery_active || !stable ||
-         !route_is_clear_line(&f->route,obs) || f->route.exit_count<LINE_CONFIRM_SAMPLES)) ||
+        (!stable || !route_is_clear_line(&f->route,obs) || f->route.exit_count<LINE_CONFIRM_SAMPLES)) ||
         (f->route.state==ROUTE_CANDIDATE &&
          !route_target_ready(&f->route,f->odometry.distance_cm,true) &&
          (!narrow || fabsf(obs.position)>JUNCTION_CENTER_LIMIT)));
@@ -988,9 +969,9 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
     }
 #endif
     /* Exit handoff stays slow even while previewing the next distance envelope;
-     * a rolling corner or INS entry into the dashed straight keeps turn_speed instead. */
+     * a rolling corner keeps turn_speed instead. */
     if(f->route.state==ROUTE_CLEARING && route_current_action(&f->route)!=STRAIGHT)
-        base_speed=fminf(base_speed,(route_uses_corner_arc(&f->route)||f->route.arc_just_exited||entering_dashed)
+        base_speed=fminf(base_speed,(route_uses_corner_arc(&f->route)||f->route.arc_just_exited)
             ? fminf(step.turn_speed,WHEEL_TARGET_MAX_CM_S)
             : fminf(step.turn_speed,JUNCTION_EXIT_SPEED_CM_S));
     if (f->route.state==ROUTE_CANDIDATE &&
@@ -1014,24 +995,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
 #endif
 #if PRESET_ROUTE_ENABLED
     bool arc_settle_decel = false;
-    /* Keep the outgoing axis through entry clearance and the whole dashed row.
-     * FOLLOW-only suppression leaves clearance/candidate fallbacks free to steer
-     * at dash edges, and cross-track pursuit bends an otherwise straight hold. */
-    bool dashed_straight=entering_dashed || (on_dashed_row &&
-        (f->route.state==ROUTE_FOLLOW || f->route.state==ROUTE_CANDIDATE ||
-         (f->route.state==ROUTE_CLEARING && f->route.passing_junction)));
-    if(dashed_straight) {
-        f->state=LINE_GAP_HOLD;pid_reset(&f->pid);
-        if(!f->abnormal) {
-            f->abnormal=true;f->abnormal_origin_cm=f->odometry.distance_cm;
-        }
-        float heading=entering_dashed
-            ?route_turn_exit_heading_rad(&f->route)
-            :f->route.pose_seg_heading_rad;
-        float correction=HEADING_KP_CM_S_PER_RAD*fast_wrap_rad(heading-f->odometry.heading_rad)-
-            JUNCTION_YAW_DAMPING*f->turn_yaw_rate_rad_s;
-        straight_targets(f,base_speed,correction,dt);
-    } else if(route_bar_hold_active(&f->route,f->odometry.distance_cm)) {
+    if(route_bar_hold_active(&f->route,f->odometry.distance_cm)) {
         /* A transistor stroke must not regain the position PID merely because
          * a non-target node cleared after 2 cm or its candidate was cancelled.
          * On >=3-junction fast straights, mid-row pass/side bar holds freeze
@@ -1074,9 +1038,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
          * 本行线段方向（含横偏回线），等支路离开杆后再交回位置 PID。它是结构而不是
          * 丢线，因此不启动丢线窗口。 */
         bool branch=route_gray_shows_branch(obs);
-        /* 虚线行（用户 2026-11-12）：短划不是可靠的控制目标，进入虚线后保持位姿
-         * 航向直行，等末端整排实线（>=DASHED_NODE_MIN_WHITE 路）确认路口。 */
-        bool usable=trusted && narrow && !branch && !dashed_hold;
+        bool usable=trusted && narrow && !branch;
         if(usable) {
             if(stable) {
                 f->have_reliable=true;f->last_reliable_ms=now_ms;

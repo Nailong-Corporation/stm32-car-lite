@@ -13,15 +13,14 @@ typedef struct {
     int cruise_speed;        /* cm/s, not PWM. */
     float angle_deg;         /* CUSTOM_TURN / HEXAGON: clockwise positive, unwrapped. */
     bool corner_arc_enabled;
-    /* START / previous completion -> target; marked R17/Q18/Q22 rows retain
-     * the preceding pivot's outgoing projection in the origin. 0 means unknown. */
+    /* START / previous completion -> target segment length (cm); 0 means count-only. */
     float segment_length_cm;
-    float short_link_cm;     /* Explicit full corner-to-corner geometry, 0 disables; 20..40 cm. */
+    float short_link_cm;     /* Reserved (fill 0.0f). */
     /* 转弯前保持入口航向的直走总距离（cm），含候选确认和入口减速行程。
-     * 配置正值的普通行遇全排横线，从首个滤波横线帧起锁航向；无横线则从路口确认起算。
+     * 配置正值的非圆弧行遇全排横线，从首个滤波横线帧起锁航向；无横线则从路口确认起算。
      * 正值也适用于非90° CUSTOM_TURN；此阶段不使用灰度位置 PID。
-     * 正值直接使用，不叠加全局接近距离；0 保留旧行为（仅90°用 TURN_PIVOT_APPROACH_CM）。
-     * route_table.c 用宏分别配置普通直角和三极管角点；显式短连接仍按几何定位。 */
+     * 正值直接使用，不叠加全局接近距离；0 保留旧行为（使用 TURN_PIVOT_APPROACH_CM）。
+     * HEXAGON 用其设定入环直走至切点的距离（0 默认 HEXAGON_ARC_APPROACH_CM）。 */
     float turn_approach_cm;
 } RouteStep;
 typedef enum {
@@ -49,13 +48,6 @@ typedef enum {
     JUNCTION_REJECT_SAMPLE_GAP, JUNCTION_REJECT_SIDE_CHANGE,
     JUNCTION_REJECT_SMOOTH_EDGE
 } JunctionReject;
-/* Track-frame start anchor of the compiled table (x east, y south). The
- * production tables start at P(0,110) heading north; a scenario table whose
- * geometry is not reachable from P (e.g. the scheme 8 ring test, which starts
- * on the x=345 approach to the ring at (310,165)) may re-anchor it. */
-typedef struct {
-    float x_cm, y_cm, heading_rad;
-} RouteStartPose;
 /* Independent sub-FSM while RouteState remains EXECUTING. */
 typedef enum {
     HEXAGON_OFF, HEXAGON_ENTERING, HEXAGON_FOLLOWING,
@@ -67,26 +59,10 @@ typedef struct {
     float phase_cm, line_cm, branch_cm, center_cm, hold_heading;
     uint8_t line_samples, branch_samples, center_samples;
     bool line_seen, use_line, center_pending, exit_armed;
-    /* 2026-11-07 pose polygon drive (mirror of the simulator): the axle follows
-     * the known hexagon with 30/60 deg pivot headings; the 8-channel bar only
-     * centres the legs. */
     float target_heading;
     bool turning;
-    uint8_t turn_index;
-    float vertex_x_cm, vertex_y_cm;
-    float leg_from_x_cm, leg_from_y_cm;
-    float leg_start_cm;
-    float cross_cm;
-    /* 2026-11-09 环岛速度计划：顶点枢轴速度 / 直边速度（含到下一顶点的减速包络），
-     * 由 hexagon_update 每周期写入，line_follow 直接采用。 */
     float speed_cm_s;
-    /* 2026-11-13 整圈现场的环岛位姿锚点：入环直行按本行段距剩余推进，
-     * 在 ENTERING→FOLLOWING 的枢轴点用“当前轴 + entry_lead”把固定六边形
-     * 平移到该位姿。整圈 1000+ cm 的里程/航向误差可达几十 cm，固定几何的
-     * 绝对位姿入口会永远到不了 V0；只平移、不旋转，保持车与环岛的相对关系
-     * （方案 10 从环岛起步时该偏移≈0）。 */
-    float anchor_dx_cm, anchor_dy_cm;
-    /* 2026-11-15 INS circular-arc state (R = HEXAGON_ARC_RADIUS_CM). */
+    /* Generic INS circular-arc state (R = HEXAGON_ARC_RADIUS_CM), dynamically anchored at entry. */
     float center_x_cm, center_y_cm;
     float radius_err_cm;
     float arc_progress_rad;
@@ -124,23 +100,11 @@ typedef struct {
     uint8_t bar_hold_state, bar_hold_clear_count;
     bool bar_hold_complete; /* Latched once: deadline is checked before first completion. */
     bool turn_approaching; /* Straight approach before pivot, configured by the row. */
-    bool turn_rewind_active, turn_rewind_pending;
-    uint32_t turn_rewind_ms; /* Continuous near-target loss before one bounded rewind. */
-    /* Position relative to the preceding pivot, integrated in its outgoing axis. */
-    bool short_link_tracking, short_link_active;
-    /* Marked geometric-corner rows reuse the projection below to retain outgoing
-     * travel before exit capture. Mutually exclusive with short-link tracking. */
-    bool close_corner_tracking;
-    float short_link_heading, short_link_forward_cm, short_link_lateral_cm;
-    float short_link_pivot_lead_cm; /* Prior pivot's measured lateral footprint, at least half-track. */
-    float short_link_last_cm, short_link_last_heading;
-    uint32_t short_link_ms;
     uint32_t segment_ms, phase_ms, approach_center_ms;
     uint32_t exit_candidate_ms;
     float exit_candidate_cm;
     bool exit_candidate_pending; /* 接近退出角时的连续中心出口线证据。 */
     Action repeat_action; /* 非最终轮末项的闭合动作，由 motion_config.h 初始化。 */
-    uint8_t short_exit_edge_side, short_exit_edge_samples; /* Same-side short-link search window. */
     uint32_t repeat_count, completed_laps; /* 0 无限；完成末项路口确认后累计，START 清零。 */
     uint8_t candidate_count, exit_count, approach_center_count;
     bool have_approach_center;
@@ -176,45 +140,23 @@ typedef struct {
     bool turn_capturing, lap_boundary; /* 出口线捕获 / 非末轮 STOP 的闭合动作。 */
     bool capture_line_seen, line_exit_confirmed;
     uint8_t capture_line_samples;
-    /* Pose pivot reached its full angle away from the estimated corner.
-     * Remains EXECUTING until a real exit is confirmed within capture_line_ms/cm. */
-    bool turn_exit_search;
-    bool exit_component_extension_used; /* 宽线图形只延长一次出口搜索 */
     uint32_t capture_line_ms;
     float capture_line_cm;
     float line_exit_heading_rad;
     RouteStopCallback stop_callback;
     void *callback_context;
     bool turn_ended_on_line;
-    uint8_t next_junction_samples;
-    /* 短段：转弯过程中前探头已越过的相邻节点证据（含本路口前经过的节点）。 */
-    uint8_t turn_branch_samples;
-    uint8_t turn_branch_sides;
-    uint32_t next_junction_ms;
-    float next_junction_cm;
     bool candidate_separated; /* 已在转弯离口中连续确认的新分离分支证据。 */
     bool line_confirmed_exit_used;
     JunctionEvidence candidate_kind, last_confirmed_kind;
     JunctionReject candidate_reject;
     uint8_t candidate_sides; /* bit 0 left, bit 1 right; intersect across frames. */
-    uint8_t next_junction_sides;
     uint8_t previous_line_mask, smooth_edge_sides;
     bool previous_line_valid;
     float previous_line_position;
     uint32_t candidate_restarts, smooth_edge_rejections;
-    bool component_recovery_active, component_recovery_used;
-    uint8_t component_recovery_line_samples;
-    uint32_t component_recovery_ms;
-    float component_recovery_cm, component_recovery_heading;
-    /* ===== 2026-11-07 pose (encoder/IMU) navigation, mirrors the simulator =====
-     * waypoint_x/y: absolute corner (track cm) of every row, derived in
-     * route_init from the start pose plus the cumulative table chain.
-     * pose_*: current axle pose, bar gap, bearing, cross-track (axle and 24 cm
-     * look-ahead bar), active segment heading; pose_valid is false when the
-     * caller has no pose (legacy grey-only contract / host tests). */
-    /* Track-frame pose the route table is anchored on (production: P heading
-     * north; route_scenario_start_pose() may select another one). A scenario
-     * can still re-anchor it before route_start. */
+    /* Generic pose-segment navigation: waypoint_x/y derived in route_start from
+     * start pose plus the cumulative table chain. */
     float start_x_cm, start_y_cm, start_heading_rad;
     bool pose_mode;
     bool pose_valid, pose_cross_valid;
@@ -227,25 +169,7 @@ typedef struct {
     float waypoint_x_cm[ROUTE_MAX_STEPS], waypoint_y_cm[ROUTE_MAX_STEPS];
 } RoutePlanner;
 
-/* Scenario start anchor selected by the compiled route table.
- * route.c ships a weak default = ROUTE_START_*; a table that needs another
- * origin (scheme 8 ring test) provides a strong definition. */
-const RouteStartPose *route_scenario_start_pose(void);
-/* Explicit R17/Q18/Q16/Q22 table rows: preserve the preceding outgoing projection,
- * then place the pivot half a track before the geometric corner after node
- * authorization — independent of when the transistor's centre+branch node was
- * confirmed. Passage dedup can shorten only after a real center corridor; the
- * gate remains. */
-bool route_scenario_close_corner(const RouteStep *step);
-/* 虚线行（5/5 cm）：当前行或下一行是虚线行时放宽有界丢线窗口。
- * 入口转弯确认出口后的离口及整行按固定轴行驶，不追短划或位姿横偏；
- * 末端宽横杠仍需连续帧/位移/段距门禁。默认 weak=false，路由表强定义。 */
-bool route_scenario_dashed_row(const RouteStep *step);
-bool route_dashed_hold(const RoutePlanner *planner);
-bool route_entering_dashed_row(const RoutePlanner *planner);
-/* Unwrapped target heading at the end of the current turn; when turning into
- * the dashed row in pose mode, locks onto the dashed segment's IMU track axis
- * instead of inheriting entry_heading yaw error. */
+/* Unwrapped target heading at the end of the current turn. */
 float route_turn_exit_heading_rad(const RoutePlanner *planner);
 /* Speed feedback must be updated before route_update in production. */
 void route_set_speed(RoutePlanner *planner, float left_cm_s, float right_cm_s);

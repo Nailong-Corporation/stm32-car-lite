@@ -6,6 +6,21 @@
 
 ---
 
+## 2026-11-25
+
+### 删除旧赛道预设路径与特例 waypoint，保留全部通用控制与导航算法
+- 背景：决赛赛道地图与规则完全改变，清理绑定旧赛道几何的预设路径表与场景特例，为新赛道保留干净的通用算法基线。
+- 改动：
+  - [`include/motion_config.h`](include/motion_config.h)：`PRESET_ROUTE_ENABLED` 默认改为 `0`（纯高速巡线，填表后置 `1` 即可启用路径规划）；`ROUTE_START_X_CM/Y_CM/HEADING_RAD` 归零为 `(0, 0, 0)`；移除虚线行特例宏（`DASHED_*`）、三极管/短连接特例宏（`TRANSISTOR_*`、`SHORT_LINK_TURN_EARLY_CM`、`EXIT_COMPONENT_EXTEND_ENABLED`）及旧赛道固定环岛几何宏（`HEXAGON_CENTER_X/Y_CM`、`HEXAGON_SIDE_CM` 等）。
+  - [`src/route_table.c`](src/route_table.c)：删除旧赛道方案 0~10（`ROUTE_SCHEME_SELECT`）、方案起点锚点与虚线行识别函数，保留 1 项通用 `STOP` 占位模板。
+  - [`include/route.h`](include/route.h)、[`src/route.c`](src/route.c)、[`src/line_follow.c`](src/line_follow.c)：移除 `RouteStartPose`、`route_scenario_start_pose`、`route_scenario_dashed_row`、`route_dashed_hold`、`route_entering_dashed_row`、`route_scenario_close_corner` 与 `RoutePlanner`/`HexagonNavigation` 残留旧特例字段；完整保留通用 `waypoint_x_cm/y_cm` 链、硬授权链路、局部 INS 滚动圆弧、紧凑切点枢轴、动态锚定 INS 环岛圆弧、`bar_hold`、弯前减速包络与出弯对齐加速。
+  - [`test/run_lite_tests.sh`](test/run_lite_tests.sh)：显式传入 `-DPRESET_ROUTE_ENABLED=1` 以持续验证通用圆弧与 ESC 协同逻辑。
+- 验证：
+  - 交叉构建：`pio run`（默认 `PRESET_ROUTE_ENABLED=0`）SUCCESS，Flash `22560 B (34.4%)` / RAM `7568 B (37.0%)`；`PLATFORMIO_BUILD_FLAGS="-DPRESET_ROUTE_ENABLED=1" pio run` SUCCESS，Flash `44240 B (67.5%)` / RAM `7568 B (37.0%)`（源码零警告）。
+  - 主机测试：`run_lite_tests.sh`（极性 0/1）、`run_control_schedule_tests.sh`、`run_imu_sample_stability_tests.sh`、`run_status_led_tests.sh`、`run_timing_guard_tests.sh` 全 PASS。未烧录与实车验证。
+
+---
+
 ## 2026-11-19
 
 ### 修复局部惯导（INS）圆弧转弯外冲平行偏线问题，并缩减固件 Flash 占用

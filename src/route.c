@@ -5,11 +5,10 @@
 #include <math.h>
 #include <string.h>
 
-/* stm32-car-lite 精简版路径规划器：
- * - 移除旧重车/24cm 探头遗留的显式短连接特例（short_link）、紧接角点特例（close_corner）、
- *   出口盲行搜索（turn_exit_search）、回拨（rewind）及 !pose_mode 历史捕获分支；
+/* stm32-car-lite 通用路径规划器：
+ * - 仅保留通用控制与导航算法（无旧赛道方案特例、无虚线行/三极管/固定环岛坐标特例）；
  * - 保留硬授权链路（正段距门禁 -> 灰度节点确认 -> 实测轮速门禁 -> 动作）、
- *   主模式局部 INS 滚动圆弧、紧凑切点枢轴、INS 圆弧环岛、全排横线保持与虚线行固定航向。 */
+ *   主模式局部 INS 滚动圆弧、紧凑切点枢轴、动态锚定 INS 圆弧环岛、全排横线保持与通用位姿段跟踪。 */
 
 static float fast_hypot(float x, float y) { return sqrtf(x * x + y * y); }
 static float fast_tanf(float x) { return sinf(x) / cosf(x); }
@@ -32,54 +31,10 @@ static bool corner_arc_row(const RouteStep *s, const RouteStep *next)
     return s->action == CUSTOM_TURN && fabsf(s->angle_deg) >= 15.0f && fabsf(s->angle_deg) <= 180.0f;
 }
 
-__attribute__((weak)) const RouteStartPose *route_scenario_start_pose(void)
-{
-    static const RouteStartPose pose = {ROUTE_START_X_CM, ROUTE_START_Y_CM, ROUTE_START_HEADING_RAD};
-    return &pose;
-}
-
-__attribute__((weak)) bool route_scenario_dashed_row(const RouteStep *step)
-{
-    (void)step;
-    return false;
-}
-
-__attribute__((weak)) bool route_scenario_close_corner(const RouteStep *step)
-{
-    (void)step;
-    return false;
-}
-
-bool route_dashed_hold(const RoutePlanner *p)
-{
-    if (!p || p->index >= p->count) return false;
-    if (route_scenario_dashed_row(&p->steps[p->index])) return true;
-    return p->index + 1U < p->count && route_scenario_dashed_row(&p->steps[p->index + 1U]);
-}
-
-bool route_entering_dashed_row(const RoutePlanner *p)
-{
-    if (!p || p->passing_junction || p->lap_boundary || p->index + 1U >= p->count) return false;
-    return route_scenario_dashed_row(&p->steps[p->index + 1U]);
-}
-
 float route_turn_exit_heading_rad(const RoutePlanner *p)
 {
     if (!p || p->index >= p->count) return 0.0f;
-    float nominal = p->entry_heading + route_turn_target_rad(p);
-    if (route_entering_dashed_row(p) && p->pose_valid) {
-        size_t next_idx = p->index + 1U;
-        if (p->steps[next_idx].segment_length_cm > 0.0f) {
-            float dx = p->waypoint_x_cm[next_idx] - p->waypoint_x_cm[p->index];
-            float dy = p->waypoint_y_cm[next_idx] - p->waypoint_y_cm[p->index];
-            if (fast_hypot(dx, dy) > 1e-3f) {
-                float seg_h = atan2f(dy, dx) - p->start_heading_rad;
-                float delta = fast_wrap_rad(seg_h - nominal);
-                if (fabsf(delta) <= 0.35f) return nominal + delta;
-            }
-        }
-    }
-    return nominal;
+    return p->entry_heading + route_turn_target_rad(p);
 }
 
 bool route_is_narrow_line(GrayObservation o)
@@ -242,8 +197,6 @@ static void reset_evidence(RoutePlanner *p, uint32_t now)
     p->arc_heading_err_rad = p->arc_yaw_rate_rad_s = p->arc_exit_lead_rad = 0.0f;
     p->arc_settle_rad = CORNER_ARC_SETTLE_RAD;
     p->line_exit_confirmed = p->turn_ended_on_line = p->capture_line_seen = false;
-    p->turn_exit_search = p->component_recovery_active = p->component_recovery_used = false;
-    p->next_junction_samples = 0;
     p->candidate_separated = false;
     p->candidate_kind = JUNCTION_EVIDENCE_NONE;
     p->candidate_sides = 0;
@@ -261,10 +214,9 @@ void route_init(RoutePlanner *p, const RouteStep *steps, size_t count,
     p->steps = steps;
     p->count = count;
     p->repeat_count = ROUTE_REPEAT_COUNT;
-    const RouteStartPose *start = route_scenario_start_pose();
-    p->start_x_cm = start ? start->x_cm : ROUTE_START_X_CM;
-    p->start_y_cm = start ? start->y_cm : ROUTE_START_Y_CM;
-    p->start_heading_rad = start ? start->heading_rad : ROUTE_START_HEADING_RAD;
+    p->start_x_cm = ROUTE_START_X_CM;
+    p->start_y_cm = ROUTE_START_Y_CM;
+    p->start_heading_rad = ROUTE_START_HEADING_RAD;
     p->repeat_action = ROUTE_REPEAT_ACTION;
     p->stop_callback = callback;
     p->callback_context = context;
@@ -447,11 +399,8 @@ static void begin_action(RoutePlanner *p, float d, float h, uint32_t now)
         if (p->pose_cross_valid &&
             fabsf(fast_wrap_rad(p->pose_seg_heading_rad - p->entry_heading)) <= POST_TURN_ALIGNED_HEADING_RAD)
             hbase = p->entry_heading + fast_wrap_rad(p->pose_seg_heading_rad - p->entry_heading);
-        float extra_lead = (p->steps[p->index].turn_approach_cm >= TRANSISTOR_PIVOT_APPROACH_MIN_CM)
-                               ? fmaxf(0.0f, p->steps[p->index].turn_approach_cm - TRANSISTOR_PIVOT_APPROACH_MIN_CM)
-                               : 0.0f;
         float corner_lead_cm = fmaxf(CORNER_ARC_RADIUS_CM,
-                                     GRAY_FORWARD_OFFSET_CM - CORNER_ARC_CONFIRM_LAG_CM) + extra_lead;
+                                     GRAY_FORWARD_OFFSET_CM - CORNER_ARC_CONFIRM_LAG_CM);
         float base_confirm_cm = have_confirm ? confirm_cm : d;
         p->arc_base_heading_rad = p->arc_desired_heading_rad = hbase;
         p->arc_last_heading = h;
@@ -583,12 +532,11 @@ static void refresh_pose_segment(RoutePlanner *p, float h)
     }
 }
 
-static bool post_turn_sample_ok(GrayObservation o, float h, float ref_heading, bool dashed_row)
+static bool post_turn_sample_ok(GrayObservation o, float h, float ref_heading)
 {
     bool heading_ok = fabsf(fast_wrap_rad(ref_heading - h)) <= POST_TURN_ALIGNED_HEADING_RAD;
-    bool line_ok = dashed_row ||
-                   (route_is_narrow_line(o) && o.white_count <= JUNCTION_STRAIGHT_EXIT_MAX_WIDTH &&
-                    !route_gray_shows_branch(o) && fabsf(o.position) <= POST_TURN_CENTER_LIMIT);
+    bool line_ok = route_is_narrow_line(o) && o.white_count <= JUNCTION_STRAIGHT_EXIT_MAX_WIDTH &&
+                   !route_gray_shows_branch(o) && fabsf(o.position) <= POST_TURN_CENTER_LIMIT;
     return heading_ok && line_ok;
 }
 
@@ -754,7 +702,6 @@ float route_cruise_speed(const RoutePlanner *p)
 {
     if (p->index >= p->count) return 0.0f;
     RouteStep s = p->steps[p->index];
-    if (route_scenario_dashed_row(&s)) return (float)s.cruise_speed;
     if (s.segment_length_cm > 0.0f && s.segment_length_cm <= ROUTE_LONG_SEGMENT_CM)
         return fminf((float)s.cruise_speed, ROUTE_SHORT_SPEED_CM_S);
     return (float)s.cruise_speed;
@@ -936,7 +883,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         if (p->post_turn_slow) {
             if (p->state == ROUTE_FOLLOW && p->bar_hold_state == ROUTE_BAR_HOLD_NONE) {
                 float ref_h = p->pose_cross_valid ? p->pose_seg_heading_rad : p->line_exit_heading_rad;
-                if (adjacent && post_turn_sample_ok(o, h, ref_h, route_scenario_dashed_row(&p->steps[p->index]))) {
+                if (adjacent && post_turn_sample_ok(o, h, ref_h)) {
                     if (++p->post_turn_samples >= LINE_CONFIRM_SAMPLES) {
                         p->post_turn_slow = false;
                         p->arc_just_exited = false;
@@ -980,10 +927,6 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         }
         uint8_t sides = 0;
         JunctionEvidence kind = junction_shape(o, &sides);
-        if (route_scenario_dashed_row(&p->steps[p->index])) {
-            if (o.white_count < DASHED_NODE_MIN_WHITE) { kind = JUNCTION_EVIDENCE_NONE; sides = 0; }
-            else if (kind != JUNCTION_EVIDENCE_NONE) history = true;
-        }
         bool smooth = (kind == JUNCTION_EVIDENCE_EDGE ||
                        (kind == JUNCTION_EVIDENCE_CENTER_BRANCH && o.white_count <= JUNCTION_EDGE_MAX_WIDTH)) &&
                       (sides & p->smooth_edge_sides);
@@ -1144,16 +1087,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             }
             return;
         }
-        /* 非圆弧紧凑切点枢轴：统一由陀螺仪到达目标角完成退出（进入虚线行要求严格 0.02 rad 容差）。 */
-        if (route_entering_dashed_row(p)) {
-            float rem = sign * (route_turn_exit_heading_rad(p) - h);
-            if (turn >= 0.5f * target && rem <= DASHED_ENTRY_EXIT_ANGLE_RAD) {
-                p->line_exit_confirmed = true;
-                p->line_exit_heading_rad = h;
-                enter_clear(p, d, now);
-            }
-            return;
-        }
+        /* 非圆弧紧凑切点枢轴：统一由陀螺仪到达目标角完成退出。 */
         bool ordinary_right = s.action != CUSTOM_TURN ||
                               fabsf(target - JUNCTION_TURN_TARGET_RAD) < 0.0001f;
         float exit_tol = ordinary_right ? CORNER_ARC_EXIT_TOL_RAD * 2.0f : 0.02f;
@@ -1223,8 +1157,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             float dx = p->waypoint_x_cm[next_idx] - px, dy = p->waypoint_y_cm[next_idx] - py;
             if (fast_hypot(dx, dy) > 1e-3f) ref_h = atan2f(dy, dx) - p->start_heading_rad;
         }
-        bool next_dashed = next_idx < p->count && route_scenario_dashed_row(&p->steps[next_idx]);
-        if (adjacent && post_turn_sample_ok(o, h, ref_h, next_dashed)) {
+        if (adjacent && post_turn_sample_ok(o, h, ref_h)) {
             if (p->post_turn_samples < LINE_CONFIRM_SAMPLES) ++p->post_turn_samples;
         } else {
             p->post_turn_samples = 0;
