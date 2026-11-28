@@ -39,15 +39,17 @@ static void test_turn_fallback(void)
             assert(fabsf(f.odometry.heading_rad-expected)<.00001f);
             assert(f.route.index==0 && f.route.state==ROUTE_EXECUTING);
             uint32_t fallback_ms=now;
-            for(unsigned i=0;i<200 && sign*(expected-f.route.entry_heading)<JUNCTION_TURN_TARGET_RAD;++i) {
+            for(unsigned i=0;i<200 && f.route.state==ROUTE_EXECUTING;++i) {
                 if(mirror) c.right+=8; else c.left-=8;
                 expected+=sign*8*f.odometry.left_cm_per_count/geometry.track_cm*ODOMETRY_HEADING_SCALE;
                 now+=5;
                 /* Later finite but unrelated IMU yaw must not be accepted again. */
                 line_follow_update_heading(&f,blank,c,now,.005f,false,true,-100.0f);
-                assert(f.state!=LINE_STOPPED && f.route.state==ROUTE_EXECUTING);
+                assert(f.state!=LINE_STOPPED &&
+                       (f.route.state==ROUTE_EXECUTING || f.route.state==ROUTE_CLEARING));
                 assert(fabsf(f.odometry.heading_rad-expected)<.0001f);
             }
+            assert(f.route.state==ROUTE_CLEARING);
             for(unsigned i=0;i<LINE_CONFIRM_SAMPLES;++i) {
                 c.left-=2;c.right+=2;now+=5;
                 line_follow_update_heading(&f,center,c,now,.005f,false,true,100.0f);

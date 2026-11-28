@@ -43,12 +43,11 @@ typedef struct {
     uint16_t route_junctions_seen;
     bool route_final_segment_active;
     float route_final_segment_progress_cm;
-    bool route_recovery_window_active;
-    float route_recovery_window_progress_cm, route_recovery_window_limit_cm;
-    StraightEntrySnapshot straight_entry_aligned, straight_entry_handoff;
     TurnExitDiagnostics turn_exit[2];
-    bool exit_anchor_valid, exit_recovery_active;
-    float exit_lateral_error_cm;
+    float imu_yaw_rate_rad_s;
+    float outer_omega_ref_rad_s;
+    float ladrc_z1_rad_s;
+    float ladrc_z2_rad_s2;
     float imu_gyro_z_calibration_span_lsb;
     float imu_gyro_z_calibration_central_span_lsb;
     uint32_t imu_calibration_attempts;

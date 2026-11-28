@@ -7,8 +7,11 @@
 #include <string.h>
 
 #if MPU6050_ENABLED
-/* MPU6050 gyro: ±2000 dps = 16.4 LSB/(degree/s). DLPF=3 (~42 Hz);
+/* MPU6050 gyro: ±2000 dps = 16.4 LSB/(degree/s). DLPF=MPU6050_DLPF_CFG (default 2 => ~98 Hz);
  * sample-rate divider 0 => 1 kHz gyro output. No magnetometer or absolute yaw. */
+#if MPU6050_DLPF_CFG < 1U || MPU6050_DLPF_CFG > 6U
+#error "MPU6050_DLPF_CFG must be in 1..6 for 1 kHz internal gyro output"
+#endif
 #define MPU_REG_SMPLRT_DIV    0x19U
 #define MPU_REG_CONFIG        0x1AU
 #define MPU_REG_ACCEL_CONFIG  0x1CU
@@ -211,20 +214,20 @@ static bool mpu6050_init_once(Mpu6050 *imu)
     if (!found) return false;
     imu->init_failure_stage = 3;
     if (!write_reg(imu, MPU_REG_PWR_MGMT_1, 0x01U) ||
-        !write_reg(imu, MPU_REG_CONFIG, 0x03U) ||
+        !write_reg(imu, MPU_REG_CONFIG, (uint8_t)MPU6050_DLPF_CFG) ||
         !write_reg(imu, MPU_REG_SMPLRT_DIV, 0x00U) ||
 #if MPU6050_PITCH_STOP_ENABLED
         !write_reg(imu, MPU_REG_ACCEL_CONFIG, 0x00U) || /* ±2g */
 #endif
-        !write_reg(imu, MPU_REG_GYRO_CONFIG, 0x18U)) return false;
+        !write_reg(imu, MPU_REG_GYRO_CONFIG, MPU6050_GYRO_CONFIG_2000DPS)) return false;
 
     /* Only during startup, with motors already disabled. User must keep the car still.
-     * HAL_Delay never runs inside the time-critical 5 ms control task. */
+     * HAL_Delay never runs inside the time-critical control task. */
     HAL_Delay(MPU6050_GYRO_SETTLE_MS);
     /* Never integrate with an assumed scale after a configuration mismatch. */
     imu->init_failure_stage = 6;
     uint8_t config;
-    if (!read_reg(imu, MPU_REG_GYRO_CONFIG, &config, 1) || config != 0x18U)
+    if (!read_reg(imu, MPU_REG_GYRO_CONFIG, &config, 1) || config != MPU6050_GYRO_CONFIG_2000DPS)
         return false;
     /* Discard the already-latched sample; each calibration read below must be fresh. */
     imu->init_failure_stage = 4;
@@ -320,8 +323,10 @@ Mpu6050Sample mpu6050_update_sample(Mpu6050 *imu, float dt, float *heading_rad)
     if (imu == NULL || heading_rad == NULL) return MPU6050_SAMPLE_FAULT_DATA;
     imu->accel_valid = false;
     if (!imu->ready || !isfinite(dt) || dt <= 0.0f ||
-        dt > (float)CONTROL_MAX_INTERVAL_MS / 1000.0f)
+        dt > (float)CONTROL_MAX_INTERVAL_MS / 1000.0f) {
+        imu->gyro_z_rate_rad_s = 0.0f;
         return record_sample(imu, MPU6050_SAMPLE_FAULT_DATA);
+    }
     /* 从这一行起，任何非 OK 结果都让调用者继续持有上一帧航向；OK 在末尾覆盖。 */
     *heading_rad = imu->heading_rad;
     /* 单次事务：INT_STATUS + 14 字节载荷（加速度/温度/陀螺），地址自动递增。
@@ -329,15 +334,14 @@ Mpu6050Sample mpu6050_update_sample(Mpu6050 *imu, float dt, float *heading_rad)
     uint8_t burst[MPU_RUNTIME_BURST_LEN];
     if (!runtime_read(imu, MPU_REG_INT_STATUS, burst, sizeof(burst)))
         return record_sample(imu, MPU6050_SAMPLE_FAULT_I2C);
-    /* 1 kHz sensor samples vs 200 Hz control: DATA_RDY may not be set yet.
-     * 这不是失效：保持上一帧航向，等下一个控制周期再取新样本。
-     * 无新样本时连读到的载荷直接丢弃；400 kHz 下多读 14 字节约 0.3 ms，
-     * 换来“每周期只有一次可能超时的事务”（仍远低于 5 ms 预算）。 */
+    /* 1 kHz sensor samples vs control loop: DATA_RDY may not be set yet.
+     * 这不是失效：保持上一帧航向与角速度，等下一个控制周期再取新样本。 */
     if (!(burst[0] & 0x01U)) {
         imu->update_stale_s += dt;
         if (imu->update_stale_s * 1000.0f >= (float)MPU6050_STALE_TIMEOUT_MS) {
             /* 长时间没有任何新样本说明传感器已停摆，按数据失效处理。 */
             imu->update_stale_s = 0.0f;
+            imu->gyro_z_rate_rad_s = 0.0f;
             return record_sample(imu, MPU6050_SAMPLE_FAULT_DATA);
         }
         return record_sample(imu, MPU6050_SAMPLE_STALE);
@@ -353,8 +357,10 @@ Mpu6050Sample mpu6050_update_sample(Mpu6050 *imu, float dt, float *heading_rad)
         signed_word(&burst[MPU_BURST_ACCEL_OFFSET + 2U]) / MPU_ACCEL_LSB_PER_G,
         signed_word(&burst[MPU_BURST_ACCEL_OFFSET + 4U]) / MPU_ACCEL_LSB_PER_G
     };
-    if (!tilt_guard_update(&imu->pitch_guard, accel[0], accel[1], accel[2], dt))
+    if (!tilt_guard_update(&imu->pitch_guard, accel[0], accel[1], accel[2], dt)) {
+        imu->gyro_z_rate_rad_s = 0.0f;
         return record_sample(imu, MPU6050_SAMPLE_FAULT_DATA);
+    }
     float norm = sqrtf(accel[0] * accel[0] + accel[1] * accel[1] + accel[2] * accel[2]);
     if (imu->accel_baseline_valid && norm >= MPU6050_PITCH_MIN_G &&
         norm <= MPU6050_PITCH_MAX_G && imu->pitch_guard.pitch_deg <= BRAKING_IMU_TILT_LIMIT_DEG) {
@@ -366,10 +372,15 @@ Mpu6050Sample mpu6050_update_sample(Mpu6050 *imu, float dt, float *heading_rad)
     float rate = (float)MPU6050_YAW_SIGN *
                  ((float)raw - imu->gyro_z_bias_lsb) /
                  MPU_GYRO_LSB_PER_DPS * DEG_TO_RAD;
-    if(!isfinite(rate) || fabsf(rate)>MPU6050_MAX_YAW_RATE_RAD_S || raw==INT16_MIN || raw==INT16_MAX)
+    if (!isfinite(rate) || fabsf(rate) > MPU6050_MAX_YAW_RATE_RAD_S || raw == INT16_MIN || raw == INT16_MAX) {
+        imu->gyro_z_rate_rad_s = 0.0f;
         return record_sample(imu, MPU6050_SAMPLE_FAULT_DATA);
+    }
     float next = imu->heading_rad + rate * dt;
-    if (!isfinite(next)) return record_sample(imu, MPU6050_SAMPLE_FAULT_DATA);
+    if (!isfinite(next)) {
+        imu->gyro_z_rate_rad_s = 0.0f;
+        return record_sample(imu, MPU6050_SAMPLE_FAULT_DATA);
+    }
     imu->gyro_z_raw = raw;
     imu->gyro_z_rate_rad_s = rate;
     imu->heading_rad = next;

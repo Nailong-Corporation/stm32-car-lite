@@ -236,7 +236,6 @@ int main(void)
     start_driving();
     for (unsigned i = 0; i < 3; ++i) feed(gray_classify(0, true, 0), false, 0.9f, 0.9f);
     CHECK(follow.state == LINE_GAP_HOLD);
-    CHECK(!follow.component_cross_latched);
 
     /* 4) 全黑必须独立 arm 有界丢线窗口并停车，不能依赖位姿横偏超门限。
      *    旧实现只在 |pose_cross| > ROUTE_WAYPOINT_GATE_CM 时置 abnormal，

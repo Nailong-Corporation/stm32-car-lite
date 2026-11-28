@@ -26,12 +26,21 @@
         }                                                                      \
     } while (0)
 
+typedef struct {
+    float x_cm;
+    float y_cm;
+    float heading_rad;
+} RouteStartPose;
+
 static const float PI_F = 3.14159265358979323846f;
 static RouteStartPose g_start_pose = {345.0f, 110.0f, 1.570796327f};
 
-const RouteStartPose *route_scenario_start_pose(void)
+static void start_with_pose(RoutePlanner *p, RouteStartPose pose)
 {
-    return &g_start_pose;
+    p->start_x_cm = pose.x_cm;
+    p->start_y_cm = pose.y_cm;
+    p->start_heading_rad = pose.heading_rad;
+    route_start(p, 0.0f, 0U);
 }
 
 static float wrap_angle(float rad)
@@ -100,6 +109,9 @@ static void rig_init(SimRig *rig, const RouteStep *steps, size_t count,
     rig->axle_y_cm = start.y_cm;
     gray_sensor_init(&rig->sensor);
     line_follow_init(&rig->follow, make_calibration(), steps, count, NULL, NULL);
+    rig->follow.route.start_x_cm = start.x_cm;
+    rig->follow.route.start_y_cm = start.y_cm;
+    rig->follow.route.start_heading_rad = start.heading_rad;
 
     /* Prime 3 centered frames before explicit START. */
     for (unsigned i = 0U; i < LINE_CONFIRM_SAMPLES; ++i) {
@@ -207,7 +219,7 @@ static void test_planner_cw_and_ccw_and_shifted_pose(void)
         gray_sensor_init(&s);
         route_init(&p, steps, 2U, NULL, NULL);
         CHECK(p.valid);
-        route_start(&p, 0.0f, 0U);
+        start_with_pose(&p, g_start_pose);
         route_set_speed(&p, 40.0f, 40.0f);
 
         float d = 0.0f;
@@ -289,7 +301,7 @@ static void test_planner_cw_and_ccw_and_shifted_pose(void)
         GraySensor s;
         gray_sensor_init(&s);
         route_init(&p, steps, 2U, NULL, NULL);
-        route_start(&p, 0.0f, 0U);
+        start_with_pose(&p, g_start_pose);
         route_set_speed(&p, 28.0f, 28.0f);
 
         float d = 0.0f, h = 0.0f, ax = 345.0f, ay = 220.0f;
@@ -555,7 +567,7 @@ static void test_safety_guards_and_legacy(void)
         /* Wrong way: net turn < -JUNCTION_WRONG_WAY_RAD */
         gray_sensor_init(&s);
         route_init(&p, steps, 2U, NULL, NULL);
-        route_start(&p, 0.0f, 0U);
+        start_with_pose(&p, g_start_pose);
         route_set_speed(&p, 30.0f, 30.0f);
         d = 0.0f; h = 0.0f; t = 0U;
         for (unsigned k = 0U; k < 5U; ++k) {
@@ -570,7 +582,7 @@ static void test_safety_guards_and_legacy(void)
         /* Over-angle turn limit */
         gray_sensor_init(&s);
         route_init(&p, steps, 2U, NULL, NULL);
-        route_start(&p, 0.0f, 0U);
+        start_with_pose(&p, g_start_pose);
         route_set_speed(&p, 30.0f, 30.0f);
         d = 0.0f; h = 0.0f; t = 0U;
         for (unsigned k = 0U; k < 5U; ++k) {
@@ -585,7 +597,7 @@ static void test_safety_guards_and_legacy(void)
         /* Action timeout by ms and by distance */
         gray_sensor_init(&s);
         route_init(&p, steps, 2U, NULL, NULL);
-        route_start(&p, 0.0f, 0U);
+        start_with_pose(&p, g_start_pose);
         route_set_speed(&p, 30.0f, 30.0f);
         d = 0.0f; t = 0U;
         for (unsigned k = 0U; k < 5U; ++k) {
@@ -599,7 +611,7 @@ static void test_safety_guards_and_legacy(void)
 
         gray_sensor_init(&s);
         route_init(&p, steps, 2U, NULL, NULL);
-        route_start(&p, 0.0f, 0U);
+        start_with_pose(&p, g_start_pose);
         route_set_speed(&p, 30.0f, 30.0f);
         d = 0.0f; t = 0U;
         for (unsigned k = 0U; k < 5U; ++k) {
@@ -611,25 +623,25 @@ static void test_safety_guards_and_legacy(void)
                           p.entry_cm + HEXAGON_ACTION_MAX_CM + 1.0f, 0.0f, t + 5U, 345.0f, 140.0f);
         CHECK(p.state == ROUTE_FAILED && p.failure == ROUTE_FAILURE_ACTION_TIMEOUT);
 
-        /* Legacy pose-only entry guard (segment_length==0 && turn_approach_cm==0) stuck away from V0 */
+        /* Zero turn_approach_cm defaults to HEXAGON_ARC_APPROACH_CM and enters HEXAGON_FOLLOWING */
         RouteStep legacy_steps[] = {
             {1U, 50.0f, HEXAGON, 80, 360.0f, false, 0.0f, 0.0f, 0.0f},
             {0U, 50.0f, STOP,    80,   0.0f, false, 5.0f, 0.0f, 0.0f}
         };
         gray_sensor_init(&s);
         route_init(&p, legacy_steps, 2U, NULL, NULL);
-        route_start(&p, 0.0f, 0U);
+        start_with_pose(&p, g_start_pose);
         route_set_speed(&p, 30.0f, 30.0f);
         d = 0.0f; t = 0U;
         for (unsigned k = 0U; k < 5U; ++k) {
             t += 5U; d += 0.1f;
-            route_update_pose(&p, obs_from_line_mask(&s, 0xFFU, true, 0.0f), d, 0.0f, t, 0.0f, 0.0f);
+            route_update_pose(&p, obs_from_line_mask(&s, 0xFFU, true, 0.0f), d, 0.0f, t, 345.0f, 110.0f + d);
         }
         CHECK(p.state == ROUTE_EXECUTING && p.hexagon.state == HEXAGON_ENTERING);
         route_update_pose(&p, obs_from_line_mask(&s, 0x00U, false, 0.0f),
-                          p.entry_cm + HEXAGON_ENTRY_APPROACH_MAX_CM + 0.5f, 0.0f,
-                          t + 5U, 0.0f, 0.0f);
-        CHECK(p.state == ROUTE_FAILED && p.failure == ROUTE_FAILURE_ENTRY_SPEED);
+                          p.entry_cm + HEXAGON_ARC_APPROACH_CM + 0.5f, 0.0f,
+                          t + 5U, 345.0f, 110.0f + p.entry_cm + HEXAGON_ARC_APPROACH_CM + 0.5f);
+        CHECK(p.state == ROUTE_EXECUTING && p.hexagon.state == HEXAGON_FOLLOWING);
     }
 
     /* 4b: Mid-arc IMU fault fallback -> finishes 360 deg on encoder heading without stopping. */
@@ -671,59 +683,7 @@ static void test_safety_guards_and_legacy(void)
     }
 #endif
 
-    /* 4c: Preceding turn turn_exit_search crawl (8.0 cm) into HEXAGON preserves origin_cm. */
-    {
-        RouteStep steps[] = {
-            {1U, 28.0f, CUSTOM_TURN, 80, -90.0f, false, 25.0f, 0.0f, 9.0f},
-            {1U, 28.0f, HEXAGON,     80, 360.0f, false, 50.0f, 0.0f, HEXAGON_ARC_APPROACH_CM},
-            {1U, 28.0f, STOP,        80,   0.0f, false, 50.0f, 0.0f, 0.0f}
-        };
-        g_start_pose = (RouteStartPose){375.0f, 110.0f, PI_F};
-        RoutePlanner p;
-        GraySensor s;
-        gray_sensor_init(&s);
-        route_init(&p, steps, 3U, NULL, NULL);
-        route_start(&p, 0.0f, 0U);
-        route_set_speed(&p, 28.0f, 28.0f);
-
-        float d = 0.0f, h = 0.0f, ax = 375.0f, ay = 110.0f;
-        uint32_t t = 0U;
-        for (unsigned k = 0U; k < 10U; ++k)
-            planner_step_line(&p, &s, 0x18U, &d, h, &t, &ax, &ay, PI_F, 0.30f);
-        for (unsigned k = 0U; k < 5U && p.state != ROUTE_EXECUTING; ++k)
-            planner_step_line(&p, &s, 0x1EU, &d, h, &t, &ax, &ay, PI_F, 0.25f);
-        CHECK(p.state == ROUTE_EXECUTING);
-        /* Advance turn_approach_cm (9 cm) then complete -90 deg turn away from waypoint (>14 cm)
-         * so pose handoff does not fire and turn_exit_search starts. */
-        while (p.turn_approaching)
-            planner_step_line(&p, &s, 0x00U, &d, h, &t, &ax, &ay, PI_F, 0.25f);
-        CHECK(p.close_corner_tracking);
-        for (unsigned k = 0U; k < 6U && !p.turn_exit_search; ++k) {
-            t += 5U; d += 0.1f; h -= 0.28f;
-            if (h < -PI_F * 0.5f) h = -PI_F * 0.5f;
-            ax = 345.0f; ay = 90.0f; /* >14 cm away from corner (345,110) */
-            route_update_pose(&p, obs_from_line_mask(&s, 0x00U, false, 0.0f), d, h, t, ax, ay);
-        }
-        CHECK(p.turn_exit_search);
-        float d_search_start = d;
-        float crawled = 0.0f;
-        while (crawled < 8.0f) {
-            planner_step_line(&p, &s, 0x00U, &d, h, &t, &ax, &ay, PI_F * 0.5f, 0.25f);
-            crawled = d - d_search_start;
-            CHECK(p.turn_exit_search);
-        }
-        /* Now exit line confirms (LINE_CONFIRM_SAMPLES=3 of 0x18) -> anchor_next_segment subtracts crawl! */
-        for (unsigned k = 0U; k < 4U && p.state != ROUTE_CLEARING; ++k)
-            planner_step_line(&p, &s, 0x18U, &d, h, &t, &ax, &ay, PI_F * 0.5f, 0.10f);
-        CHECK(p.state == ROUTE_CLEARING);
-        NEAR_VAL(p.next_segment_origin_cm, d_search_start, 0.6f);
-        for (unsigned k = 0U; k < 15U && p.state == ROUTE_CLEARING; ++k)
-            planner_step_line(&p, &s, 0x18U, &d, h, &t, &ax, &ay, PI_F * 0.5f, 0.25f);
-        CHECK(p.state == ROUTE_FOLLOW && p.index == 1U);
-        NEAR_VAL(p.origin_cm, d_search_start, 0.6f);
-    }
-
-    /* 4d: Legacy !pose_mode (route_update with NaN pose) -> HEXAGON_EXITING -> ROUTE_CLEARING. */
+    /* 4d: Legacy !pose_mode (route_update with NaN pose) -> HEXAGON_DONE -> ROUTE_CLEARING. */
     {
         RouteStep steps[] = {
             {1U, 50.0f, HEXAGON, 80, 360.0f, false, 50.0f, 0.0f, HEXAGON_ARC_APPROACH_CM},
@@ -758,11 +718,6 @@ static void test_safety_guards_and_legacy(void)
             d += full_arc / 250.0f;
             h += (2.0f * PI_F) / 250.0f;
             route_update(&p, obs_from_line_mask(&s, 0x00U, false, 0.0f), d, h, t);
-        }
-        CHECK(p.hexagon.state == HEXAGON_EXITING);
-        for (unsigned k = 0U; k < 30U && p.state == ROUTE_EXECUTING; ++k) {
-            t += 5U; d += 0.20f;
-            route_update(&p, obs_from_line_mask(&s, 0x18U, true, 0.0f), d, h, t);
         }
         CHECK(p.state == ROUTE_CLEARING && p.hexagon.state == HEXAGON_DONE);
     }

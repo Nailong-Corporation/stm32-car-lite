@@ -81,10 +81,10 @@ HAL_StatusTypeDef HAL_I2C_Mem_Read(I2C_HandleTypeDef *i2c, uint16_t address, uin
     }
     else if (reg == 0x1BU) *data = scenario == 4 ? 0 : registers[reg];
     else if (reg == 0x3AU) *data = scenario == 3 ? 0 : 1;
-    else if (reg == 0x47U || reg == 0x3BU) {
+    else if (reg == 0x47U || reg == 0x43U || reg == 0x3BU) {
         if (scenario == 5 || (scenario == 14 && samples >= MPU6050_GYRO_BIAS_SAMPLES)) return HAL_ERROR;
         int16_t raw = stationary_raw;
-        if (reg == 0x47U) {
+        if (reg == 0x47U || reg == 0x43U) {
             if (scenario == 1) raw = 970; /* This board's bad boot calibration. */
             if (scenario == 2) raw = samples % 2 ? 100 : -100; /* Mean zero but moving. */
             if (scenario == 6) raw = -970;
@@ -95,7 +95,7 @@ HAL_StatusTypeDef HAL_I2C_Mem_Read(I2C_HandleTypeDef *i2c, uint16_t address, uin
             if (scenario == 13 || scenario == 14) raw = samples % 2 ? 100 : -100;
             ++samples;
         }
-        unsigned offset = reg == 0x47U ? 0 : 12;
+        unsigned offset = (reg == 0x47U) ? 0U : ((reg == 0x43U) ? (2U * MPU6050_YAW_AXIS) : 12U);
         data[offset] = (uint8_t)((uint16_t)raw >> 8);
         data[offset + 1] = (uint8_t)raw;
         if (reg == 0x3BU) data[4] = 0x40; /* 1g on Z. */
@@ -243,11 +243,14 @@ int main(void)
     for (unsigned i = 0; i < 180; ++i)
         assert(update_one_burst(&imu, &heading));
     assert(fabsf(heading - MPU6050_YAW_SIGN * 1.5707963f) < .0001f);
-    float saved_heading=heading;
-    stationary_raw=INT16_MAX;
-    assert(!update_one_burst(&imu,&heading) && heading==saved_heading);
-    stationary_raw=20000;
-    assert(!update_one_burst(&imu,&heading) && heading==saved_heading);
+    float saved_heading = heading;
+    stationary_raw = 20000; /* ~1220 deg/s (~21.3 rad/s) valid under +-2000 deg/s range */
+    assert(update_one_burst(&imu, &heading) && heading != saved_heading);
+    saved_heading = heading;
+    stationary_raw = INT16_MAX;
+    assert(!update_one_burst(&imu, &heading) && heading == saved_heading);
+    stationary_raw = 32500; /* > 34 rad/s full-scale guard */
+    assert(!update_one_burst(&imu, &heading) && heading == saved_heading);
     scenario = 3;
     assert(!update_one_burst(&imu, &heading));
     line_follow_update_heading(&follow,gray_classify(0x18,true,0),

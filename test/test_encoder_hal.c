@@ -11,7 +11,7 @@ static HAL_StatusTypeDef result(void) { return ++calls == fail_at ? HAL_ERROR : 
 
 void HAL_GPIO_Init(GPIO_TypeDef *port, GPIO_InitTypeDef *pins)
 {
-    assert(pins->Mode == GPIO_MODE_INPUT && pins->Pull == GPIO_NOPULL);
+    assert(pins->Mode == GPIO_MODE_INPUT && pins->Pull == ENCODER_INPUT_PULL);
     assert((port == GPIOA && pins->Pin == (GPIO_PIN_8 | GPIO_PIN_9)) ||
            (port == GPIOB && pins->Pin == (GPIO_PIN_6 | GPIO_PIN_7)));
     ++gpio_calls;
@@ -21,7 +21,7 @@ HAL_StatusTypeDef HAL_TIM_Encoder_Init(TIM_HandleTypeDef *timer, const TIM_Encod
 {
     assert(timer->Instance == TIM1 || timer->Instance == TIM4);
     assert(timer->Init.Period == 65535 && timer->Init.Prescaler == 0);
-    assert(c->EncoderMode == TIM_ENCODERMODE_TI12);
+    assert(c->EncoderMode == (ENCODER_QUADRATURE_MODE == ENCODER_QUADRATURE_X2 ? TIM_ENCODERMODE_TI1 : TIM_ENCODERMODE_TI12));
     assert(c->IC1Filter == ENCODER_INPUT_FILTER && c->IC2Filter == ENCODER_INPUT_FILTER);
     assert(c->IC1Selection == TIM_ICSELECTION_DIRECTTI && c->IC2Selection == TIM_ICSELECTION_DIRECTTI);
     return result();

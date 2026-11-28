@@ -14,6 +14,7 @@ for invert in 0 1; do
         src/gray_sensor.c \
         src/odometry.c \
         src/pid.c \
+        src/steer_control.c \
         src/speed_control.c \
         src/braking_planner.c \
         src/route.c \

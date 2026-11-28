@@ -18,6 +18,7 @@ for invert in 0 1; do
         "$project_dir/src/fast_math.c" \
         "$project_dir/src/gray_sensor.c" \
         "$project_dir/src/pid.c" \
+        "$project_dir/src/steer_control.c" \
         "$project_dir/src/odometry.c" \
         "$project_dir/src/braking_planner.c" \
         "$project_dir/src/route.c" \

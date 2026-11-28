@@ -197,8 +197,10 @@ int main(void)
 #if MPU6050_ENABLED
     publish_imu_init();
 #endif
-    /* 预算 = 控制周期；单次 2 倍预算或连续 2 个周期超预算才锁存故障。 */
-    timing_guard_init(&timing_guard, CONTROL_PERIOD_MS * 1000U, CONTROL_PERIOD_MS * 2000U);
+    /* 预算 = 控制周期；单次至少 3 ms（容忍单周期 I2C 2 ms 重试）或连续 2 个周期超预算锁存故障。 */
+    uint32_t hard_limit_us = CONTROL_PERIOD_MS * 2000U;
+    if (hard_limit_us < 3000U) hard_limit_us = 3000U;
+    timing_guard_init(&timing_guard, CONTROL_PERIOD_MS * 1000U, hard_limit_us);
     g_diagnostics.task_duration_us = 0U;
     g_diagnostics.task_overrun_peak_us = 0U;
     g_diagnostics.task_timing_fault_us = 0U;
@@ -315,6 +317,16 @@ int main(void)
                 false,0.0f
 #endif
             );
+            line_follow_set_imu_yaw_rate(&follow,
+#if MPU6050_ENABLED
+                imu.ready &&
+                (heading_sample == HEADING_SAMPLE_OK || heading_sample == HEADING_SAMPLE_STALE) &&
+                follow.heading_source == HEADING_IMU,
+                imu.gyro_z_rate_rad_s
+#else
+                false, 0.0f
+#endif
+            );
             line_follow_update_heading_sample(&follow, observation, counts, now_ms,
                                dt_s, start_pending,
                                heading_sample, imu_heading_rad);
@@ -422,19 +434,12 @@ int main(void)
             g_diagnostics.route_turn_rad = follow.odometry.heading_rad - follow.route.entry_heading;
             g_diagnostics.route_index = (uint32_t)follow.route.index;
             g_diagnostics.stop_snapshot = follow.stop_snapshot;
-            g_diagnostics.straight_entry_aligned = follow.straight_entry_aligned;
-            g_diagnostics.straight_entry_handoff = follow.straight_entry_handoff;
             g_diagnostics.turn_exit[0] = follow.turn_exit[0];
             g_diagnostics.turn_exit[1] = follow.turn_exit[1];
-            g_diagnostics.exit_anchor_valid = follow.exit_anchor_valid;
-            g_diagnostics.exit_recovery_active = follow.exit_recovery_active;
-            g_diagnostics.exit_lateral_error_cm = follow.exit_lateral_error_cm;
-            g_diagnostics.auto_resume_snapshot = follow.auto_resume_snapshot;
-            g_diagnostics.auto_resume_count = follow.auto_resume_count;
-            g_diagnostics.auto_resume_last_ms = follow.auto_resume_last_ms;
-            g_diagnostics.route_recovery_window_active = false;
-            g_diagnostics.route_recovery_window_progress_cm = 0.0f;
-            g_diagnostics.route_recovery_window_limit_cm = 0.0f;
+            g_diagnostics.imu_yaw_rate_rad_s = follow.yaw_rate_rad_s;
+            g_diagnostics.outer_omega_ref_rad_s = follow.outer_omega_ref_rad_s;
+            g_diagnostics.ladrc_z1_rad_s = follow.inner_yaw.z1;
+            g_diagnostics.ladrc_z2_rad_s2 = follow.inner_yaw.z2;
             g_diagnostics.route_junctions_seen = follow.route.junctions_seen;
             g_diagnostics.route_final_segment_active = follow.route.final_segment_active;
             g_diagnostics.route_final_segment_progress_cm = follow.odometry.distance_cm-follow.route.final_segment_origin_cm;

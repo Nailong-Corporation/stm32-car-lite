@@ -35,16 +35,16 @@
 #error "FLOOR_SEAM_FILTER_ENABLED must be 0 or 1"
 #endif
 
-/* 轻量化高速控制时基：500 Hz (2 ms) 控制周期，较旧版 5 ms 链路延迟减半以上。
+/* 极速控制时基：默认 1000 Hz (1 ms) 控制周期，配合 1 kHz 陀螺仪内环实现毫秒级抗干扰。
  * 允许主机旧夹具通过 -D 覆盖 CONTROL_PERIOD_MS / CONTROL_MAX_INTERVAL_MS。 */
 #ifndef CONTROL_PERIOD_MS
-#define CONTROL_PERIOD_MS           2U
+#define CONTROL_PERIOD_MS           1U
 #endif
 #ifndef CONTROL_MAX_INTERVAL_MS
 #define CONTROL_MAX_INTERVAL_MS     6U
 #endif
 #ifndef SENSOR_FILTER_SAMPLES
-#define SENSOR_FILTER_SAMPLES       2U /* 500 Hz 下 2 帧一致投票 = 2 ms 抗单帧毛刺 */
+#define SENSOR_FILTER_SAMPLES       3U /* 1000 Hz 下 3 帧 2-of-3 多数表决 = 2 ms 抗单帧毛刺 */
 #endif
 #include "motion_config.h"
 #if ENCODER_CONTROL_ENABLED
@@ -54,16 +54,10 @@
 #endif
 #define SENSOR_CONTINUITY_DISTANCE  3.0f
 #define SENSOR_CONTINUITY_MARGIN    1.0f
-/* 印刷元件（空心电阻、三极管 V 形、电池极板）是赛道的干扰/记分图形：
- * 其对称宽线或两侧外边、中心空白的特征属于可穿越图形，不是路口。
- * 穿越窗口只对这类图形特征延长；真正丢线（GRAY_NONE）仍按原 400ms/8cm 截止。 */
-#define COMPONENT_CROSS_MAX_CM      20.0f
-#define COMPONENT_CROSS_MS          1000U
 /* Pose-mode bounded blind follow: after a pivot the axle can sit 3-7 cm off
- * the segment while the 24 cm look-ahead bar cannot see the wire, so the
+ * the segment while the look-ahead bar cannot see the wire, so the
  * dead-reckoned pose carries the car through the gap for this long/distance
- * before the plain line-loss stop applies. Speed-scaled from the 1000 ms /
- * 20 cm component-crossing cut-off once cruise is raised (2026-11-07 sweep). */
+ * before the plain line-loss stop applies. */
 #define POSE_BOUNDED_LOSS_MS        2000U
 #define POSE_BOUNDED_LOSS_CM        30.0f
 #define LINE_CONFIRM_SAMPLES        3U

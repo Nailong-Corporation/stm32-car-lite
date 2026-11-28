@@ -82,10 +82,14 @@ int main(void)
     motor_apply((MotorCommand){50.0f, 25.0f, true});
     assert(fake_tim3.compare[0] == 1255 && fake_tim3.compare[1] == 627);
     assert(fake_gpio_b.output & MOTOR_STBY_PIN);
-    assert(!(fake_gpio_b.output & MOTOR_LEFT_IN1));
-    assert(fake_gpio_b.output & MOTOR_LEFT_IN2);
-    assert(fake_gpio_b.output & MOTOR_RIGHT_IN1);
-    assert(!(fake_gpio_b.output & MOTOR_RIGHT_IN2));
+    assert(MOTOR_LEFT_FORWARD_IN1_HIGH ? (fake_gpio_b.output & MOTOR_LEFT_IN1) != 0
+                                       : (fake_gpio_b.output & MOTOR_LEFT_IN1) == 0);
+    assert(MOTOR_LEFT_FORWARD_IN1_HIGH ? (fake_gpio_b.output & MOTOR_LEFT_IN2) == 0
+                                       : (fake_gpio_b.output & MOTOR_LEFT_IN2) != 0);
+    assert(MOTOR_RIGHT_FORWARD_IN1_HIGH ? (fake_gpio_b.output & MOTOR_RIGHT_IN1) != 0
+                                        : (fake_gpio_b.output & MOTOR_RIGHT_IN1) == 0);
+    assert(MOTOR_RIGHT_FORWARD_IN1_HIGH ? (fake_gpio_b.output & MOTOR_RIGHT_IN2) == 0
+                                        : (fake_gpio_b.output & MOTOR_RIGHT_IN2) != 0);
     motor_apply((MotorCommand){50.0f, 0.0f, true});
     assert(fake_tim3.compare[1] == 0 && (fake_gpio_b.output & MOTOR_STBY_PIN));
     motor_apply((MotorCommand){0.0f, 0.0f, true});
@@ -96,8 +100,10 @@ int main(void)
     motor_apply((MotorCommand){-60.0f, 50.0f, true});
 #if MOTOR_REVERSE_BRAKE_ENABLED && ENCODER_CONTROL_ENABLED
     assert(fake_gpio_b.output & MOTOR_STBY_PIN);
-    assert(fake_gpio_b.output & MOTOR_LEFT_IN1);
-    assert(!(fake_gpio_b.output & MOTOR_LEFT_IN2));
+    assert(MOTOR_LEFT_FORWARD_IN1_HIGH ? (fake_gpio_b.output & MOTOR_LEFT_IN1) == 0
+                                       : (fake_gpio_b.output & MOTOR_LEFT_IN1) != 0);
+    assert(MOTOR_LEFT_FORWARD_IN1_HIGH ? (fake_gpio_b.output & MOTOR_LEFT_IN2) != 0
+                                       : (fake_gpio_b.output & MOTOR_LEFT_IN2) == 0);
     assert(fake_tim3.compare[0] == motor_command_to_ccr(60, MOTOR_LEFT_GAIN, 0, BOARD_PWM_PERIOD));
 #else
     stopped();

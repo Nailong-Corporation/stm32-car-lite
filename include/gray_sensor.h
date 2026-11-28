@@ -23,23 +23,6 @@ typedef struct {
     uint8_t count;
 } GraySensor;
 
-/* 两条窄线组成的可信平行对：恰好两区，每区连续且至多两路；
- * 中心 S3/S4 全空，左区位于 S0..S2，右区位于 S5..S7。
- * 允许偏心及不同宽度，位置使用两区域中心等权平均；不将中心+支路视为平行。 */
-bool gray_is_parallel_pair(GrayObservation observation);
-
-/* 印刷元件图形特征（非平行对的空心图形、宽电阻边/电池极板）。
- * 可信平行对交给位置 PID 沿两线中间走，不进入元件航向保持。 */
-static inline bool gray_is_component_pattern(GrayObservation o)
-{
-    if (gray_is_parallel_pair(o)) return false;
-    if (o.region_count >= 2U && (o.line_mask & 0x18U) == 0U &&
-        (o.line_mask & 0x03U) != 0U && (o.line_mask & 0xc0U) != 0U) return true;
-    if (o.region_count == 1U && o.white_count >= 5U && o.white_count <= 7U &&
-        (o.line_mask & 0x07U) != 0U && (o.line_mask & 0xe0U) != 0U) return true;
-    return false;
-}
-
 void gray_sensor_init(GraySensor *sensor);
 GrayObservation gray_classify(uint8_t line_mask, bool have_previous, float previous);
 GrayObservation gray_sensor_update(GraySensor *sensor, uint8_t raw_mask,

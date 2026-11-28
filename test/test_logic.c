@@ -46,10 +46,6 @@ static void test_sensor(void)
         else if (regions == 1 && count <= SENSOR_MAX_REGION_WIDTH) {
             CHECK(obs.kind == GRAY_VALID);
             NEAR(obs.position, sum / (float)count);
-        } else if (gray_is_parallel_pair(obs)) {
-            /* 2026-11-08: two narrow outer groups with an empty centre are the
-             * printed-resistor signature and are valid parallel-pair tracking. */
-            CHECK(obs.kind == GRAY_VALID);
         } else CHECK(obs.kind == GRAY_AMBIGUOUS);
     }
     NEAR(gray_classify(0x18, false, 0.0f).position, 0.0f);
@@ -65,15 +61,13 @@ static void test_sensor(void)
         CHECK(a.kind == b.kind);
         if (a.kind == GRAY_VALID) NEAR(a.position, -b.position);
     }
-    /* Two narrow outer groups with an empty centre are the printed-resistor
-     * signature: since 2026-11-08 they are a valid parallel pair whose midpoint
-     * is followed, so the car never chases one side wall. */
+    /* Two separated regions without continuity history are ambiguous (no resistor tracking). */
     GrayObservation selected = gray_classify(0xc3, true, -6.0f);
     CHECK(selected.kind == GRAY_VALID);
     selected = gray_classify(0xc3, true, 6.0f);
     CHECK(selected.kind == GRAY_VALID);
-    CHECK(gray_classify(0xc3, true, 0.0f).kind == GRAY_VALID);
-    CHECK(gray_classify(0xc3, true, NAN).kind == GRAY_VALID);
+    CHECK(gray_classify(0xc3, true, 0.0f).kind == GRAY_AMBIGUOUS);
+    CHECK(gray_classify(0xc3, true, NAN).kind == GRAY_AMBIGUOUS);
     CHECK(gray_classify(0xff, true, 0.0f).kind == GRAY_AMBIGUOUS);
     GraySensor sensor;
     gray_sensor_init(&sensor);

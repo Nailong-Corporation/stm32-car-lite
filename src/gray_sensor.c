@@ -4,22 +4,6 @@
 
 static const float weights[8] = {-7.0f, -5.0f, -3.0f, -1.0f, 1.0f, 3.0f, 5.0f, 7.0f};
 
-/* Three outer channels may contain one contiguous region of one or two bits. */
-static bool narrow_outer_group(uint8_t mask)
-{
-    return mask == 1U || mask == 2U || mask == 4U || mask == 3U || mask == 6U;
-}
-
-bool gray_is_parallel_pair(GrayObservation observation)
-{
-    uint8_t mask = observation.line_mask;
-    if (observation.region_count != 2U || (mask & 0x18U) != 0U) return false;
-    /* These outer groups also guarantee opposite signed centres and a gap.
-     * A central line plus one lateral T branch cannot satisfy this condition. */
-    return narrow_outer_group(mask & 0x07U) &&
-           narrow_outer_group((uint8_t)(mask >> 5U));
-}
-
 /**
  * @brief 清空灰度传感器的滤波历史、写入位置和有效样本数量。
  */
@@ -61,21 +45,10 @@ GrayObservation gray_classify(uint8_t line_mask, bool have_previous, float previ
         positions[i] /= (float)widths[i];
         if (widths[i] > SENSOR_MAX_REGION_WIDTH) wide = true;
     }
-    if (gray_is_parallel_pair(result)) {
-        result.kind = GRAY_VALID;
-        result.selected_mask = line_mask;
-        /* Each physical line gets equal weight, even when one covers two bits. */
-        result.position = (positions[0] + positions[1]) * 0.5f;
-        return result;
-    }
     result.kind = GRAY_AMBIGUOUS;
     if (wide || result.region_count > 2U) return result;
     unsigned selected = 0;
     if (result.region_count > 1) {
-        /* 印刷空心元件/极板间隙：两侧外边成组且中心两级全空，无法判断
-         * 哪一条是目标线；不按连续性挑选单边，交由上层有界穿越保持。 */
-        if ((line_mask & 0x18U) == 0U && (line_mask & 0x03U) != 0U &&
-            (line_mask & 0xc0U) != 0U) return result;
         if (!have_previous || !isfinite(previous)) return result;
         float best = 100.0f, second = 100.0f;
         for (unsigned i = 0; i < result.region_count; ++i) {
@@ -119,13 +92,8 @@ GrayObservation gray_sensor_update(GraySensor *sensor, uint8_t raw_mask,
     }
     uint8_t prefilter=filtered;
 #if FLOOR_SEAM_FILTER_ENABLED
-    /* Preserve the complete reliable pair, including either one-bit edge.
-     * All other shapes still lose isolated pixels under the floor-seam filter. */
-    GrayObservation unfiltered = gray_classify(prefilter, false, 0.0f);
-    if (!gray_is_parallel_pair(unfiltered)) {
-        uint8_t neighbors=(uint8_t)((filtered << 1U) | (filtered >> 1U));
-        filtered &= neighbors;
-    }
+    uint8_t neighbors = (uint8_t)((filtered << 1U) | (filtered >> 1U));
+    filtered &= neighbors;
 #endif
     GrayObservation result = gray_classify(filtered, have_previous, previous);
     result.raw_mask = raw_mask;

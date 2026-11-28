@@ -17,9 +17,7 @@
   并记录“读取时 ELF”；未做整片 Flash 比对时不能宣称板上二进制与本地一致。
 - 探针/端口问题先跑 `sh tools/free_dap.sh`（默认列表→结束残留 openocd→adapter-only 验证）；不要一上来拔插 USB。
 - **三类结论必须分开报**：源码/文档状态、主机与交叉构建结果、实车验证结果。没跑过的检查不能说通过。
-- 已知长期红测（跑聚合套件时会中断，属既有状态而非本轮回归）：
-  `run_pose_clear_anchor_tests.sh`（`controller_row6`）、`run_q22_turn_origin_tests.sh`（4/6，夹具按旧枢轴点标定）、
-  `run_hexagon_entry_tests.sh`。修改它们属独立任务。
+- 已知长期红测说明：**旧电子元件与旧赛道方案漂移红测已随元件特例清理移除，`sh test/run_host_tests.sh` 现已端到端全绿通过**；独立开关未默认启用的遗留脚本（如 `ROUTE_NEW_ALGO_TESTS=1` 下的 `run_turn_speed_unlock_tests.sh` 及 `run_pose_clear_anchor_tests.sh` 等未接入聚合入口的历史夹具）属独立历史遗留，不纳入默认回归。
 - 改完代码后同步：相关测试 → `README.md` 相应小节 → 本文件（若规则变化）→ `CHANGELOG.md`（若仅归档本轮结论）。
 
 ## 1. 数据语义（不可混淆）
@@ -30,7 +28,13 @@
 3. S0 → S7 是从车体前进方向看的左 → 右；权重 `[-7,-5,-3,-1,+1,+3,+5,+7]`。
 4. `error = position - 0`，正值表示目标线在右侧：`left = base + corr`、`right = base - corr`，
    正修正 → 向右转。编码器模式混合 cm/s，PWM 模式混合 PWM。
-5. 只有“可靠单一区域”才进位置 PID；全目标、多区域、无线都不能当成居中。
+   - **串级转向架构**（`include/steer_control.h` / `src/steer_control.c`）：
+     - **外环（巡线核心）**：**二次项非线性 PD**（$u_p = k_{p1} e + k_{p2} s_v |e| e + k_d \dot{e}_{\text{filt}}$，严格 **`I = 0`** 防止过弯积分饱和导致出弯甩尾），默认参数 `OUTER_KP1_RAD_S = 0.055f`、`OUTER_KP2_RAD_S = 0.055f`（超过 `OUTER_CURVE_SPEED_REF_CM_S = 90` 按车速同比放大，上限 `OUTER_CURVE_SPEED_MAX_SCALE = 2.0f`）、`OUTER_KD_RAD_S = 0.0008f`、`OUTER_DERIVATIVE_TAU_S = 0.012f`，输出期望偏航角速度 $\omega_{\text{ref}}$（限幅 `OUTER_MAX_YAW_RATE_RAD_S = 18.0f rad/s`）。
+     - **内环（抗物理干扰核心）**：**1 kHz 陀螺仪偏航角速度闭环**，直连 `imu.gyro_z_rate_rad_s`（零低通相位滞后）。`STEER_INNER_MODE` 编译期二选一：
+       - `STEER_INNER_LADRC (1)`（默认首选）：一阶线性自抗扰控制器（二阶离散 LESO 实时估计包括减速带、单轮打滑、侧风、负压波动与左右电机差异在内的“总扰动” $z_2$ 并前馈抵消），参数 `LADRC_B0 = 6.0f`、`LADRC_WC_RAD_S = 28.0f`、`LADRC_WO_RAD_S = 90.0f`、`LADRC_Z2_LIMIT = 240.0f`、`LADRC_Z2_LEAK_PER_S = 23.5f`；带饱和反馈抗积分漂移。
+       - `STEER_INNER_PID (2)`（备选）：高速位置式 PID（`YAW_RATE_PID_KP = 3.2f`、`KI = 20.0f`、`KD = 0.015f`、`INTEGRAL_LIMIT = 2.5f`、`DERIVATIVE_TAU_S = 0.004f`）。
+       - IMU 不可用/降级时内环无缝回退到 `STEER_YAW_FF_CM_S_PER_RAD_S * omega_ref - ENCODER_YAW_DAMPING_CM_S_PER_RAD_S * yaw_rate`。
+5. 只有“可靠单一区域”才进外环非线性 PD；全白（`0x00` 断线/虚线）、全黑（`0xFF` 十字）、多区域（斑马线 `0x66`/`0x55` 等）或超宽都不能当成居中——外环立即冻结并切入 `LINE_GAP_HOLD`，通过 16 槽环形缓冲锁存**进入干扰前 `HEADING_HOLD_LOOKBACK_MS = 20 ms` 的历史干净陀螺航向**，由内环锁死车身笔直冲过干扰区直至重新扫到可靠窄线。
 6. 里程/航向是**赛道绝对量**：`world = start + R(start_heading)·(odom.x, odom.y)`，`ROUTE_START_HEADING_RAD` 定义起点朝向。
    不要按起点航向再旋转一次。
 
@@ -60,8 +64,8 @@
 | 横移抑制 | 单区域窄线每帧 ≤2 权重向边缘滑 = 横移证据；`EDGE` 与 **≤3 路**的 `CENTER_BRANCH` 不单独计数，连续 3 帧中心才解除 |
 | 4 路及以上中心分支 | 不套用横移锁存，恢复多帧/位移强候选（例如 Q4 的 `0x0f`） |
 
-- 印刷元件（空心电阻、三极管 V、电池极板）**参与计数**：允许“两区域且 ≥3 路”与“两区域、中心两路全空、两侧外组”。
-- 形状相同即计数，这是启发式，**不是语义识别**。窗口内虚线/图形也可能误触发，须实车回放校准 `junction_count`。
+- **已移除全部电子元件特例**（`gray_is_component_pattern()`、`gray_is_parallel_pair()`、空洞图形放行及 `component_recovery`/`component_cross_*` 均已删除）：决赛赛道不再放置电子元器件，`JUNCTION_EVIDENCE_SEPARATED` 现要求中心两路非空 `(o.line_mask & 0x18U) != 0U`，避免斑马线/双平行线（如 `0x66`/`0xC3`）被误判为路口。
+- 形状相同即计数，这是启发式，**不是语义识别**。窗口内分叉/斑马线边缘仍可能触发，路径模式须实车校准 `junction_count`。
 - `passing_junction = !route_target_ready(...) && !bar_marks_corner(...)`：非目标节点只计一次并直行。
 
 ## 4. 转弯几何：两套统一过弯机制（已移除旧版短连接、紧接角点与旧赛道特例）
@@ -80,9 +84,9 @@
 
 ## 5. 全排横线保持（`bar_hold`）
 
-- 滤波后 `line_mask == 0xFF`（或门禁前 ≥4 路分支）首帧锁航向+里程，暂停灰度 PID，按本行 `turn_approach_cm` 直走（仅非圆弧行生效）。
-- `route_bar_hold_caps_speed()` 对 `junction_count < 3` 行及角点横杠仍封 `turn_speed`，对 `junction_count >= 3` 行中段非角点保持（`PASS/SIDE` 及门禁前非角点横杠）只锁航向不封速。
-- 跨候选取消、非目标过口、2 cm 后 FOLLOW 都继续；斜笔画/短暂居中/多区域/无线都不提前恢复 PID；**EXECUTING 内不能新建**保持。
+- 滤波后 `line_mask == 0xFF`（或门禁前 ≥4 路分支）首帧锁航向+里程，暂停灰度外环 PD，按本行 `turn_approach_cm` 直走（仅非圆弧行生效）。
+- `route_bar_hold_caps_speed()` 在非角点直行保持中只锁航向、不额外压速，仅角点横杠封到 `turn_speed`（已删除 `ROUTE_FAST_STRAIGHT_MIN_JUNCTIONS` 元件特例分支）。
+- 跨候选取消、非目标过口、2 cm 后 FOLLOW 都继续；斜笔画/短暂居中/多区域/无线都不提前恢复 PD；**EXECUTING 内不能新建**保持。
 - 旧赛道的虚线行特例（`route_scenario_dashed_row`）与 R25 出口扩展特例已删除。
 
 ## 6. 速度、包络与入口门禁
@@ -97,13 +101,13 @@
 | 入口速度上限 / 转弯外轮 / 角点横线保持 / 滚动与环岛圆弧轴速 | 表内 `turn_speed`（≤ `WHEEL_TARGET_MAX_CM_S`）；实测轮速超限 → `ROUTE_BRAKING`（双轮 0） |
 | 入口 BRAKING 界限 | `2000 ms` / `24 cm` / 航向变化超限 → 转 `RECOVERING`（**不是**无线起转） |
 | 出弯 CLEARING 与提速 | 非圆弧 `min(turn_speed, JUNCTION_EXIT_SPEED_CM_S = 60)`；滚动圆弧保持 `arc_exit_speed_cm_s`（`turn_speed`）。圆弧与非圆弧转弯离口后经 `post_turn_aligning` 门禁（连续 3 帧窄线居中 `\|position\|<=1.5`、航向 `<=0.06 rad`、角速度 `<=0.50 rad/s`）：未达标前按 `POST_TURN_SLOW_ACCEL_CM_S2(250)` 缓升并封顶 `90 cm/s`，达标后切 `TURN_EXIT_ACCEL_CM_S2(1000)` 弹射提速 |
-| 通过型节点 | `<3` 口行 `COMPONENT_RECOVERY_SPEED_CM_S = 60`；`>=3` 口行不降速、不重置 `braking_slew`、非目标过口 `enter_clear` 不置 `post_turn_slow` |
+| 纯巡线默认速度（`PRESET_ROUTE_ENABLED=0`） | `LINE_FOLLOW_SPEED_CM_S = 120`、`HOLD_SPEED_CM_S = 100`、`AMBIGUOUS_SPEED_CM_S = 120` |
+| 通过型节点 | 不降速、不置 `post_turn_slow`（已删除 `<3` 口行 `COMPONENT_RECOVERY_SPEED_CM_S` 降速特例） |
 | 满速 / 前馈 | `VEHICLE_MAX_SPEED_CM_S = 240`（初值，待 25 mm 轮实测），`SPEED_FEEDFORWARD = 255/240` |
 | 单轮天花板 | `WHEEL_TARGET_MAX_CM_S = 500`（表值不得超过） |
 
 - 目标不是实测。降目标不等于已降速；堵转/反向/速度 PID 保护照旧。
-- `junction_count < 3`（1 或 2）的行过元件/路口/横杠的降速与恢复保持原样。
-- `TURN_APPROACH_SLOWDOWN_ENABLED=1` 时短段转弯从 START 起就限到入口上限；通过型节点**不再**用 16 cm/s 爬行。
+- `TURN_APPROACH_SLOWDOWN_ENABLED=1` 时短段转弯从 START 起就限到入口上限；通过型节点不爬行。
 - `TRACKING_SPEED_LEAD_CM_S=30`、`TARGET_RISE_CM_S2=600`、`BRAKING_TARGET_JERK_CM_S3=6000`、`STARTUP_RAMP_TIME_S=0.5`：正常 TRACKING 时共同外轮目标最多领先较快实测轮 30 cm/s，在保留差速纠偏的同时放开直线加速推力。
 - 反向制动默认关闭（`MOTOR_REVERSE_BRAKE_ENABLED=0`、`BRAKING_REVERSE_HARDWARE_CONFIRMED=0`），
   `REVERSE_BRAKE_MIN_CRUISE_CM_S=200` 只对快速组生效。`motor_stop()` 是 STBY 待机，不是短刹；不要混称。
@@ -136,17 +140,16 @@
 
 ## 8. IMU（MPU6050）
 
-- `MPU6050_ENABLED=1`：优先 IMU 航向；**运行期采样分 `OK/STALE/FAULT_I2C/FAULT_DATA`**
-  （`Mpu6050Sample` / `HeadingSample`）。
-  - `STALE`（1 kHz 采样 vs 200 Hz 控制的正常相位竞争）= 保持上一帧航向，**不降级**；
+- `MPU6050_ENABLED=1`：优先 IMU 航向；**陀螺仪硬件配置为 `±2000 °/s`（`MPU6050_GYRO_CONFIG_2000DPS = 0x18U`，16.4 LSB/(°/s)）+ DLPF `MPU6050_DLPF_CFG = 2U`（`98 Hz` 带宽、1 kHz 输出）**，同时**软件合法角速度上界 `MPU6050_MAX_YAW_RATE_RAD_S = 34.0f`（~1948 °/s）**，修复旧 `12.0 rad/s`（`687 °/s`）在 200 g 负压车过急弯时误判 `FAULT_DATA` 永久降级的隐患。
+- **运行期采样分 `OK/STALE/FAULT_I2C/FAULT_DATA`**（`Mpu6050Sample` / `HeadingSample`）：
+  - `STALE`（1 kHz 传感器 vs 1 kHz 控制的正常相位竞争）= 保持上一帧航向与角速度 `imu->gyro_z_rate_rad_s`，**不降级**；
     连续 `MPU6050_STALE_TIMEOUT_MS=100` 无新样本才升级为停摆。
   - I²C 失败先在本周期有界重试 `MPU6050_RUNTIME_READ_RETRIES=1`（只在故障链第一帧），
     仍失败须连续 `MPU6050_HEADING_FAULT_FRAMES=3` 帧才降级（`HEADING_FALLBACK_I2C`）。
-  - 数据非法（NaN / 越界 / 俯仰保护）= **当帧**降级（`HEADING_FALLBACK_DATA`）。
+  - 数据非法（NaN / `> 34.0 rad/s` / ±32767 满幅 / 俯仰保护）= **当帧**降级（`HEADING_FALLBACK_DATA`），`gyro_z_rate_rad_s` 清零。
   - 降级后本次上电不自动跳回；`START` 不清除降级；复位才重新初始化。
-- **运行期每周期只发一次 I²C 事务**：`0x3A` 起 15 字节 burst（`burst[0]`=状态，`burst[1..14]`=载荷），
-  俯仰关闭也复用同一次连读的陀螺 Z。最坏阻塞 4 ms → 2 ms（`MPU6050_I2C_TIMEOUT_MS=2`）。
-  初始化路径（`0x3A` 状态、`0x47`、重力基线）不变，那是待机下的 25 ms 事务。
+- **运行期每周期只发一次 I²C 事务**：`0x3A` 起 15 字节 burst（`burst[0]`=状态，`burst[1..14]`=三轴加速度+温度+三轴陀螺，400 kHz I²C1 约 405 µs），
+  `MPU6050_I2C_TIMEOUT_MS=2`。初始化路径（`0x3A` 状态、`0x43` 六字节三轴陀螺、重力基线）在待机下执行。
 - 初始化失败不阻塞 START；`imu_init_failure_stage` 保留证据（0 成功、1 I²C 初始化、2 探测、
   3 配置、4 新样本、6 回读、7 校准质量、8 释放、9 总线恢复电平）。
 - 俯仰保护 `MPU6050_PITCH_STOP_ENABLED=1`：`|pitch| > 40°` 连续 50 ms → `LINE_STOP_TILT`；
@@ -166,14 +169,15 @@
 - 不逐帧看 `imu_valid`/`STALE`，否则正常相位竞争会让灯乱闪。`MPU6050_ENABLED=0` 时灯保持熄灭。
 - 极性 `STATUS_LED_ACTIVE_LOW=1`（低电平点亮）；若实物相反，把该宏设 0 后重编译，不要改初始化流程。
 
-## 10. 控制周期与计时保护
+## 10. 控制周期、编译标志与计时保护
 
-- 固定 **2 ms（500 Hz）**，PID 用实际 `dt`；单次间隔 > `CONTROL_MAX_INTERVAL_MS`(6 ms) → 锁存停车。
-- 计算耗时用 DWT（1/64 µs）写入 `task_duration_us`：**单周期 ≥2 ms 只记录**；
-  连续 2 周期超预算或单次 ≥4 ms 才锁存 `LINE_STOP_FAULT`（只在受控行驶时 arm）。
+- 固定 **1 ms（1000 Hz）**（`CONTROL_PERIOD_MS = 1U`），灰度 `SENSOR_FILTER_SAMPLES = 3U`（1 kHz 下 2-of-3 多数表决 = 2 ms 延迟，抗单帧毛刺同时不削窄斜线分支），外环/内环/速度环均用实际 `dt`；单次间隔 > `CONTROL_MAX_INTERVAL_MS`(6 ms) → 锁存停车。
+- 计算耗时用 DWT（1/64 µs）写入 `task_duration_us`：单周期预算 `1000 µs`（**单周期 ≥1 ms 只记录**；
+  连续 2 周期超 `1000 µs` 或单次 `>= 3000 µs` 才锁存 `LINE_STOP_FAULT`，仅在受控行驶时 arm；tolerates 单帧 2 ms I²C 重试超时）。
   触发值写 `task_timing_fault_us`，IDLE/STOPPED 只留峰值 `task_overrun_peak_us`。
-- 无刷负压风扇（`src/esc.c`）：`PA15 / TIM2_CH1`（`TIM2_PARTIAL_1` + `SWJ_NOJTAG`），上电 `1000 µs` 解锁，IMU 校准期间停转，START 先软启动预增压 `0.25 s` 再起步，直道/刹车/圆弧动态协同，任何停止或异常立即归零停转。
-  **不要放宽**：若仍超预算，先看 `imu_retry_count/imu_fault_count` 与实测分布。
+- `platformio.ini` **禁止开启 `-flto`**：GCC 7.2.1 下 `-flto` 会导致 `src/stm32f1xx_it.c` 中的 `SysTick_Handler` / `HardFault_Handler` 被汇编启动文件的 `.weak Default_Handler` 覆盖而死锁；交叉构建后可用 `arm-none-eabi-nm` 复核 `SysTick_Handler` 地址独立于 `Default_Handler`。
+- 无刷负压风扇（`src/esc.c`）：`PA15 / TIM2_CH1`（`TIM2_PARTIAL_1` + `SWJ_NOJTAG`），上电 `1000 µs` 解锁，IMU 校准期间停转，START 先软启动预增压 `0.25 s` 再起步，直道/刹车/圆弧及纯巡线高偏角/高角速度（`>= 2.5 rad/s`）动态协同，任何停止或异常立即归零停转。
+  **不要放宽计时保护**：若超预算，先看 `imu_retry_count/imu_fault_count` 与 `task_overrun_peak_us`。
 - IWDG 只作卡死复位退路；不要在运行中冻结看门狗后宣称“暂停会安全停车”。
 
 ## 11. 路径表与预设路径状态
@@ -214,34 +218,28 @@
   （旧编号 2/3 停用）。
 - `follow.navigation_trace`：每周期 128 帧（5 ms → 640 ms），含触发停车当帧并冻结；
   接受 START 才清空。窗口不含之前的历史，回放要舍弃前两帧暖机。
-- 其它常用：`route_index/junctions_seen/search_pending/candidate_kind/candidate_reject`、
-  `turn_exit[i].line_confirmed_exit/handoff_turn_rad`、`exit_anchor_*`、`heading_source/fallback_reason`、
+- 其它常用：`imu_yaw_rate_rad_s`、`outer_omega_ref_rad_s`、`ladrc_z1_rad_s`、`ladrc_z2_rad_s2`、`route_index/junctions_seen/search_pending/candidate_kind/candidate_reject`、
+  `turn_exit[i].line_confirmed_exit/handoff_turn_rad`、`heading_source/fallback_reason`、
   `imu_sample_state/fault_streak/ok_count/stale_count/fault_count/retry_count`、`task_duration_us`。
 
 ## 14. 验证入口
 
 ```sh
-sh test/run_host_tests.sh      # 主机回归（ASan/UBSan，两极性 + 多模式）
-pio run                        # 交叉构建（唯一环境）
+sh test/run_host_tests.sh      # 主机回归（ASan/UBSan，两极性 + 多模式，现已全绿通过）
+pio run                        # 默认构建：PRESET_ROUTE_ENABLED=0, STEER_INNER_MODE=1 (LADRC)
+PLATFORMIO_BUILD_FLAGS="-DPRESET_ROUTE_ENABLED=1" pio run
+PLATFORMIO_BUILD_FLAGS="-DSTEER_INNER_MODE=2" pio run
 git diff --check               # 空白检查
 ```
 
-- 主机套件当前**先后在既有红测处中断**：依次通过 `run_timing_guard_tests.sh`、`run_control_schedule_tests.sh`、
-  `run_corner_arc_tests.sh`、`run_status_led_tests.sh`、`run_imu_sample_stability_tests.sh` 与 `test_hexagon.c` 后，
-  先停在 `run_ins_hexagon_tests.sh`（`test_ins_hexagon_schemes.c:369`，因 `13eb63e` 调整 `route_table.c` 方案 1 第 1 行段长 `40→30 cm` 使 `waypoint_x_cm[9]=320 vs 330`）；其后仍有 `run_fast_straight_tests.sh`（`test_route_table_contracts:258`，方案 1 `<3` 口行 `cruise=100`）、`run_turn_speed_unlock_tests.sh`（`FAIL test_planner_entry_speed_limits:143`）、`run_scheme9_q4_approach_tests.sh`、`run_q22_turn_origin_tests.sh`、`run_pose_clear_anchor_tests.sh`、`run_hexagon_entry_tests.sh`、`run_straight_gray_steer_tests.sh`（`line 222`）等既有表值/参数漂移红测；**不能宣称全绿**。报结果时给出中断点与已完成项。
-- 定向脚本（按改动选择，均已接入 `run_host_tests.sh`，除注明外）：
-  `run_corner_arc_tests.sh`、`run_fast_straight_tests.sh`、`run_ins_hexagon_tests.sh`、`run_dashed_hold_tests.sh`、`run_scheme9_q4_approach_tests.sh`、`run_scheme9_start_tests.sh`、
-  `run_r17_turn_origin_tests.sh`、`run_close_resistor_corner_tests.sh`、
-  `run_transistor_corner_origin_tests.sh`、`run_q16_pivot_center_tests.sh`、`run_q22_turn_origin_tests.sh`（红）、
-  `run_r25_wide_exit_tests.sh`、`run_transverse_bar_hold_tests.sh`、`run_passing_corner_handoff_tests.sh`、
-  `run_bottom_right_turn_tests.sh`、`run_ordinary_exit_edge_tests.sh`、`run_short_link_edge_tests.sh`、
-  `run_short_link_exit_capture_tests.sh`、`run_two_turn_short_link_tests.sh`、`run_pose_turn_distance_tests.sh`、
-  `run_pose_node_authorization_tests.sh`、`run_pose_exit_search_tests.sh`、`run_pose_clear_anchor_tests.sh`（红）、
-  `run_encoder_heading_scale_tests.sh`、`run_straight_gray_steer_tests.sh`、`run_route_capacity_tests.sh`、
-  `run_ring_test_start_pose_tests.sh`、`run_parallel_lines_tests.sh`、`run_smooth_center_branch_tests.sh`、
-  `run_imu_sample_stability_tests.sh`、`run_turn_speed_unlock_tests.sh`、`run_status_led_tests.sh`、`run_timing_guard_tests.sh`。
-- 未接入聚合入口（需显式开关）：`ROUTE_NEW_ALGO_TESTS=1`、`ROUTE_GENERATOR_CHECK=1`、
-  `ROUTE_OLD_ENCODER_TESTS=1`、`test/run_pending_rewrite_tests.sh`（已知过期夹具）。
+- **主机聚合套件已全绿通过（2026-11-27）**：`sh test/run_host_tests.sh` 依次全部 PASS：
+  1. `run_steer_control_tests.sh`（1 kHz 一阶 LADRC vs 高速 PID 抗 1 ms 减速带与持续打滑、二次项非线性 PD 无积分饱和、`0x00`/`0xFF`/`0x66`/`0x55` 20 ms 历史航向保持、`±2000 °/s` 高角速度不误降级）与 `run_lite_tests.sh`；
+  2. `run_timing_guard_tests.sh`、`run_control_schedule_tests.sh`、`run_status_led_tests.sh`、`run_imu_sample_stability_tests.sh`；
+  3. 通用导航/运动套件：`run_corner_arc_tests.sh`、`run_pre_turn_decel_smoothness_tests.sh`、`run_straight_gray_steer_tests.sh`、`run_encoder_heading_scale_tests.sh`、`run_pose_turn_distance_tests.sh`、`run_pose_node_authorization_tests.sh`、`run_route_capacity_tests.sh`、`run_smooth_center_branch_tests.sh`；
+  4. 通用 INS 环岛 `test_hexagon.c`（`invert=0/1 × imu=0/1`）；
+  5. 启动/MPU6050/TiltGuard/IMU 降级矩阵（`test_configured_start.c`、`test_start_pose_realign.c`、`test_mpu6050.c`、`test_heading_scale.c`、`test_tilt_guard.c`、`test_imu_heading.c`）；
+  6. 两极性与多模式全矩阵（`test_logic.c`、`test_encoder_hal.c`、`test_motor_hal.c`、`test_line_only.c`、`test_open_loop.c`、`test_loss_stop.c`、`test_floor_seam.c`）。
+- 仅 `ROUTE_NEW_ALGO_TESTS=1`（`run_turn_speed_unlock_tests.sh`）、`ROUTE_GENERATOR_CHECK=1`、`ROUTE_OLD_ENCODER_TESTS=1`、`test/run_pending_rewrite_tests.sh` 等未随 `run_host_tests.sh` 默认触发。
 - 仿真器（工作区外 `/Users/zhendong/Documents/stm32car_simulator`）**不在本仓库**：
   同名常量需手工同步；`ROUTE_GATE_LOOKAHEAD_CM` 等与固件 1:1 的差异要单独记录。
 

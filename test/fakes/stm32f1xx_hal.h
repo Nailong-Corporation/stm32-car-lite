@@ -83,6 +83,7 @@ extern TIM_TypeDef fake_tim1, fake_tim4;
 #define TIM_CHANNEL_1 0U
 #define TIM_CHANNEL_2 1U
 #define TIM_CHANNEL_ALL 0x3cU
+#define TIM_ENCODERMODE_TI1 1U
 #define TIM_ENCODERMODE_TI12 3U
 #define TIM_ICPOLARITY_RISING 0U
 #define TIM_ICSELECTION_DIRECTTI 1U

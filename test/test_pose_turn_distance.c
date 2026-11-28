@@ -40,8 +40,8 @@ static float executed_turn_angle(float angle,float sign,uint8_t pivot_mask)
     CHECK(p.valid);route_set_speed(&p,10,10);
     float d=0.0f;uint32_t now=0;float h=0.0f;float exit_angle=-1.0f;
     for(unsigned i=0;i<6000;++i) {
-        /* A pivot rotates about the axle: hold the axle while EXECUTING. */
-        if(p.state!=ROUTE_EXECUTING) d+=0.6f;
+        /* A pivot rotates about the axle: hold the axle while pivoting. */
+        if(p.state!=ROUTE_EXECUTING || p.turn_approaching) d+=0.6f;
         now+=5;
         RouteState before=p.state;
         uint8_t m=p.state==ROUTE_EXECUTING?pivot_mask:

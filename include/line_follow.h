@@ -4,6 +4,7 @@
 #include "braking_planner.h"
 #include "route.h"
 #include "speed_control.h"
+#include "steer_control.h"
 
 typedef enum { LINE_IDLE, LINE_TRACKING, LINE_GAP_HOLD, LINE_JUNCTION, LINE_STOPPED } LineState;
 typedef enum { HEADING_ENCODER, HEADING_IMU } HeadingSource;
@@ -30,15 +31,12 @@ typedef enum {
     LINE_START_REJECTED_CALIBRATION, LINE_START_REJECTED_ROUTE,
     LINE_START_REJECTED_FAULT, LINE_START_ALREADY_RUNNING, LINE_START_AUTO_RESUMED
 } LineStartResult;
-/* 每次人工 START 后首次圆弧接 STRAIGHT 的对齐/交接证据，后续停车不会覆盖。 */
+/* 20 ms 历史陀螺航向环缓冲（抗全白/全黑/斑马线进入边沿畸变）。 */
+#define HEADING_HISTORY_CAPACITY 16U
 typedef struct {
-    bool valid, pid_active;
-    uint32_t sample_ms, route_index;
-    RouteState route_state;
-    GrayObservation observation;
-    float heading_rad, target_heading_rad, outgoing_cm;
-    float left_target_cm_s, right_target_cm_s;
-} StraightEntrySnapshot;
+    uint32_t ms;
+    float heading_rad;
+} HeadingHistorySample;
 /* 停车时在清零输出之前锁存；正常采样不覆盖，START/自动恢复接受后清空。
  * 只保存在 RAM，复位/断电后丢失；数据用于停稳后读取，不要求运行中断点。 */
 typedef struct {
@@ -69,10 +67,6 @@ typedef struct {
     float segment_start_progress_cm;
     bool turn_exit_branch;
     uint8_t exit_line_mask;
-    bool exit_recovery_active;
-    float exit_lateral_error_cm;
-    uint32_t component_recovery_age_ms;
-    float component_recovery_progress_cm;
     float braking_accel_cm_s2, braking_required_cm_s2;
     uint32_t braking_reverse_ms;
     bool braking_imu_used, braking_reverse_active;
@@ -139,29 +133,30 @@ typedef struct {
     bool braking_speed_primed, braking_imu_used, braking_reverse_active;
     bool braking_imu_sample_valid;
     float braking_imu_sample_cm_s2;
-    Pid pid; /* White-line position: PWM difference when open, cm/s when closed. */
+    Pid pid; /* 外环非线性 PD 状态（输出期望角速度 rad/s，或 PWM 模式半差）。 */
+    SteerInnerLoop inner_yaw; /* 内环陀螺仪角速度环（LADRC 默认 / 高速 PID 备选）。 */
     MotorCommand command; /* Final PWM output in either mode. */
     bool have_reliable, abnormal;
     uint8_t valid_count;
     uint8_t single_line_count;
     float reliable_position, base, correction, left_target_cm_s, right_target_cm_s;
     float hold_heading_rad, abnormal_origin_cm;
-    /* 印刷元件穿越窗口：首次出现元件图形特征时锁存，允许有界保持直行；
-     * 真正丢线仍按 400ms/8cm，不使用该窗口。 */
-    bool component_cross_latched;
-    uint32_t component_cross_ms;
-    float component_cross_cm;
     float held_pwm_correction; /* Open-loop interference hold, not measured heading. */
-    float turn_yaw_rate_rad_s; /* 当前航向来源实际增量 / dt 的低通值，右转正。 */
+    float yaw_rate_rad_s; /* 当前有效偏航角速度（IMU 优先直接角速度，否则编码器微分），右转正。 */
+    float outer_omega_ref_rad_s; /* 外环/航向保持输出给角速度内环的参考角速度 (rad/s)。 */
+    bool imu_yaw_rate_sample_valid;
+    float imu_yaw_rate_sample_rad_s;
+    HeadingHistorySample heading_history[HEADING_HISTORY_CAPACITY];
+    uint8_t heading_history_next, heading_history_count;
+    uint32_t heading_history_last_ms;
+    float turn_yaw_rate_rad_s; /* 航向增量低通值，仅用于转弯对齐门禁判断。 */
     bool exit_heading_pending; /* 捕线后未对齐：相邻非目标过口暂用几何出口轴。 */
     float exit_heading_rad, exit_heading_origin_cm;
-    bool exit_anchor_valid, exit_recovery_active;
-    float exit_anchor_x_cm, exit_anchor_y_cm, exit_axis_rad, exit_lateral_error_cm;
     bool exit_accelerating; /* 低速离口完成后快速加速，达到规划目标后清除。 */
     bool post_turn_aligning; /* 出弯未完成灰度居中+实际航向对准：期间缓慢提速，达标后切快速提速。 */
     uint8_t post_turn_align_samples;
     float post_turn_heading_rad; /* 本次转弯期望出弯航向（供非位姿或编码器降级对准判据使用）。 */
-    float startup_elapsed_s; /* 每次明确 START 重新计时，两种模式均使用 1 s 启动包络。 */
+    float startup_elapsed_s; /* 每次明确 START 重新计时。 */
     uint32_t last_reliable_ms;
     uint32_t sample_ms;
     float sample_dt_s;
@@ -169,9 +164,6 @@ typedef struct {
     EncoderCounts sample_counts;
     RouteState route_state_before_update;
     LineStopSnapshot stop_snapshot;
-    LineStopSnapshot auto_resume_snapshot; /* 上次自动恢复前的停车证据。 */
-    uint32_t auto_resume_count, auto_resume_last_ms;
-    StraightEntrySnapshot straight_entry_aligned, straight_entry_handoff;
     TurnExitDiagnostics turn_exit[2]; /* 前两个弯的离口角度记录，START清零。 */
     TurnTrace turn_trace; /* 接受人工 START 清零；停止后读取 follow.turn_trace。 */
     HeadingSource heading_source;
@@ -198,6 +190,8 @@ void line_follow_init(LineFollow *follow, OdometryCalibration calibration,
 void line_follow_stop(LineFollow *follow, LineStopReason reason);
 /* A fresh, calibrated IMU longitudinal acceleration sample for the next update. */
 void line_follow_set_braking_accel(LineFollow *follow, bool valid, float accel_cm_s2);
+/* A fresh IMU yaw-rate sample (rad/s, clockwise/right positive) for the 1 kHz inner steering loop. */
+void line_follow_set_imu_yaw_rate(LineFollow *follow, bool valid, float yaw_rate_rad_s);
 /* Caller has a fresh level IMU sample and an explicit START; preserves snapshot
  * until START is actually accepted. Other fault stops cannot be cleared here. */
 void line_follow_acknowledge_tilt(LineFollow *follow);

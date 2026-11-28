@@ -131,12 +131,19 @@ static void test_driver_tristate(void)
     assert(mpu6050_update_sample(&imu, .005f, &heading) == MPU6050_SAMPLE_OK);
     assert(imu.update_fail_streak == 0U);
 
-    /* 数据非法：INT16 极值、越界角速度、非有限 dt 都是立即故障。 */
+    /* ±2000°/s 高速急弯不溢出：12000 (~732°/s) 与 20000 (~1220°/s) 必须正常通过。 */
+    reset_imu(&imu);
+    gyro_raw_value = 12000;
+    assert(mpu6050_update_sample(&imu, .005f, &heading) == MPU6050_SAMPLE_OK);
+    gyro_raw_value = 20000;
+    assert(mpu6050_update_sample(&imu, .005f, &heading) == MPU6050_SAMPLE_OK);
+
+    /* 数据非法：INT16 极值、越界角速度(>34 rad/s)、非有限 dt 都是立即故障。 */
     reset_imu(&imu);
     gyro_raw_value = INT16_MAX;
     assert(mpu6050_update_sample(&imu, .005f, &heading) == MPU6050_SAMPLE_FAULT_DATA);
     reset_imu(&imu);
-    gyro_raw_value = 12000; /* ≈12.8 rad/s，超过 MPU6050_MAX_YAW_RATE_RAD_S */
+    gyro_raw_value = 32500; /* ≈34.6 rad/s，超过 MPU6050_MAX_YAW_RATE_RAD_S(34.0) */
     assert(mpu6050_update_sample(&imu, .005f, &heading) == MPU6050_SAMPLE_FAULT_DATA);
     reset_imu(&imu);
     assert(mpu6050_update_sample(&imu, NAN, &heading) == MPU6050_SAMPLE_FAULT_DATA);

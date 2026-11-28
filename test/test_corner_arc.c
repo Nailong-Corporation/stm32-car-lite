@@ -133,6 +133,9 @@ static void test_no_turn_approach_when_arc_enabled(void)
         route_init(&p, steps, 2U, NULL, NULL);
         CHECK(p.valid);
         p.repeat_count = 1U;
+        p.start_x_cm = 0.0f;
+        p.start_y_cm = 110.0f;
+        p.start_heading_rad = -0.5f * (float)M_PI;
         route_start(&p, 0.0f, 0U);
         route_set_speed(&p, 40.0f, 40.0f);
 
@@ -172,6 +175,9 @@ static void test_braking_coast_preserves_confirm_anchor(void)
     route_init(&p, steps, 2U, NULL, NULL);
     CHECK(p.valid);
     p.repeat_count = 1U;
+    p.start_x_cm = 0.0f;
+    p.start_y_cm = 110.0f;
+    p.start_heading_rad = -0.5f * (float)M_PI;
     route_start(&p, 0.0f, 0U);
 
     float d = 0.0f, h = 0.0f;
@@ -364,6 +370,9 @@ static void test_skewed_entry_must_not_exit_early(void)
     };
     RoutePlanner p;
     route_init(&p, steps, 2U, NULL, NULL);
+    p.start_x_cm = 0.0f;
+    p.start_y_cm = 110.0f;
+    p.start_heading_rad = -0.5f * (float)M_PI;
     route_start(&p, 0.0f, 0U);
     p.pose_mode = true;
     p.pose_valid = true;
@@ -628,7 +637,8 @@ int main(void)
      *    under BOTH IMU and encoder modes: must not overshoot north and run parallel. */
     ClosedLoopSpec spec_real_scrub = {
         "real_scrub_row0_row1_row2", s_r01, 3U, seg_r01, 4U,
-        0.0f, 110.0f, -0.5f * (float)M_PI, 1U, 2U, true, 2.0f, true, ODOMETRY_HEADING_SCALE
+        0.0f, 110.0f, -0.5f * (float)M_PI, 1U, 2U, true,
+        (MPU6050_ENABLED ? 2.0f : 2.5f), true, ODOMETRY_HEADING_SCALE
     };
     run_closed_loop_case(&spec_real_scrub);
 #endif

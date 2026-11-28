@@ -83,8 +83,6 @@ static bool bar_marks_corner(const RoutePlanner *p)
 bool route_bar_hold_caps_speed(const RoutePlanner *p, float d)
 {
     if (p->index >= p->count) return true;
-    const RouteStep *s = &p->steps[p->index];
-    if (s->junction_count < ROUTE_FAST_STRAIGHT_MIN_JUNCTIONS) return true;
     if (p->state == ROUTE_EXECUTING || p->state == ROUTE_BRAKING ||
         p->bar_hold_state == ROUTE_BAR_HOLD_TARGET)
         return true;
@@ -158,9 +156,7 @@ static uint8_t branch_sides(GrayObservation o)
 static JunctionEvidence junction_shape(GrayObservation o, uint8_t *sides)
 {
     *sides = 0;
-    bool hollow = o.region_count == 2U && o.white_count >= 2U &&
-                  (o.line_mask & 0x18U) == 0U && (o.line_mask & 0x07U) && (o.line_mask & 0xE0U);
-    if ((o.region_count == 2U && o.white_count >= 3U) || hollow) {
+    if (o.region_count == 2U && o.white_count >= 3U && (o.line_mask & 0x18U) != 0U) {
         *sides = (uint8_t)(((o.line_mask & 0x07U) ? 1U : 0U) | ((o.line_mask & 0xE0U) ? 2U : 0U));
         if (!*sides) *sides = 3U;
         return JUNCTION_EVIDENCE_SEPARATED;
@@ -602,8 +598,6 @@ static void hexagon_update(RoutePlanner *p, GrayObservation o, float d, float h,
             x->turning = false;
             x->use_line = false;
             x->target_heading = hbase;
-            if (fabsf(d - p->entry_cm) >= fmaxf(HEXAGON_ENTRY_APPROACH_MAX_CM, approach_cm + 5.0f))
-                fail(p, ROUTE_FAILURE_ENTRY_SPEED);
             return;
         }
         const float R = HEXAGON_ARC_RADIUS_CM;

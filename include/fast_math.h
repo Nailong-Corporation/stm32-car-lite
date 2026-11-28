@@ -2,12 +2,26 @@
 #define FAST_MATH_H
 
 #include <math.h>
+#include <stdint.h>
 
 float fast_sinf(float x);
 float fast_cosf(float x);
 float fast_atan2f(float y, float x);
 float fast_sqrtf(float x);
-float fast_wrap_rad(float a);
+
+static inline float fast_wrap_rad(float a)
+{
+    if (!isfinite(a)) return 0.0f;
+    const float pi = 3.1415926536f;
+    const float two_pi = 6.2831853072f;
+    if (a > pi || a < -pi) {
+        int32_t k = (int32_t)(a * 0.1591549431f + (a >= 0.0f ? 0.5f : -0.5f));
+        a -= (float)k * two_pi;
+        if (a > pi) a -= two_pi;
+        else if (a < -pi) a += two_pi;
+    }
+    return a;
+}
 
 #if defined(STM32F1)
 #undef sinf

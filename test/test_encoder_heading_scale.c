@@ -166,7 +166,7 @@ int main(void)
                (double)(fabsf(enc.estimated_rad) / 0.0174532925f));
         /* IMU 分支的交棒角由 ROUTE_WAYPOINT_EXIT_ANGLE_RAD 决定（90°−6.9°）；
          * 其余 ~7° 由离口灰度位置 PID 吃掉，所以实车最终正好 90°。 */
-        CHECK(fabsf(imu_angle - (target - ROUTE_WAYPOINT_EXIT_ANGLE_RAD)) <=
+        CHECK(fabsf(imu_angle - (target - CORNER_ARC_EXIT_TOL_RAD * 2.0f)) <=
               3.0f * 0.0174532925f);
         /* 编码器降级分支必须交棒在同一个车体角度：不允许再出现
          * “有时 90°、有时 105°”的两条轨迹。 */

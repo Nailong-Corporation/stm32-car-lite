@@ -82,7 +82,13 @@
 #define MPU6050_CALIBRATION_ATTEMPTS   5U /* 质量不合格时重采独立窗口，持续异常仍拒绝。 */
 #define MPU6050_I2C_TIMEOUT_MS         2U
 #define MPU6050_INIT_I2C_TIMEOUT_MS   25U /* 电机与风扇待机时允许更长初始化事务，运行期仍 2 ms。 */
-/* 运行期采样稳定性：1 kHz 陀螺输出 vs 500 Hz 控制周期，DATA_RDY 偶发相位竞争保持上一帧。 */
+/* 陀螺仪硬件配置：强制 ±2000 °/s 满量程（GYRO_CONFIG=0x18）防 200g 负压急弯数据饱和；
+ * DLPF_CFG=2（98 Hz 带宽，内部 1 kHz 采样），相位滞后较 42 Hz 减半。 */
+#ifndef MPU6050_DLPF_CFG
+#define MPU6050_DLPF_CFG               2U
+#endif
+#define MPU6050_GYRO_CONFIG_2000DPS    0x18U
+/* 运行期采样稳定性：1 kHz 陀螺输出与控制周期的相位竞争，DATA_RDY 偶发未置位保持上一帧。 */
 #define MPU6050_RUNTIME_READ_RETRIES     1U
 #define MPU6050_HEADING_FAULT_FRAMES     3U
 #define MPU6050_STALE_TIMEOUT_MS       100U
@@ -162,8 +168,8 @@
 #define OPEN_LOOP_CORRECTION_MAX_PWM 127.5f /* 半差上限；外轮满输出时内轮最低为零。 */
 #define OPEN_LOOP_HOLD_PWM           35.0f  /* 完全丢线期间的基础 PWM 上限，不主动加速；歧义沿用正常基准。 */
 #define OPEN_LOOP_PWM_RISE_PER_S (OPEN_LOOP_BASE_PWM / STARTUP_RAMP_TIME_S)
-#define OPEN_LOOP_POSITION_KP         8.0f  /* 位置比例项，输出左右 PWM 的半差。 */
-#define OPEN_LOOP_POSITION_KI         0.0f  /* 位置积分项初值，未标定前暂不启用。 */
+#define OPEN_LOOP_POSITION_KP1        4.0f  /* 位置一次比例项（小偏差丝滑区）。 */
+#define OPEN_LOOP_POSITION_KP2        1.2f  /* 位置二次项（大偏差急弯暴增拉回，无积分 I=0）。 */
 #define OPEN_LOOP_POSITION_KD         0.08f /* 位置微分项，配合公共微分低通使用。 */
 
 /* ==================== 三、轮径、计数比例与方向标定 ====================
@@ -266,14 +272,6 @@
 #ifndef SPEED_STEER_PRIORITY_ENABLED
 #define SPEED_STEER_PRIORITY_ENABLED 1
 #endif
-/* 速度调度外环增益：高速直道按 speed 自动柔和灰度离散阶跃增益，配合加强的陀螺仪角速度内环
- * （STRAIGHT_YAW_DAMPING）消除 <200g 车身高频画龙。 */
-#ifndef STEER_SPEED_SCHED_REF_CM_S
-#define STEER_SPEED_SCHED_REF_CM_S   120.0f
-#endif
-#ifndef STEER_SPEED_SCHED_MIN_GAIN
-#define STEER_SPEED_SCHED_MIN_GAIN   0.55f
-#endif
 
 /* ==================== 五、左右轮速度 PID 内环 ====================
  * 仅编码器模式使用；误差为目标速度减实测速度，单位 cm/s，最终输出为 PWM 指令。
@@ -302,14 +300,79 @@
 #define SPEED_REVERSE_CONFIRM_CM      0.10f
 #define SPEED_REVERSE_IMMEDIATE_CM_S  5.0f
 
-/* ==================== 七、白线位置外环与目标速度规划 ====================
- * 仅编码器模式使用；位置误差来自 -7～+7 权重，PID 输出为两轮目标速度的半差（cm/s）。
- * 正修正使左目标速度大、右目标速度小，期望向右转；普通 PWM 模式使用上方独立参数。
+/* ==================== 七、串级转向外环（二次项非线性 PD）+ 内环（LADRC/PID）与速度规划 ====================
+ * 外环（灰度位置偏差 -7..+7）输出期望偏航角速度 omega_ref (rad/s)，无积分项 I=0 防出弯甩尾；
+ * 内环（1 kHz 陀螺仪角速度环）输出左右轮目标半差（cm/s），正修正使左快右慢（右转）。
  */
-#define POSITION_KP_CM_S              2.0f   /* 白线位置比例系数。 */
-#define POSITION_KI_CM_S              0.0f   /* 白线位置积分系数初值。 */
-#define POSITION_KD_CM_S              0.025f /* 白线位置微分系数。 */
-#define POSITION_CURVE_SLOWDOWN       0.0f  /* 最大位置偏差时，相对路段基础速度的降速比例。 */
+#ifndef OUTER_KP1_RAD_S
+#define OUTER_KP1_RAD_S               0.055f  /* 线性项：小偏差直道低增益，丝滑不画龙 */
+#endif
+#ifndef OUTER_KP2_RAD_S
+#define OUTER_KP2_RAD_S               0.055f  /* 二次项：大偏差平方级暴增拉回，急弯不丢线 */
+#endif
+#ifndef OUTER_KD_RAD_S
+#define OUTER_KD_RAD_S                0.0008f /* 外环角速度参考微分阻尼 */
+#endif
+#ifndef OUTER_DERIVATIVE_TAU_S
+#define OUTER_DERIVATIVE_TAU_S        0.012f
+#endif
+#ifndef OUTER_CURVE_SPEED_REF_CM_S
+#define OUTER_CURVE_SPEED_REF_CM_S    90.0f   /* 速度增益参考：高速时仅放大二次项保直道稳、急弯狠 */
+#endif
+#ifndef OUTER_CURVE_SPEED_MAX_SCALE
+#define OUTER_CURVE_SPEED_MAX_SCALE   2.0f
+#endif
+#ifndef OUTER_MAX_YAW_RATE_RAD_S
+#define OUTER_MAX_YAW_RATE_RAD_S      18.0f   /* 外环期望角速度饱和上限 (~1031 deg/s) */
+#endif
+
+/* 内环模式选择：1 = 一阶线性自抗扰 LADRC（默认首选）；2 = 高速位置式 PID（备选） */
+#define STEER_INNER_LADRC             1U
+#define STEER_INNER_PID               2U
+#ifndef STEER_INNER_MODE
+#define STEER_INNER_MODE              STEER_INNER_LADRC
+#endif
+#if STEER_INNER_MODE != STEER_INNER_LADRC && STEER_INNER_MODE != STEER_INNER_PID
+#error "STEER_INNER_MODE must be STEER_INNER_LADRC(1) or STEER_INNER_PID(2)"
+#endif
+
+#define STEER_YAW_FF_CM_S_PER_RAD_S   (WHEEL_TRACK_CM / (2.0f * ODOMETRY_HEADING_SCALE))
+#ifndef LADRC_B0
+#define LADRC_B0                      6.0f    /* 系统控制增益估计 (rad/s²)/(cm/s)，约 1.5x 物理角加速度增益 */
+#endif
+#ifndef LADRC_WC_RAD_S
+#define LADRC_WC_RAD_S                28.0f   /* 闭环带宽 ω_c (rad/s) */
+#endif
+#ifndef LADRC_WO_RAD_S
+#define LADRC_WO_RAD_S                90.0f   /* 扩张状态观测器 ESO 带宽 ω_o (rad/s) */
+#endif
+#ifndef LADRC_Z2_LIMIT
+#define LADRC_Z2_LIMIT                240.0f  /* 总扰动估计限幅 (rad/s²) */
+#endif
+#ifndef LADRC_Z2_LEAK_PER_S
+#define LADRC_Z2_LEAK_PER_S           23.5f   /* 扰动泄漏阻尼，防低速静止或单边饱和漂移 */
+#endif
+
+#ifndef YAW_RATE_PID_KP
+#define YAW_RATE_PID_KP               3.2f
+#endif
+#ifndef YAW_RATE_PID_KI
+#define YAW_RATE_PID_KI               20.0f
+#endif
+#ifndef YAW_RATE_PID_KD
+#define YAW_RATE_PID_KD               0.015f
+#endif
+#ifndef YAW_RATE_PID_INTEGRAL_LIMIT
+#define YAW_RATE_PID_INTEGRAL_LIMIT   2.5f
+#endif
+#ifndef YAW_RATE_PID_DERIVATIVE_TAU_S
+#define YAW_RATE_PID_DERIVATIVE_TAU_S 0.004f
+#endif
+#ifndef ENCODER_YAW_DAMPING_CM_S_PER_RAD_S
+#define ENCODER_YAW_DAMPING_CM_S_PER_RAD_S 1.5f
+#endif
+
+#define POSITION_CURVE_SLOWDOWN       0.0f    /* 最大位置偏差时，相对路段基础速度的降速比例。 */
 /* 转弯速度功能独立开关：修改头文件后 pio run，不增加构建环境。 */
 #ifndef TURN_APPROACH_SLOWDOWN_ENABLED
 #define TURN_APPROACH_SLOWDOWN_ENABLED 1
@@ -383,15 +446,24 @@
 #ifndef TARGET_RISE_CM_S2
 #define TARGET_RISE_CM_S2           1000.0f
 #endif
-#define LINE_FOLLOW_SPEED_CM_S        50.0f /* 编码器仅巡线时的基础速度；路径模式改用表中 cruise_speed。 */
+#ifndef LINE_FOLLOW_SPEED_CM_S
+#define LINE_FOLLOW_SPEED_CM_S        120.0f /* 编码器纯巡线基础速度（无路径表）；路径模式改用表中 cruise_speed。 */
+#endif
 
-/* ==================== 八、丢线、图形干扰与航向保持 ====================
- * 两模式均冻结普通位置 PID，并从最后稳定白线起计时；孤立有效帧不刷新预算。
- * 歧义按 AMBIGUOUS_SPEED_CM_S 限速；完全丢线按 HOLD_SPEED_CM_S 保持。编码器纠正估计航向并检查厘米距离；PWM 衰减历史差值。
+/* ==================== 八、丢线、全白/全黑/斑马线干扰与 20ms 历史航向保持 ====================
+ * 全白(0x00)、全黑(0xFF)及多区域斑马线立即冻结灰度外环，锁定干扰前 20 ms 历史陀螺航向角，
+ * 送入角速度内环保持笔直冲过干扰区；仅当采样明确返回可靠单线后再切回外环。
  */
-#define HOLD_SPEED_CM_S              40.0f   /* 编码器模式完全丢线保持的基础速度上限，单位 cm/s。 */
-#define AMBIGUOUS_SPEED_CM_S         80.0f   /* 宽线/多区域歧义期间的基础速度上限，单位 cm/s。 */
-#define HEADING_KP_CM_S_PER_RAD       12.0f /* 每 rad 航向误差产生的目标速度半差，单位 (cm/s)/rad。 */
+#ifndef HOLD_SPEED_CM_S
+#define HOLD_SPEED_CM_S              100.0f  /* 完全丢线(0x00)保持的基础速度上限，单位 cm/s。 */
+#endif
+#ifndef AMBIGUOUS_SPEED_CM_S
+#define AMBIGUOUS_SPEED_CM_S         120.0f  /* 全黑/斑马线多区域保持的基础速度上限，单位 cm/s。 */
+#endif
+#define HEADING_HOLD_LOOKBACK_MS     20U     /* 锁定进入干扰前 20 ms 的历史航向角，避开边沿畸变 */
+#define HEADING_HOLD_KP_RAD_S_PER_RAD 4.5f   /* 航向保持外环比例：航向误差 -> 期望角速度 (rad/s) */
+#define HEADING_HOLD_MAX_YAW_RATE_RAD_S 6.0f
+#define HEADING_KP_CM_S_PER_RAD       12.0f  /* 兼容动作/直行保持增益 (cm/s)/rad。 */
 #define INTERFERENCE_TIMEOUT_MS     400U   /* 两模式共用：最后稳定观测起的异常总时限，单位 ms。 */
 #define INTERFERENCE_MAX_DISTANCE_CM 8.0f  /* 仅编码器模式：进入异常后允许的里程偏移上限，单位 cm。 */
 
@@ -423,13 +495,6 @@
 #define JUNCTION_TURN_MAX_RAD          2.1f
 #define JUNCTION_WRONG_WAY_RAD         0.35f
 #define JUNCTION_CENTER_LIMIT          2.0f
-/* 显式短连接到角找线：位置权重±3约为探头观测中心偏移±1.65 cm。
- * 仍须单区至多3路、连续3帧、出口航向合格；普通出口保留±2。 */
-#define JUNCTION_SHORT_LINK_EXIT_POSITION_LIMIT 3.0f
-/* 2026-11-11 Q13: 三路偏边出口只在截止前约55 ms可见。短连接另需
- * 同侧连续采样、逐帧出口轴航向合格与实际前进，不能把单帧扫线当出口。 */
-#define JUNCTION_SHORT_LINK_EXIT_EDGE_STABLE_MS 50U
-#define JUNCTION_SHORT_LINK_EXIT_EDGE_STABLE_CM 0.5f
 #define JUNCTION_CAPTURE_MIN_RAD       0.70f
 #define JUNCTION_EXIT_ALIGNMENT_RAD    0.15f /* Capture alone does not certify a completed 90-degree turn. */
 /* 旧表（turn_approach_cm==0）的 ±90° 轮轴接近距离（默认取探头前伸距）。 */
@@ -507,16 +572,12 @@
 #define CORNER_ARC_EXIT_ALONG_TOL_CM 6.0f
 #endif
 
-/* 转弯已确认出口后再次丢线时，把保持航向向弯内侧回一点：枢轴可能早于真实
- * 转角数厘米，出口线会落在 8 路杆半跨之外。与仿真器 JUNCTION_EXIT_REWIND_RAD 同步。 */
-#define JUNCTION_EXIT_REWIND_RAD       0.17f
-
 #define JUNCTION_APPROACH_TIMEOUT_MS   3000U
 #define JUNCTION_CLEAR_MAX_CM          20.0f
 #define STEERING_FEEDBACK_MIN_CM_S     5.0f
 #define STEERING_FEEDBACK_MIN_HALF_CM_S 0.1f
 #define JUNCTION_CAPTURE_MIN_TURN_CM_S  0.8f
-#define JUNCTION_CAPTURE_CENTER_BIAS_CM_S 1.2f /* 仅居中且PID近零时补角；不覆盖非零位置纠偏。 */
+#define JUNCTION_CAPTURE_CENTER_BIAS_CM_S 1.2f
 #define JUNCTION_CAPTURE_HEADING_KP    8.0f
 #define JUNCTION_TURN_TARGET_RAD       1.570796327f
 /* 未标定的转弯初值：动作开始即限外轮目标，近目标角切换航向增益；阻尼不是物理制动。 */
@@ -527,39 +588,11 @@
 #define JUNCTION_SETTLE_SPEED_CM_S    WHEEL_TARGET_MAX_CM_S /* 已解锁：转弯入弯门禁与动作外轮目标直接按表内 turn_speed 执行；保留常量供旧夹具/仿真同名对照。 */
 #endif
 #define JUNCTION_SETTLE_HEADING_KP    24.0f /* 近角度半差比例，受外轮上限约束。 */
-/* 2026-11-10 现场：枢轴最后 1–2° 时比例项趋零，turn_targets 的混速器把两轮都放到
- * 外轮速度（mean=outer-|corr|），车变成“边直行边慢慢拧”，最后几度要跑十几厘米，
- * 转弯点被推过线、出弯后与导线平行（turn_trace: 末尾 left/right 目标 20/19.6）。
- * 尾段必须保留一个能继续转的轮速差。 */
 #define JUNCTION_SETTLE_MAX_ERR_RAD    0.06f /* 误差大于它仍按满差速转，不进入比例尾段 */
 #define JUNCTION_SETTLE_MIN_DIFF_CM_S   6.0f /* 比例尾段的最小轮速差，保证最后几度能转完 */
 #define JUNCTION_YAW_DAMPING           2.5f /* (cm/s)/(rad/s)，输出轮速半差。 */
 #define JUNCTION_YAW_FILTER_TAU_S      0.030f
-/* 满角后尚无出口线：独立低速搜索预算，不因居中噪声或轻微欠角续期。 */
-#define JUNCTION_EXIT_SEARCH_SPEED_CM_S 16.0f
-#define JUNCTION_EXIT_SEARCH_MAX_CM 12.0f
-#define JUNCTION_EXIT_SEARCH_TIMEOUT_MS 1200U
-/* 搜索期间灰度 PID 冻结、只按出口航向直行，枢轴留下的横向残差不会自己回中。
- * 2026-11-10 实车（索引 9，Q13 左转 90° 后去环岛）：出口线一直以 0x03 两路单区域
- * 停在探头最外侧（position=-6），旧的“连续3帧居中 ±2”永远不成立，直行 12 cm 后
- * EXIT_RECAPTURE 停车，车停在环岛斜边与 x=345 线的交点之前。可见的窄单区域线本身
- * 就是出口证据，交给离口位置 PID 拉回中心即可；但仍要求它**持续**可见，避免把
- * 单帧笔画/扫线残影当成出口。 */
-/* 2026-11-11 右上角：偏边出口在搜索截止前只剩165 ms / 2.59 cm可见。
- * 同侧连续窄线100 ms且0.5 cm、逐帧出口航向差<=0.30，才交离口PID回中。 */
-#define JUNCTION_EXIT_SEARCH_EDGE_STABLE_MS  100U
-#define JUNCTION_EXIT_SEARCH_EDGE_STABLE_CM  0.5f
-#define JUNCTION_EXIT_SEARCH_EDGE_HEADING_RAD 0.30f
-#define JUNCTION_EXIT_SPEED_CM_S      60.0f /* 轻量化非圆弧转弯 CLEARING 上限，告别 20 cm/s 龟速 */
-/* 通过型节点（已计数但不是本段目标）不再把目标压到 16 cm/s 爬行：16 会让每个
- * 被计数的电阻/节点吃掉 ~1 s；60 与 JUNCTION_PASS_SPEED 一致，仍低于任何转弯
- * 入弯速度，节点确认（3 样本/0.1 cm）在 60 cm/s 下仍成立。
- * 竞速规则（opt/speed）：junction_count >= ROUTE_FAST_STRAIGHT_MIN_JUNCTIONS 的长直行段
- * 遇到中间元件/路口干扰保持本段巡航速度不降速；junction_count < 3 的路段保持原行为。 */
-#define COMPONENT_RECOVERY_SPEED_CM_S 60.0f
-#define ROUTE_FAST_STRAIGHT_MIN_JUNCTIONS 3U
-#define COMPONENT_RECOVERY_MAX_CM     12.0f
-#define COMPONENT_RECOVERY_TIMEOUT_MS 1200U
+#define JUNCTION_EXIT_SPEED_CM_S      60.0f /* 轻量化非圆弧转弯 CLEARING 上限 */
 
 /* Count-navigation braking: measured calibration required before setting lengths. */
 #ifndef BRAKING_CALIBRATION_CONFIRMED
@@ -584,11 +617,10 @@
 #define BRAKING_DECEL_INTEGRAL_CLEAR_CM_S 1.5f
 #define MPU6050_CALIBRATION_MAX_BIAS_LSB 328.0f
 #define MPU6050_CALIBRATION_MAX_CENTRAL_SPAN_LSB 64.0f
-#define MPU6050_MAX_YAW_RATE_RAD_S 12.0f
+/* ±2000 °/s 满量程上限 ≈ 34.9 rad/s；设 34.0 rad/s (~1948 °/s) 允许极速急弯，同时拦截满量程溢出。 */
+#define MPU6050_MAX_YAW_RATE_RAD_S 34.0f
 #define JUNCTION_SEARCH_TIMEOUT_MS 2000U
 #define JUNCTION_SEARCH_MAX_CM 12.0f
-/* 2026-11-06 新版赛道：印刷元件符号（空心电阻/三极管/电池）在节点附近遮住导线，
- * 节点确认可能晚于几何路口，入口降速预算相应放宽；仍为有界保护，超限进入恢复停车。 */
 #define JUNCTION_ENTRY_BRAKE_TIMEOUT_MS 2000U /* 入口滑行降速时限。 */
 #define JUNCTION_ENTRY_BRAKE_MAX_CM 24.0f     /* 入口滑行降速距离。 */
 #define JUNCTION_COUNT_CLEAR_MS 50U
@@ -596,7 +628,6 @@
 #define JUNCTION_STRAIGHT_EXIT_MAX_WIDTH 3U /* 直行过图形的出口：居中且至多3路，侧边/宽图形不解锁。 */
 #define JUNCTION_ADJACENT_EXIT_MS 20U /* 已确认转弯出口后，短中心走廊与新分离分支联合交接。 */
 #define JUNCTION_ADJACENT_EXIT_CM 0.30f
-#define OPPORTUNISTIC_FALLBACK_ENABLED 0
 
 /* ==================== HEXAGON: generic INS circular-arc roundabout bounds ====================
  * Signed angle is net unwrapped yaw since action entry.
@@ -646,47 +677,20 @@
 #define ROUTE_START_HEADING_RAD 0.0f
 #endif
 #define ROUTE_WAYPOINT_MARGIN_CM          5.0f
-#define ROUTE_WAYPOINT_CONFIRM_CM         2.5f /* 已停用：普通行动作只由“段距+灰度节点”授权，配置保留供旧夹具/仿真对照 */
-/* 2026-11-10：普通行的段距门禁按「探头位置」计，而不是轮轴里程。
- * 8 路杆在轮轴前 GRAY_FORWARD_OFFSET_CM(24 cm)，路口总是由探头先看到：如果门禁
- * 只按轮轴里程，目标角点会在门禁前约 24 cm 就被确认，并按“通过型节点”计数丢弃，
- * 动作永远授权不了（实车：方案 1 第 0 行 105 cm 行完全不转弯，角点在 d=86.7 被当过口）。
- * 只加 24 cm 时余量只有约 1 cm：2026-11-10 20:xx 实车方案 1 第 2 行（135 cm、-90°）
- * 角点节点在 d=620.28 确认、门禁在 621.65，差 1.37 cm 被判“通过型”丢弃，
- * 之后 30 cm 无任何线 → LINE_STOP_LOST，动作从未授权。
- * 角点横杠由杆的最外通道先看到（最多提前 GRAY_SENSOR_HALF_SPAN_CM），加上枢轴蠕行
- * （每 90° 约 10 cm，计入 origin）造成的表长误差，所以门禁额外加半跨作为余量。
- * 设 0.0f 恢复纯轮轴判据（旧夹具对照）。 */
 #ifndef ROUTE_GATE_LOOKAHEAD_CM
 #define ROUTE_GATE_LOOKAHEAD_CM           (GRAY_FORWARD_OFFSET_CM + GRAY_SENSOR_HALF_SPAN_CM)
 #endif
-/* 2026-11-08：位姿“已过角点”的最大滞后。超过该值说明位姿与表格不再一致（例如
- * 上电后旋转过车体、或表内该行段长为 0 导致 waypoint 退化），此时必须由灰度节点
- * 决定，禁止在 d≈0 就把第一行动作交出去（现场表现：一按 START 就左转）。 */
-#define ROUTE_WAYPOINT_MAX_PASSED_LAG_CM 30.0f /* 已停用：位姿不再交棒（同上） */
-#define ROUTE_WAYPOINT_FALLBACK_CM 18.0f /* 已停用：里程超限不再单独交棒（同上） */
-#define ROUTE_WAYPOINT_RING_CONFIRM_CM 6.0f /* 已停用：环岛入口只按灰度节点授权（同上） */
 #define ROUTE_WAYPOINT_GATE_CM 12.0f /* 位姿横偏超过此值即改信灰度，且用于丢线窗口 arm */
 #define ROUTE_WAYPOINT_EXIT_CM 14.0f /* pose turn hand-off distance from the corner */
 #define ROUTE_WAYPOINT_EXIT_ANGLE_RAD 0.12f /* looser hand-off covers a faster pivot's residual */
-/* 连续弯前减速包络的收尾余量：包络在 d=0 时正好等于入弯速度，实测轮速还有
- * 滞后/超调，留 4 cm 让车提前一点到 vt，保证 entry_speed_ready() 过门。
- * （原 ROUTE_WAYPOINT_SLOW_CM=30 的“提前窗口”已删除：它会把目标提前压到 vt 并保持。） */
 #define BRAKING_ENVELOPE_MARGIN_CM 4.0f
 #define ROUTE_CLEAR_POSE_CM 2.0f /* pose-mode clearance travel before the next row */
-/* 已停用：2026-11-10 起单区域窄线一律可信，位姿只否决印刷图形/宽线/多区域，
- * 不再按“与位姿期望位置的权重差”否决窄线（该规则会挡住表内没有动作的折线）。
- * 常量保留仅为与仿真器同名参数一一对应。 */
-#define JUNCTION_POSE_GRAY_SPREAD 4.0f
 #define JUNCTION_CROSS_KP 2.0f /* (cm/s) differential per cm of pose cross-track */
 #define POSE_PURSUIT_LOOKAHEAD_CM 30.0f
-#define POSE_GRAY_TRIM 0.25f /* 遗留常量：直行段已改由灰度位置 PID 主导，位姿不再按此权重微调。 */
-/* 直行段横摆角速度阻尼内环：轻量化 <200g 车身转动惯量骤降，强化陀螺仪阻尼至 2.8 以压制高速摆尾。 */
 #ifndef STRAIGHT_YAW_DAMPING
-#define STRAIGHT_YAW_DAMPING 2.8f /* (cm/s)/(rad/s)，输出轮速半差 */
+#define STRAIGHT_YAW_DAMPING 2.8f /* 兼容保留常量（现由 1 kHz LADRC/PID 内环闭环控制角速度） */
 #endif
 /* Generic INS circular-arc roundabout parameters (dynamically anchored at entry). */
-#define HEXAGON_ENTRY_APPROACH_MAX_CM  35.0f
 #define HEXAGON_ARC_RADIUS_CM          32.5f
 #define HEXAGON_ARC_APPROACH_CM        (GRAY_FORWARD_OFFSET_CM + 6.0f)
 #define HEXAGON_ARC_HEADING_KP         24.0f /* (cm/s)/rad wheel half-diff per rad tangent heading error */

@@ -6,6 +6,24 @@
 
 ---
 
+## 2026-11-27
+
+### 删除元件特例并重构为 1 kHz 串级转向控制（外环二次项非线性 PD + 内环陀螺 LADRC / 备选高速 PID）
+- 背景：决赛赛道取消全部印刷电子元器件（电阻、三极管、电池极板），核心考验纯高速巡线、物理抗干扰与直道/弯道极限速度。
+- 改动：
+  - **删除元件与废弃特例**：[`include/gray_sensor.h`](include/gray_sensor.h)、[`src/gray_sensor.c`](src/gray_sensor.c)、[`src/route.c`](src/route.c)、[`src/line_follow.c`](src/line_follow.c)、[`include/control_config.h`](include/control_config.h)、[`include/motion_config.h`](include/motion_config.h) 删除 `gray_is_component_pattern()`、`gray_is_parallel_pair()`、空洞图形放行、`component_recovery`/`component_cross_*`、`COMPONENT_RECOVERY_*`、`ROUTE_FAST_STRAIGHT_MIN_JUNCTIONS`、`JUNCTION_POSE_GRAY_SPREAD`、`HEXAGON_ENTRY_APPROACH_MAX_CM` 死分支等元件与旧赛道特例；`JUNCTION_EVIDENCE_SEPARATED` 现要求中心两路非空 `(o.line_mask & 0x18U) != 0U`，避免斑马线/双平行线误触发路口计数；同步清理了旧元件及旧赛道测试文件，并将 4 个历史未触达测试夹具（[`test/test_mpu6050.c`](test/test_mpu6050.c)、[`test/test_imu_heading.c`](test/test_imu_heading.c)、[`test/fakes/stm32f1xx_hal.h`](test/fakes/stm32f1xx_hal.h)、[`test/test_encoder_hal.c`](test/test_encoder_hal.c)、[`test/test_motor_hal.c`](test/test_motor_hal.c)）对齐当前硬件定义。
+  - **转向外环（巡线核心）**：新增 [`include/steer_control.h`](include/steer_control.h) / [`src/steer_control.c`](src/steer_control.c)，实现**二次项非线性 PD**（$u_p = k_{p1} e + k_{p2} s_v |e| e + k_d \dot{e}_{\text{filt}}$，严格 **`I = 0`** 防过弯积分饱和与出弯甩尾），小偏差直道平顺不画龙、大偏差按平方级结合车速增益放大拉回，输出期望偏航角速度 $\omega_{\text{ref}}$（上限 `18.0 rad/s`）。
+  - **转向内环（抗干扰核心）**：实现 **1 kHz 陀螺仪偏航角速度闭环**，[`src/main.c`](src/main.c) 直接喂入零相位滞后角速度 `imu.gyro_z_rate_rad_s`。`STEER_INNER_MODE` 编译期二选一：默认 **`1` 一阶 LADRC**（二阶离散 LESO 实时观测并抵消减速带/单轮打滑/侧风/负压波动等总扰动，`LADRC_B0=6.0`、`WC=28`、`WO=90`、`Z2_LIMIT=240`、`Z2_LEAK=23.5`），备选 **`2` 高速位置式 PID**（`YAW_RATE_PID_*`）；IMU 不可用时无缝回退编码器阻尼前馈。
+  - **全白/全黑/斑马线 20 ms 历史航向保持**：[`src/line_follow.c`](src/line_follow.c) 新增 16 槽历史航向环形缓冲，遇到全白 `0x00`、全黑 `0xFF` 或多区域斑马线立即冻结外环 PD 切入 `LINE_GAP_HOLD`，锁存**进入干扰前 `HEADING_HOLD_LOOKBACK_MS = 20 ms`** 的历史干净陀螺航向直行直至重新稳定入线；`LINE_GAP_HOLD` 统一走 `outer_targets()` 避免状态切换轮速阶跃。
+  - **1 kHz 时基、陀螺 `±2000 °/s` 与隐藏 Bug 修复**：`CONTROL_PERIOD_MS` 设为 `1U`（1000 Hz），`SENSOR_FILTER_SAMPLES` 保留 `3U`（1 kHz 下 2-of-3 多数表决 = 2 ms），`timing_guard` 为 `1000 µs` 预算 / `3000 µs` 单次硬上限；[`src/mpu6050.c`](src/mpu6050.c) DLPF 默认 `2U (98 Hz)`、硬件 `±2000 °/s`（`0x18U`），并将软件合法角速度上界 `MPU6050_MAX_YAW_RATE_RAD_S` 由 **`12.0f` (`687 °/s`)** 提高至 **`34.0f` (`~1948 °/s`)** 消除急弯误降级、`STALE` 帧保留角速度；[`platformio.ini`](platformio.ini) 移除 `-flto`（修复 GCC 7.2.1 下 `SysTick_Handler`/`HardFault_Handler` 退化为 `.weak Default_Handler` 的严重隐患）。
+  - 同步更新 [`AGENTS.md`](AGENTS.md)、[`README.md`](README.md)（含 Mermaid 架构与状态图，未做渲染验证）。
+- 验证与边界：
+  - 主机回归：`sh test/run_host_tests.sh` **全套端到端 PASS**（ASan/UBSan `-Werror`，含新增 [`test/test_steer_control.c`](test/test_steer_control.c) `mode=1,2 × invert=0,1`：1 ms 减速带冲击响应下 LADRC 航向偏移 `0.0519 rad` vs PID `0.0940 rad`）。
+  - 交叉构建：`pio run` 默认（`PRESET_ROUTE_ENABLED=0`, `STEER_INNER_MODE=1` LADRC）**Flash `27572 B (42.1%)` / RAM `7348 B (35.9%)`**；`-DPRESET_ROUTE_ENABLED=1` **Flash `49128 B (75.0%)` / RAM `7348 B (35.9%)`**；`-DSTEER_INNER_MODE=2`（PID）**Flash `27184 B (41.5%)` / RAM `7348 B (35.9%)`**；项目源码零警告，`arm-none-eabi-nm` 确认 `SysTick_Handler`（`08006430 T`）与 `HardFault_Handler`（`08006442 T`）独立于 `Default_Handler`（`08006a68 T`）。
+  - **未烧录与未实车验证**：仅完成主机与交叉编译检查，实车联调仍须按 [`README.md`](README.md) 第 0 节上电前自查与分级整定参数。
+
+---
+
 ## 2026-11-25
 
 ### 删除旧赛道预设路径与特例 waypoint，保留全部通用控制与导航算法
