@@ -138,9 +138,17 @@
 #define STARTUP_RAMP_TIME_S           0.30f /* 轻量化高推重比：0.3 s 快速爬升至巡航目标。 */
 #endif
 
-/* ==================== 无刷负压风扇动态协同油门 ====================
+/* ==================== 无刷负压风扇启用开关与动态协同油门 ====================
+ * 0：未接负压风扇（关闭 PB11/TIM2_CH4 PWM 输出，跳过 START 后 0.25 s 预增压直接起步）；
+ * 1：启用无刷负压风扇动态协同控制（可通过 -DESC_ENABLED=1 编译参数覆盖）。
  * 待机/停车/IMU 校准恒为 0；START 后先按 ESC_PRECHARGE_THROTTLE 预建立负压再放车轮起步；
  * 行驶中随直道 / 弯前重刹 / 圆弧过弯动态调节负压，兼顾抓地力与电池压降。 */
+#ifndef ESC_ENABLED
+#define ESC_ENABLED                   1
+#endif
+#if ESC_ENABLED != 0 && ESC_ENABLED != 1
+#error "ESC_ENABLED must be 0 or 1"
+#endif
 #ifndef ESC_PRECHARGE_THROTTLE
 #define ESC_PRECHARGE_THROTTLE        0.45f
 #endif
@@ -218,20 +226,31 @@
 #ifndef RIGHT_WHEEL_DIAMETER_CM
 #define RIGHT_WHEEL_DIAMETER_CM       2.5f  /* 右轮有效直径 25 mm，实车可独立微调补偿轮径差 */
 #endif
-/* 编码器倍频模式：1000 线 × 1:10 减速箱在 TI12 四倍频下高达 40000 counts/rev，
- * 在 16 位定时器高速/最长间隔下容易逼近 32768 半量程溢出。
- * 默认使用 TI1 二倍频（20000 counts/rev，单计 3.9 um 精度已远超机械公差）；
- * 若 1000 线实测装在输出轮轴（4000 counts/rev），可改为 ENCODER_QUADRATURE_X4 并填入实测计数。 */
-#define ENCODER_QUADRATURE_X2         1U
-#define ENCODER_QUADRATURE_X4         2U
-#ifndef ENCODER_QUADRATURE_MODE
-#define ENCODER_QUADRATURE_MODE       ENCODER_QUADRATURE_X2
+/* 编码器接口模式：
+ *   - ENCODER_MODE_PULSE_DIR (0, 默认)：步进 1000PPR 脉冲方波 + DIR 方向高低电平（WHEELTEC 6PIN 编码器）。
+ *     A 脚（PA8 / PB6）接定时器 TI1 硬件外部时钟（上升沿 1 倍频计数，零中断开销），
+ *     DIR 脚（PA9 / PB7）接普通 GPIO 输入在 1 kHz 控制周期读取方向并合成有符号 16 位计数。
+ *     1000 PPR × 1:10 减速 = 10000 counts/rev。
+ *   - ENCODER_MODE_QUADRATURE_X2 (1)：传统正交 AB 相 TI1 二倍频（20000 counts/rev）。
+ *   - ENCODER_MODE_QUADRATURE_X4 (2)：传统正交 AB 相 TI12 四倍频（40000 counts/rev）。
+ * 注意：STM32F103 硬件正交模式（TI1/TI12）对恒定 DIR 电平会在脉冲上升/下降沿正负抵消导致计数归零，
+ * 因此 Pulse+DIR 编码器必须使用 ENCODER_MODE_PULSE_DIR！ */
+#define ENCODER_MODE_PULSE_DIR        0U
+#define ENCODER_MODE_QUADRATURE_X2    1U
+#define ENCODER_MODE_QUADRATURE_X4    2U
+#ifndef ENCODER_INPUT_MODE
+#define ENCODER_INPUT_MODE            ENCODER_MODE_PULSE_DIR
+#endif
+#if ENCODER_INPUT_MODE != ENCODER_MODE_PULSE_DIR && \
+    ENCODER_INPUT_MODE != ENCODER_MODE_QUADRATURE_X2 && \
+    ENCODER_INPUT_MODE != ENCODER_MODE_QUADRATURE_X4
+#error "ENCODER_INPUT_MODE must be PULSE_DIR(0), QUADRATURE_X2(1), or QUADRATURE_X4(2)"
 #endif
 #ifndef LEFT_COUNTS_PER_WHEEL_REV
-#define LEFT_COUNTS_PER_WHEEL_REV   20000.0f /* 1000 线 × 1:10 减速 × TI1 二倍频（须手转 10 圈实测校准） */
+#define LEFT_COUNTS_PER_WHEEL_REV   10000.0f /* 1000 PPR × 1:10 减速 × 上升沿 1x（须手转 10 圈实测校准） */
 #endif
 #ifndef RIGHT_COUNTS_PER_WHEEL_REV
-#define RIGHT_COUNTS_PER_WHEEL_REV  20000.0f /* 右轮输出轴每整圈计数（须手转 10 圈实测校准） */
+#define RIGHT_COUNTS_PER_WHEEL_REV  10000.0f /* 右轮输出轴每整圈计数（须手转 10 圈实测校准） */
 #endif
 #ifndef WHEEL_TRACK_CM
 #define WHEEL_TRACK_CM              14.0f    /* 两轮中心间距（cm），按新车实测修改 */
@@ -249,8 +268,8 @@
 #define CORNER_RADIUS_CM             GRAY_FORWARD_OFFSET_CM
 #define CORNER_MAX_HALF_RATIO         0.8f /* 圆弧航向修正有界，保证两轮目标均为正。 */
 #define CORNER_HEADING_KP            8.0f /* 编码器轨迹航向误差到轮速半差。 */
-#define ENCODER_LEFT_SIGN            -1    /* 正转正计数，新装底盘后须推车复核符号。 */
-#define ENCODER_RIGHT_SIGN            1    /* 正转正计数，新装底盘后须推车复核符号。 */
+#define ENCODER_LEFT_SIGN             1    /* 正转正计数，随电机极性同步翻转；新装底盘后须推车复核符号。 */
+#define ENCODER_RIGHT_SIGN           -1    /* 正转正计数，随电机极性同步翻转；新装底盘后须推车复核符号。 */
 
 /* ==================== 四、编码器采样与轮速量程 ====================
  * 1000 线高分辨率编码器量化噪声极低：硬件滤波降至 2 防高速丢脉冲，

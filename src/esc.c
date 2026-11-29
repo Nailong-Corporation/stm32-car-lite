@@ -55,6 +55,7 @@ float esc_ramp_update(EscRamp *ramp, bool active, float target_throttle,
 }
 
 #ifndef HOST_UNIT_TEST
+#include "motion_config.h"
 #include "board_config.h"
 
 #if ESC_ENABLED
@@ -69,10 +70,7 @@ static uint16_t throttle_to_us(float throttle)
 
 void esc_safe_gpio_init(void)
 {
-    __HAL_RCC_AFIO_CLK_ENABLE();
-    __HAL_RCC_GPIOA_CLK_ENABLE();
-    /* 释放 PA15 (JTDI)，完整保留 SWD (PA13/PA14)。 */
-    __HAL_AFIO_REMAP_SWJ_NOJTAG();
+    __HAL_RCC_GPIOB_CLK_ENABLE();
     HAL_GPIO_WritePin(ESC_PWM_PORT, ESC_PWM_PIN, GPIO_PIN_RESET);
     GPIO_InitTypeDef pin = {0};
     pin.Pin = ESC_PWM_PIN;
@@ -94,11 +92,10 @@ bool esc_init(void)
 {
     s_esc_ready = false;
     __HAL_RCC_AFIO_CLK_ENABLE();
-    __HAL_RCC_GPIOA_CLK_ENABLE();
+    __HAL_RCC_GPIOB_CLK_ENABLE();
     __HAL_RCC_TIM2_CLK_ENABLE();
-    __HAL_AFIO_REMAP_SWJ_NOJTAG();
-    /* TIM2 部分重映射 1：仅重映射 CH1/CH2 到 PA15/PB3，不触碰 PB10 (按键)。 */
-    __HAL_AFIO_REMAP_TIM2_PARTIAL_1();
+    /* TIM2 部分重映射 2：将 CH3/CH4 映射到 PB10/PB11；仅启用 CH4(PB11) 复用，PB10 仍保持普通输入按键。 */
+    __HAL_AFIO_REMAP_TIM2_PARTIAL_2();
 
     GPIO_InitTypeDef pin = {0};
     pin.Pin = ESC_PWM_PIN;

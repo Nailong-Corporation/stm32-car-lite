@@ -84,6 +84,8 @@ typedef struct {
     bool gray_bus_healthy;
     bool esc_enabled, esc_precharging;
     float esc_throttle;
+    bool start_delay_active;
+    uint32_t start_delay_remaining_ms;
 } ControlDiagnostics;
 
 /* Debugger access only. 0 = none, 1 = one-shot start, 2 = stop. No ISR writes. */

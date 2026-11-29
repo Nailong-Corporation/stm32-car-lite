@@ -28,18 +28,16 @@ int main(void)
     request_start(&f, 0x18);
     assert(f.start_result == LINE_START_ACCEPTED);
     assert(f.state == LINE_TRACKING && f.command.enabled);
-    /* 生产符号决定“前进=正轮速”：2026-11-09 两轮电机极性反转后
-     * ENCODER_LEFT_SIGN=-1、ENCODER_RIGHT_SIGN=+1，所以左轮前进的原始计数是
-     * -1（65535），右轮前进是 +1。这里喂“前进”计数，断言轮速与命令均为正，
-     * 反向保护保持开启（错误方向必须仍被拦下）。 */
+    /* 生产符号决定“前进=正轮速”：按 ENCODER_LEFT_SIGN/ENCODER_RIGHT_SIGN 喂前进计数，
+     * 断言轮速与命令均为正，反向保护保持开启（错误方向必须仍被拦下）。 */
     line_follow_update_heading(&f, gray_classify(0x10, true, 0),
-                               (EncoderCounts){65535, 0}, 11 * CONTROL_PERIOD_MS,
+                               (EncoderCounts){(uint16_t)ENCODER_LEFT_SIGN, 0}, 11 * CONTROL_PERIOD_MS,
                                .005f, false, true, 0.0f);
     assert(f.odometry.left_speed_cm_s > 0.0f);
     assert(f.state == LINE_TRACKING && f.command.enabled);
     line_follow_update_heading(&f, gray_classify(0x10, true, 0),
-                               (EncoderCounts){65535, 16}, 12 * CONTROL_PERIOD_MS,
-                               .005f, false, true, 0.0f);
+                               (EncoderCounts){(uint16_t)ENCODER_LEFT_SIGN, (uint16_t)(16 * ENCODER_RIGHT_SIGN)},
+                               12 * CONTROL_PERIOD_MS, .005f, false, true, 0.0f);
     assert(f.odometry.left_speed_cm_s > 0.0f);
     assert(f.odometry.right_speed_cm_s > 0.0f);
     assert(f.speed.fault == SPEED_FAULT_NONE);

@@ -122,18 +122,21 @@ static void test_odometry_25mm_1000line_500hz(void)
     uint16_t cnt = 0;
     assert(odometry_update_with_heading(&o, (EncoderCounts){cnt, cnt}, 0.002f, true, 0.0f));
 
-    /* 模拟 200 步 × 100 counts/2ms = 20000 counts (整 1 圈 = π*2.5 cm ≈ 7.854 cm) */
+    /* 模拟 200 步完成整 1 圈（10000 counts/rev 时 50 counts/2ms = π*2.5 cm ≈ 7.854 cm） */
+    uint16_t step_counts = (uint16_t)(LEFT_COUNTS_PER_WHEEL_REV / 200.0f + 0.5f);
     for (int i = 0; i < 200; ++i) {
-        cnt = (uint16_t)(cnt + 100U);
+        cnt = (uint16_t)(cnt + step_counts);
         assert(odometry_update_with_heading(&o, (EncoderCounts){cnt, cnt}, 0.002f, true, 0.0f));
     }
-    assert(nearf(o.distance_cm, 3.14159265f * 2.5f, 0.02f));
-    /* 100 counts / 0.002s = 50000 counts/s = 2.5 rev/s * 7.854 = 19.635 cm/s */
+    assert(nearf(o.distance_cm, 3.14159265f * LEFT_WHEEL_DIAMETER_CM, 0.02f));
+    /* 整 1 圈耗时 0.4 s -> 2.5 rev/s * 7.854 = 19.635 cm/s */
     assert(nearf(o.left_speed_cm_s, 19.635f, 0.5f));
 
-    /* 高速 300 cm/s 检验（300 * 0.002 / (7.854/20000) ≈ 1528 counts/2ms）不溢出不报跳变 */
+    /* 高速 300 cm/s 检验（10000 counts/rev 时约 764 counts/2ms）不溢出不报跳变 */
+    uint16_t fast_counts = (uint16_t)(300.0f * 0.002f /
+        (3.14159265f * LEFT_WHEEL_DIAMETER_CM / LEFT_COUNTS_PER_WHEEL_REV) + 0.5f);
     for (int i = 0; i < 50; ++i) {
-        cnt = (uint16_t)(cnt + 1528U);
+        cnt = (uint16_t)(cnt + fast_counts);
         assert(odometry_update_with_heading(&o, (EncoderCounts){cnt, cnt}, 0.002f, true, 0.0f));
     }
     assert(o.left_speed_cm_s > 280.0f && o.left_speed_cm_s < 320.0f);

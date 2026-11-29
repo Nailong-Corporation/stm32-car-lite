@@ -5,10 +5,6 @@
  * 转换后统一以 1 表示目标线；修改后须重新编译，可通过 -D 覆盖。 */
 #ifndef GRAY_INVERT_ENABLED
 #define GRAY_INVERT_ENABLED         1
-
-
-
-
 #endif
 #if GRAY_INVERT_ENABLED != 0 && GRAY_INVERT_ENABLED != 1
 #error "GRAY_INVERT_ENABLED must be 0 or 1"
@@ -19,7 +15,7 @@
  * 0：继续低速保持并等待连续有效线恢复；不关闭路径/反馈/时序/按键停车。
  * 关闭后可能持续离开赛道，调试时须具备人工停车条件。 */
 #ifndef LOST_LINE_STOP_ENABLED
-#define LOST_LINE_STOP_ENABLED     0
+#define LOST_LINE_STOP_ENABLED     1
 #endif
 #if LOST_LINE_STOP_ENABLED != 0 && LOST_LINE_STOP_ENABLED != 1
 #error "LOST_LINE_STOP_ENABLED must be 0 or 1"
@@ -35,16 +31,17 @@
 #error "FLOOR_SEAM_FILTER_ENABLED must be 0 or 1"
 #endif
 
-/* 极速控制时基：默认 1000 Hz (1 ms) 控制周期，配合 1 kHz 陀螺仪内环实现毫秒级抗干扰。
+/* 控制时基：500 Hz (2 ms) 控制周期（64 MHz 无 FPU 下实测 LINE_TRACKING 约 1.2~1.5 ms，
+ * 1 ms 周期会触发 timing_guard 超时锁存 LINE_STOP_FAULT；2 ms 与 1 kHz 陀螺内环配合留足余量）。
  * 允许主机旧夹具通过 -D 覆盖 CONTROL_PERIOD_MS / CONTROL_MAX_INTERVAL_MS。 */
 #ifndef CONTROL_PERIOD_MS
-#define CONTROL_PERIOD_MS           1U
+#define CONTROL_PERIOD_MS           2U
 #endif
 #ifndef CONTROL_MAX_INTERVAL_MS
 #define CONTROL_MAX_INTERVAL_MS     6U
 #endif
 #ifndef SENSOR_FILTER_SAMPLES
-#define SENSOR_FILTER_SAMPLES       3U /* 1000 Hz 下 3 帧 2-of-3 多数表决 = 2 ms 抗单帧毛刺 */
+#define SENSOR_FILTER_SAMPLES       3U /* 3 帧 2-of-3 多数表决抗单帧毛刺 */
 #endif
 #include "motion_config.h"
 #if ENCODER_CONTROL_ENABLED
@@ -70,5 +67,9 @@
 #define PID_INTEGRAL_LIMIT         20.0f
 #define PID_DERIVATIVE_TAU_S        0.010f
 #define BUTTON_DEBOUNCE_MS          20U
+/* 按下 START 后的延时启动时间（ms）；0 表示立即启动，可通过 -DSTART_DELAY_MS 覆盖。 */
+#ifndef START_DELAY_MS
+#define START_DELAY_MS              5000U
+#endif
 
 #endif

@@ -6,6 +6,20 @@
 
 ---
 
+## 2026-11-28
+
+### 开启丢线保护并新增按下 START 后 5 秒延时启动机制
+- 改动：
+  - [`include/control_config.h`](include/control_config.h)：将 `LOST_LINE_STOP_ENABLED` 默认值设为 `1`（开启纯巡线模式丢线保护：距最后稳定窄线满 `400 ms` 或编码器里程满 `8.0 cm` 触发 `LINE_STOP_LOST` 安全停车，同步切断电机与负压风扇）；新增 `START_DELAY_MS = 5000U`（支持 `-DSTART_DELAY_MS=...` 编译期覆盖，设 `0U` 立即启动）。
+  - [`include/start_delay.h`](include/start_delay.h) / [`src/start_delay.c`](src/start_delay.c)：新增非阻塞启动延时状态机 `StartDelay`（处理倒计时、32 位毫秒回绕、重复触发不重置、一次性触发、取消与剩余时间查询）。
+  - [`src/main.c`](src/main.c) / [`include/main.h`](include/main.h)：接入按键与 `g_control_request` 启动流程——按下 START 后保持电机与风扇停转等待 5 秒，到期后再进入 ESC 预增压/起步；倒计时期间再次按键或触发 3D 拿起保护（`LINE_STOP_TILT`）立即取消；诊断结构体新增 `start_delay_active` 与 `start_delay_remaining_ms`。
+  - [`include/board_config.h`](include/board_config.h) / [`include/motion_config.h`](include/motion_config.h) / [`src/esc.c`](src/esc.c)：将负压无刷电调 PWM 信号引脚由 `PA15 / TIM2_CH1`（`TIM2_PARTIAL_1`）切换为 **`PB11 / TIM2_CH4`**（`TIM2_PARTIAL_2`），并将 `ESC_ENABLED` 默认值设为 `1`（上电即输出 `1000 µs` 解锁脉宽，防止电调丢信号蜂鸣）。
+  - [`test/test_start_delay.c`](test/test_start_delay.c) / [`test/run_start_delay_tests.sh`](test/run_start_delay_tests.sh)：新增主机单测并接入 [`test/run_host_tests.sh`](test/run_host_tests.sh)。
+- 验证：
+  - `sh test/run_start_delay_tests.sh` PASS（ASan/UBSan `-Werror`）；`pio run`（默认 `genericSTM32F103C8`）SUCCESS，Flash `28200 B (43.0%)` / RAM `7592 B (37.1%)`，源码零警告。未烧录与未实车验证。
+
+---
+
 ## 2026-11-27
 
 ### 删除元件特例并重构为 1 kHz 串级转向控制（外环二次项非线性 PD + 内环陀螺 LADRC / 备选高速 PID）

@@ -41,8 +41,8 @@ static uint8_t s_last_mask = 0xFFU;
 
 static void sw_i2c_delay(void)
 {
-    /* 64 MHz 下约 ~1.2 us 半周期（~400 kHz 级），有界且不依赖 SysTick。 */
-    for (volatile uint32_t i = 0; i < 12U; ++i) {
+    /* 64 MHz 下约 ~0.5 us 半周期，缩短软件 I2C 占空时间以满足 1 kHz (1000 us) 控制周期预算。 */
+    for (volatile uint32_t i = 0; i < 4U; ++i) {
         __NOP();
     }
 }
@@ -163,13 +163,81 @@ bool gray_driver_healthy(void)
 
 /* 硬件 USART2（PA2=TX, PA3=RX）非阻塞读取：
  * 仅在 GRAY_BUS_MODE == GRAY_BUS_UART 时编译。
- * 默认接受板载 MCU 持续下发的单字节 8 位掩码；若模块带固定帧头，可定义 GRAY_UART_FRAME_HEADER。 */
+ * 支持亚博智能 8 路巡线模块 ASCII 协议（"$0,0,1#" 启动流输出，接收 "$D,x1:0,...,x8:0#"），
+ * 也可通过 -DGRAY_UART_PROTOCOL_YAHBOOM=0 切回原始单字节模式。 */
+#ifndef GRAY_UART_PROTOCOL_YAHBOOM
+#define GRAY_UART_PROTOCOL_YAHBOOM 1
+#endif
+
 static UART_HandleTypeDef s_gray_uart;
 static bool s_gray_uart_ready = false;
 static bool s_gray_uart_ok = false;
 static uint8_t s_last_mask = 0xFFU;
 static uint32_t s_last_rx_ms = 0U;
-#ifdef GRAY_UART_FRAME_HEADER
+static volatile uint8_t s_rx_ring[128];
+static volatile uint8_t s_rx_head = 0U;
+static volatile uint8_t s_rx_tail = 0U;
+
+void USART2_IRQHandler(void)
+{
+    uint32_t sr = GRAY_UART_INSTANCE->SR;
+    if (sr & (USART_SR_RXNE | USART_SR_ORE | USART_SR_NE | USART_SR_FE | USART_SR_PE)) {
+        uint8_t byte = (uint8_t)(GRAY_UART_INSTANCE->DR & 0xFFU);
+        if ((sr & (USART_SR_NE | USART_SR_FE | USART_SR_PE)) == 0U) {
+            uint8_t next = (uint8_t)((s_rx_head + 1U) & 0x7FU);
+            if (next != s_rx_tail) {
+                s_rx_ring[s_rx_head] = byte;
+                s_rx_head = next;
+            }
+        }
+    }
+}
+#if GRAY_UART_PROTOCOL_YAHBOOM
+static char s_uart_buf[64];
+static uint8_t s_uart_len = 0U;
+static bool s_uart_in_frame = false;
+static uint32_t s_last_cmd_ms = 0U;
+static volatile uint8_t s_uart_rx_seen[16];
+static volatile uint32_t s_uart_rx_total = 0U;
+
+static void gray_uart_send_cmd(const char *cmd)
+{
+    if (!s_gray_uart_ready || !cmd) return;
+    while (*cmd) {
+        uint32_t spin = 0U;
+        while ((GRAY_UART_INSTANCE->SR & USART_SR_TXE) == 0U) {
+            if (++spin > 20000U) return;
+        }
+        GRAY_UART_INSTANCE->DR = (uint8_t)(*cmd++);
+    }
+}
+
+static bool gray_uart_parse_yahboom_frame(const char *buf, uint8_t len, uint8_t *out_mask)
+{
+    if (!buf || !out_mask || len < 3U || buf[0] != 'D') return false;
+    uint8_t mask = 0U;
+    uint8_t ch = 0U;
+    uint8_t i = 1U;
+    while (i < len && ch < 8U) {
+        if (buf[i] == ',') {
+            ++i;
+            continue;
+        }
+        /* 兼容 "x1:0" 与直接 "0" 两种逗号分隔字段格式，取字段内最后一位数字。 */
+        char val = '\0';
+        while (i < len && buf[i] != ',') {
+            if (buf[i] == '0' || buf[i] == '1') val = buf[i];
+            ++i;
+        }
+        if (val != '0' && val != '1') return false;
+        if (val == '1') mask |= (uint8_t)(1U << ch);
+        ++ch;
+    }
+    if (ch != 8U) return false;
+    *out_mask = mask;
+    return true;
+}
+#elif defined(GRAY_UART_FRAME_HEADER)
 static bool s_header_seen = false;
 #endif
 
@@ -204,6 +272,20 @@ bool gray_driver_init(void)
     s_gray_uart_ok = false;
     s_last_mask = 0xFFU;
     s_last_rx_ms = HAL_GetTick();
+    s_rx_head = 0U;
+    s_rx_tail = 0U;
+    (void)GRAY_UART_INSTANCE->SR;
+    (void)GRAY_UART_INSTANCE->DR;
+    GRAY_UART_INSTANCE->CR1 |= USART_CR1_RXNEIE;
+    HAL_NVIC_SetPriority(USART2_IRQn, 1U, 0U);
+    HAL_NVIC_EnableIRQ(USART2_IRQn);
+#if GRAY_UART_PROTOCOL_YAHBOOM
+    s_uart_len = 0U;
+    s_uart_in_frame = false;
+    s_last_cmd_ms = s_last_rx_ms;
+    s_uart_rx_total = 0U;
+    gray_uart_send_cmd("$0,0,1#");
+#endif
     return true;
 }
 
@@ -215,15 +297,36 @@ bool gray_driver_read(uint32_t now_ms, uint8_t *raw_mask)
         s_gray_uart_ok = false;
         return false;
     }
-    /* 清除可能的溢出/噪声/帧错误标志，避免 USART2 停止接收。 */
-    uint32_t sr = GRAY_UART_INSTANCE->SR;
-    if (sr & (USART_SR_ORE | USART_SR_NE | USART_SR_FE | USART_SR_PE)) {
-        (void)GRAY_UART_INSTANCE->DR;
-    }
-    /* 排空当前 RX 寄存器（有界循环最多 8 字节，绝不阻塞 2 ms 控制周期）。 */
+    /* 从 USART2 RXNE 中断环形缓冲排空全部已收字节（最多 128 字节，零阻塞）。 */
     bool got_new = false;
-    for (uint8_t n = 0; n < 8U && (GRAY_UART_INSTANCE->SR & USART_SR_RXNE); ++n) {
-        uint8_t byte = (uint8_t)(GRAY_UART_INSTANCE->DR & 0xFFU);
+    for (uint8_t n = 0; n < 128U && s_rx_tail != s_rx_head; ++n) {
+        uint8_t byte = s_rx_ring[s_rx_tail];
+        s_rx_tail = (uint8_t)((s_rx_tail + 1U) & 0x7FU);
+#if GRAY_UART_PROTOCOL_YAHBOOM
+        s_uart_rx_seen[s_uart_rx_total & 0x0FU] = byte;
+        ++s_uart_rx_total;
+        if (byte == '$') {
+            s_uart_in_frame = true;
+            s_uart_len = 0U;
+        } else if (s_uart_in_frame) {
+            if (byte == '#') {
+                uint8_t parsed = s_last_mask;
+                if (s_uart_len < sizeof(s_uart_buf)) s_uart_buf[s_uart_len] = '\0';
+                if (gray_uart_parse_yahboom_frame(s_uart_buf, s_uart_len, &parsed)) {
+                    s_last_mask = parsed;
+                    s_last_rx_ms = now_ms;
+                    got_new = true;
+                }
+                s_uart_in_frame = false;
+                s_uart_len = 0U;
+            } else if (s_uart_len < sizeof(s_uart_buf)) {
+                s_uart_buf[s_uart_len++] = (char)byte;
+            } else {
+                s_uart_in_frame = false;
+                s_uart_len = 0U;
+            }
+        }
+#else
 #ifdef GRAY_UART_FRAME_HEADER
         if (!s_header_seen) {
             if (byte == (uint8_t)GRAY_UART_FRAME_HEADER) s_header_seen = true;
@@ -234,11 +337,19 @@ bool gray_driver_read(uint32_t now_ms, uint8_t *raw_mask)
         s_last_mask = byte;
         s_last_rx_ms = now_ms;
         got_new = true;
+#endif
     }
     if (got_new) {
         s_gray_uart_ok = true;
     } else if ((uint32_t)(now_ms - s_last_rx_ms) > GRAY_UART_STALE_TIMEOUT_MS) {
         s_gray_uart_ok = false;
+#if GRAY_UART_PROTOCOL_YAHBOOM
+        /* 仅使用 GRAY_UART_BAUDRATE (115200)；若模块上电慢，每 500 ms 补发一次启动指令。 */
+        if ((uint32_t)(now_ms - s_last_cmd_ms) >= 500U) {
+            s_last_cmd_ms = now_ms;
+            gray_uart_send_cmd("$0,0,1#");
+        }
+#endif
     }
     *raw_mask = s_last_mask;
     return s_gray_uart_ok;

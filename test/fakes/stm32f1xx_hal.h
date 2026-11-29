@@ -44,6 +44,9 @@ typedef struct {
     uint32_t EncoderMode, IC1Polarity, IC1Selection, IC1Prescaler, IC1Filter;
     uint32_t IC2Polarity, IC2Selection, IC2Prescaler, IC2Filter;
 } TIM_Encoder_InitTypeDef;
+typedef struct {
+    uint32_t ClockSource, ClockPolarity, ClockPrescaler, ClockFilter;
+} TIM_ClockConfigTypeDef;
 extern GPIO_TypeDef fake_gpio_a, fake_gpio_b, fake_gpio_c;
 extern TIM_TypeDef fake_tim3;
 extern TIM_TypeDef fake_tim1, fake_tim4;
@@ -88,6 +91,9 @@ extern TIM_TypeDef fake_tim1, fake_tim4;
 #define TIM_ICPOLARITY_RISING 0U
 #define TIM_ICSELECTION_DIRECTTI 1U
 #define TIM_ICPSC_DIV1 0U
+#define TIM_CLOCKSOURCE_TI1 0x50U
+#define TIM_CLOCKPOLARITY_RISING 0U
+#define TIM_CLOCKPRESCALER_DIV1 0U
 #define __HAL_RCC_GPIOA_CLK_ENABLE() ((void)0)
 #define __HAL_RCC_GPIOB_CLK_ENABLE() ((void)0)
 #define __HAL_RCC_GPIOC_CLK_ENABLE() ((void)0)
@@ -99,6 +105,10 @@ extern TIM_TypeDef fake_tim1, fake_tim4;
 #define __HAL_TIM_GET_COUNTER(timer) ((timer)->Instance->counter)
 void HAL_GPIO_WritePin(GPIO_TypeDef *port, uint16_t pins, GPIO_PinState state);
 void HAL_GPIO_Init(GPIO_TypeDef *port, GPIO_InitTypeDef *pins);
+HAL_StatusTypeDef HAL_TIM_Base_Init(TIM_HandleTypeDef *timer);
+HAL_StatusTypeDef HAL_TIM_ConfigClockSource(TIM_HandleTypeDef *timer, const TIM_ClockConfigTypeDef *clock);
+HAL_StatusTypeDef HAL_TIM_Base_Start(TIM_HandleTypeDef *timer);
+HAL_StatusTypeDef HAL_TIM_Base_Stop(TIM_HandleTypeDef *timer);
 HAL_StatusTypeDef HAL_TIM_PWM_Init(TIM_HandleTypeDef *timer);
 HAL_StatusTypeDef HAL_TIM_PWM_ConfigChannel(TIM_HandleTypeDef *timer, TIM_OC_InitTypeDef *oc, uint32_t channel);
 HAL_StatusTypeDef HAL_TIM_PWM_Start(TIM_HandleTypeDef *timer, uint32_t channel);

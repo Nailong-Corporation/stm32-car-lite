@@ -64,15 +64,15 @@ float fast_sqrtf(float x)
 {
     if (!isfinite(x) || x < 0.0f) return NAN;
     if (x == 0.0f) return 0.0f;
-    /* IEEE-754 初始估计 + 4 次 Newton-Raphson：全 float32 精度（<= 1 ULP）。 */
+    /* 平方根倒数初值 + 3 轮牛顿迭代乘法（无浮点除法）：全 float32 精度（<= 1 ULP）。 */
+    float half = 0.5f * x;
     uint32_t bits;
     memcpy(&bits, &x, sizeof(bits));
-    bits = (bits >> 1) + 0x1fc00000U;
+    bits = 0x5f375a86U - (bits >> 1);
     float y;
     memcpy(&y, &bits, sizeof(y));
-    y = 0.5f * (y + x / y);
-    y = 0.5f * (y + x / y);
-    y = 0.5f * (y + x / y);
-    y = 0.5f * (y + x / y);
-    return y;
+    y = y * (1.5f - half * y * y);
+    y = y * (1.5f - half * y * y);
+    y = y * (1.5f - half * y * y);
+    return x * y;
 }

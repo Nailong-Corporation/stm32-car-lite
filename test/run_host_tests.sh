@@ -8,9 +8,10 @@ trap 'rm -f "$test_binary"' EXIT HUP INT TERM
 sh "$project_dir/test/run_steer_control_tests.sh"
 sh "$project_dir/test/run_lite_tests.sh"
 
-# 2. Timing, schedule, status LED & IMU sample stability
+# 2. Timing, schedule, start delay, status LED & IMU sample stability
 sh "$project_dir/test/run_timing_guard_tests.sh"
 sh "$project_dir/test/run_control_schedule_tests.sh"
+sh "$project_dir/test/run_start_delay_tests.sh"
 sh "$project_dir/test/run_status_led_tests.sh"
 sh "$project_dir/test/run_imu_sample_stability_tests.sh"
 

@@ -10,7 +10,7 @@
 
 ## 0. 工作边界与报告口径
 
-- 本项目（`stm32-car-lite`）：STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇（`PA15/TIM2_CH1`）+ 八路数字灰度（`GRAY_BUS_MODE` 编译期三选一：GPIO / 软件 I²C `PA4/PA5` / 硬件 USART2 `PA2/PA3`）+ 1000 线 1:10 编码器（25 mm 轮）+ MPU6050（支持任意 3D 竖装轴映射），C / STM32Cube HAL，
+- 本项目（`stm32-car-lite`）：STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇（`PB11/TIM2_CH4`）+ 八路数字灰度（`GRAY_BUS_MODE` 编译期三选一：GPIO / 软件 I²C `PA4/PA5` / 硬件 USART2 `PA2/PA3`）+ 1000 线 1:10 编码器（25 mm 轮）+ MPU6050（支持任意 3D 竖装轴映射），C / STM32Cube HAL，
   HSI/2 × PLL16 = 64 MHz，唯一 PlatformIO 环境 `genericSTM32F103C8`。
 - **默认只做软件与主机验证**：可以读代码、改固件/测试/文档、跑 `sh test/run_host_tests.sh` 与 `pio run`。
 - **不要擅自烧录、复位、写内存、发 START 或驱动电机**。需要现场信息时，先只读（DAP halt → 读 → resume → detach），
@@ -171,12 +171,12 @@
 
 ## 10. 控制周期、编译标志与计时保护
 
-- 固定 **1 ms（1000 Hz）**（`CONTROL_PERIOD_MS = 1U`），灰度 `SENSOR_FILTER_SAMPLES = 3U`（1 kHz 下 2-of-3 多数表决 = 2 ms 延迟，抗单帧毛刺同时不削窄斜线分支），外环/内环/速度环均用实际 `dt`；单次间隔 > `CONTROL_MAX_INTERVAL_MS`(6 ms) → 锁存停车。
-- 计算耗时用 DWT（1/64 µs）写入 `task_duration_us`：单周期预算 `1000 µs`（**单周期 ≥1 ms 只记录**；
-  连续 2 周期超 `1000 µs` 或单次 `>= 3000 µs` 才锁存 `LINE_STOP_FAULT`，仅在受控行驶时 arm；tolerates 单帧 2 ms I²C 重试超时）。
+- 固定 **2 ms（500 Hz）**（`CONTROL_PERIOD_MS = 2U`），灰度 `SENSOR_FILTER_SAMPLES = 3U`（2-of-3 多数表决抗单帧毛刺同时不削窄斜线分支），外环/内环/速度环均用实际 `dt`；单次间隔 > `CONTROL_MAX_INTERVAL_MS`(6 ms) → 锁存停车。（注：64 MHz 无 FPU 下实测满负荷 `LINE_TRACKING` 周期耗时约 `1.2~1.56 ms`，故控制周期从 `1 ms` 调回 `2 ms`，预算对应 `2000 µs`。）
+- 计算耗时用 DWT（1/64 µs）写入 `task_duration_us`：单周期预算 `2000 µs`（**单周期 ≥2 ms 只记录**；
+  连续 2 周期超 `2000 µs` 或单次 `>= 4000 µs` 才锁存 `LINE_STOP_FAULT`，仅在受控行驶时 arm；tolerates 单帧 2 ms I²C 重试超时）。
   触发值写 `task_timing_fault_us`，IDLE/STOPPED 只留峰值 `task_overrun_peak_us`。
 - `platformio.ini` **禁止开启 `-flto`**：GCC 7.2.1 下 `-flto` 会导致 `src/stm32f1xx_it.c` 中的 `SysTick_Handler` / `HardFault_Handler` 被汇编启动文件的 `.weak Default_Handler` 覆盖而死锁；交叉构建后可用 `arm-none-eabi-nm` 复核 `SysTick_Handler` 地址独立于 `Default_Handler`。
-- 无刷负压风扇（`src/esc.c`）：`PA15 / TIM2_CH1`（`TIM2_PARTIAL_1` + `SWJ_NOJTAG`），上电 `1000 µs` 解锁，IMU 校准期间停转，START 先软启动预增压 `0.25 s` 再起步，直道/刹车/圆弧及纯巡线高偏角/高角速度（`>= 2.5 rad/s`）动态协同，任何停止或异常立即归零停转。
+- 无刷负压风扇（`src/esc.c`）：`PB11 / TIM2_CH4`（`TIM2_PARTIAL_2`），上电 `1000 µs` 解锁，IMU 校准期间停转，START 先软启动预增压 `0.25 s` 再起步，直道/刹车/圆弧及纯巡线高偏角/高角速度（`>= 2.5 rad/s`）动态协同，任何停止或异常立即归零停转。
   **不要放宽计时保护**：若超预算，先看 `imu_retry_count/imu_fault_count` 与 `task_overrun_peak_us`。
 - IWDG 只作卡死复位退路；不要在运行中冻结看门狗后宣称“暂停会安全停车”。
 

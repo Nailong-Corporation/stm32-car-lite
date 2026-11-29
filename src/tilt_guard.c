@@ -3,10 +3,12 @@
 #include "motion_config.h"
 #include <math.h>
 
-static float tilt_angle_deg(const TiltGuard *g, float ax, float ay, float az)
+/* cos(MPU6050_PITCH_STOP_DEG = 40°) 的阈值常数，用于免除第二次 atan2f。 */
+#define PITCH_STOP_COS_THRESHOLD 0.7660444431f
+
+static float tilt_angle_deg_with_norm(const TiltGuard *g, float ax, float ay, float az, float norm)
 {
     if (g->baseline_valid) {
-        float norm = sqrtf(ax * ax + ay * ay + az * az);
         if (!isfinite(norm) || norm < 0.1f) return NAN;
         float dot = (ax * g->base_x_g + ay * g->base_y_g + az * g->base_z_g) / norm;
         if (dot > 1.0f) dot = 1.0f;
@@ -16,6 +18,12 @@ static float tilt_angle_deg(const TiltGuard *g, float ax, float ay, float az)
         return atan2f(sin_mag, dot) * 57.2957795131f;
     }
     return atan2f(fabsf(ax), sqrtf(ay * ay + az * az)) * 57.2957795131f;
+}
+
+static float tilt_angle_deg(const TiltGuard *g, float ax, float ay, float az)
+{
+    float norm = g->baseline_valid ? sqrtf(ax * ax + ay * ay + az * az) : 1.0f;
+    return tilt_angle_deg_with_norm(g, ax, ay, az, norm);
 }
 
 bool tilt_guard_set_baseline(TiltGuard *g, float ax, float ay, float az)
@@ -57,10 +65,17 @@ bool tilt_guard_update(TiltGuard *g, float ax, float ay, float az, float dt)
     }
     g->pitch_deg = tilt_angle_deg(g, g->x_g, g->y_g, g->z_g);
     if (!isfinite(g->pitch_deg)) return false;
-    float current_pitch = tilt_angle_deg(g, ax, ay, az);
-    if (!isfinite(current_pitch)) return false;
-    g->can_restart = current_pitch <= MPU6050_PITCH_STOP_DEG &&
-                     g->pitch_deg <= MPU6050_PITCH_STOP_DEG;
+    bool current_ok;
+    if (g->baseline_valid) {
+        if (magnitude < 0.1f) return false;
+        float dot = (ax * g->base_x_g + ay * g->base_y_g + az * g->base_z_g) / magnitude;
+        current_ok = dot >= PITCH_STOP_COS_THRESHOLD;
+    } else {
+        float current_pitch = tilt_angle_deg_with_norm(g, ax, ay, az, magnitude);
+        if (!isfinite(current_pitch)) return false;
+        current_ok = current_pitch <= MPU6050_PITCH_STOP_DEG;
+    }
+    g->can_restart = current_ok && g->pitch_deg <= MPU6050_PITCH_STOP_DEG;
     if (g->pitch_deg > MPU6050_PITCH_STOP_DEG) {
         g->above_threshold_s += dt;
         if (g->above_threshold_s >= MPU6050_PITCH_CONFIRM_MS / 1000.0f)

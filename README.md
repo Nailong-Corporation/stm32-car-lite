@@ -15,7 +15,7 @@ STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + 八路数字灰度（GPIO 
 ### A. 上电前机械与接线检查
 - [ ] **整车重心与探头前伸距**：灰度杆中心到驱动轮轴中心建议 **`12.5 cm`**（推荐区间 `11 ~ 14 cm`，已配置于 `GRAY_FORWARD_OFFSET_CM`）；负压吸盘中心尽量紧贴驱动轮轴中心（或略靠前 1~2 cm），把下压力集中压在两只 `25 mm` 驱动轮上。
 - [ ] **裙边离地间隙**：25 mm 轮胎底盘很低，确认裙边不顶起驱动轮（建议柔性裙边或留 0.5~1 mm 缝隙）。
-- [ ] **供电与防反接**：确认电调独立从电池/大电流降压取电，避免负压满载瞬态压降把 STM32 3.3 V 拉复位；PA15 确认有 `10 kΩ` 下拉电阻。
+- [ ] **供电与防反接**：确认电调独立从电池/大电流降压取电，避免负压满载瞬态压降把 STM32 3.3 V 拉复位；PB11 建议接 `10 kΩ` 下拉电阻。
 - [ ] **灰度总线模式核对**：确认 `include/gray_bus_config.h` 中 `GRAY_BUS_MODE` 与实物接线一致：
   - `GRAY_BUS_GPIO (0)`（默认）：`PA0..PA5` (S0..S5) + `PB0, PB1` (S6, S7)
   - `GRAY_BUS_I2C  (1)`：`PA4` (SCL) + `PA5` (SDA)（独立软件 I²C，与 MPU6050 `I2C1 PB8/PB9` 物理隔离）
@@ -31,17 +31,17 @@ STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + 八路数字灰度（GPIO 
     - 确认右转 90° 后 `g_diagnostics.heading_rad` 变为约 **`+1.57 rad`**（若为 `-1.57`，将 `MPU6050_YAW_SIGN` 取反）。
 - [ ] **3D 姿态无关防拿起保护测试**：`TiltGuard` 已在启动时锁存 3D 静止重力向量基准（平装/倒装/竖装自动适配）。将小车任意方向抬起超过 `40°` 持续 `50 ms`，确认 `g_diagnostics.pitch_stop_latched == 1` 且 `stop_reason == LINE_STOP_TILT`；放平后按 START 键可解除。
 
-### C. 编码器（1000 线 + 1:10 减速）与 25 mm 轮胎标定（架空 + 推车）
-- [ ] **确认 1000 线安装位置与倍频模式**：默认 `ENCODER_QUADRATURE_MODE = ENCODER_QUADRATURE_X2`（TI1 二倍频，对应电机轴 1000 线 × 1:10 减速 = `20000 counts/rev`，防 16 位定时器高速溢出）。
+### C. 编码器（WHEELTEC 1000PPR 脉冲+DIR，1:10 减速）与 25 mm 轮胎标定（架空 + 推车）
+- [ ] **确认编码器模式与计数**：默认 `ENCODER_INPUT_MODE = ENCODER_MODE_PULSE_DIR (0)`（TIM1/TIM4 硬件 `TI1` 上升沿外部时钟计脉冲 + `PA9/PB7` 读 `DIR` 方向电平，零中断开销；1000 PPR × 1:10 减速 = `10000 counts/rev`；若换回传统正交 AB 相编码器可改为 `ENCODER_MODE_QUADRATURE_X2 (1)` 或 `X4 (2)`）。
 - [ ] **架空手转整 10 圈标定计数**：
-  - 分别手转左、右输出轮整 10 圈，读 `g_diagnostics.left_encoder` / `right_encoder` 累计增量 ÷ 10，填入 `LEFT_COUNTS_PER_WHEEL_REV` / `RIGHT_COUNTS_PER_WHEEL_REV`（若 1000 线装在轮轴，实测约 `2000`；电机轴 1:10 约 `20000`）。
+  - 分别手转左、右输出轮整 10 圈，读 `g_diagnostics.left_encoder` / `right_encoder` 累计增量 ÷ 10，填入 `LEFT_COUNTS_PER_WHEEL_REV` / `RIGHT_COUNTS_PER_WHEEL_REV`（电机轴 1000 PPR × 1:10 减速默认 `10000`；若装在输出轮轴约 `1000`）。
   - 往前推车确认 `distance_cm` 为**正增长**，若某轮为负则翻转 `ENCODER_LEFT_SIGN` / `ENCODER_RIGHT_SIGN`。
 - [ ] **1 米直线实推复核**：把车在白线上沿直尺直线推进 `100.0 cm`，核对 `g_diagnostics.distance_cm` 误差 `< 1.0 cm`，必要时微调 `LEFT/RIGHT_WHEEL_DIAMETER_CM`（默认 `2.5 cm`）或 `ODOMETRY_DISTANCE_SCALE`。
 - [ ] **实测轮距 `WHEEL_TRACK_CM`**：用游标卡尺量两只 25 mm 轮胎接地中心距（cm），更新 `include/motion_config.h` 中的 `WHEEL_TRACK_CM`（当前默认 `14.0f`）。
 
 ### D. 无刷负压风扇 ESC 解锁与联锁验证（务必注意扇叶安全！）
-- [ ] **上电零油门解锁**：上电瞬间 PA15 输出 `1000 µs`，确认电调发出正常解锁提示音且**风扇不转**（严禁未按 START 误转）。
-- [ ] **预增压软启动与急停联锁**：按 START 确认风扇先按 `ESC_PRECHARGE_THROTTLE (0.45)` 爬升 `0.25 s` 建立负压再放车轮；按 STOP 或触发拿起保护 `LINE_STOP_TILT` 时风扇**毫秒级归零停转**。
+- [ ] **上电零油门解锁**：上电瞬间 PB11 输出 `1000 µs`，确认电调发出正常解锁提示音且**风扇不转**（严禁未按 START 误转）。
+- [ ] **5 秒延时启动、预增压软启动与急停联锁**：按 START 进入 `START_DELAY_MS (5000 ms)` 倒计时（倒计时期间电机与风扇均停转，再次按键或触发拿起保护立即取消；可通过 `g_diagnostics.start_delay_active` / `start_delay_remaining_ms` 观察）；满 5 秒后若启用风扇则按 `ESC_PRECHARGE_THROTTLE (0.45)` 爬升 `0.25 s` 建立负压再放车轮；按 STOP 或触发拿起保护 `LINE_STOP_TILT` 时风扇**毫秒级归零停转**。
 - [ ] **振动隔离核对**：风扇开到 `85%` 油门静止压地，观察 `g_diagnostics.imu_gyro_raw` 抖动与 `pitch_deg`（应 `< 5°`），若加速度计或角速度环受高频振动污染，给 MPU6050 加薄硅胶减振垫或把 `MPU6050_DLPF_CFG` 从 `2 (98 Hz)` 降到 `3 (42 Hz)` 或 `4 (20 Hz)`。
 - [ ] **可选 400 Hz 提速**：确认所用微电调支持 400 Hz PWM 后，将 `board_config.h` 中 `ESC_PWM_HZ` 从 `50U` 改为 `400U` 获得更快动态负压响应。
 
@@ -58,7 +58,7 @@ STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + 八路数字灰度（GPIO 
 
 **轻量化极速抗干扰版核心重构（2026-11-27 更新）：**
 
-- **1 kHz（1 ms）高速串级控制与陀螺零滞后接入**：控制周期由 `2 ms` 提频至 **`1 ms (1000 Hz)`**（`CONTROL_PERIOD_MS = 1U`、`CONTROL_MAX_INTERVAL_MS = 6 ms`），灰度 `SENSOR_FILTER_SAMPLES = 3U`（1 kHz 下 2-of-3 多数滤波 = `2 ms`），轮速低通 **`10 ms`**。[`src/main.c`](src/main.c) 直接将 `imu.gyro_z_rate_rad_s` 零相位滞后送入控制内环，消除原先经过 30 ms 一阶滤波与 `STALE` 清零导致的延迟。
+- **500 Hz（2 ms）高速串级控制与陀螺零滞后接入**：控制周期为 **`2 ms (500 Hz)`**（`CONTROL_PERIOD_MS = 2U`、`CONTROL_MAX_INTERVAL_MS = 6 ms`，在 64 MHz 无 FPU 下为实测 ~1.2~1.5 ms 的全套双环/LADRC/I²C 周期留足余量），灰度 `SENSOR_FILTER_SAMPLES = 3U`（2-of-3 多数表决滤波），轮速低通 **`10 ms`**。[`src/main.c`](src/main.c) 直接将 `imu.gyro_z_rate_rad_s` 零相位滞后送入控制内环，消除原先经过 30 ms 一阶滤波与 `STALE` 清零导致的延迟。
 - **转向内环（物理抗干扰核心）：1 kHz 陀螺仪角速度一阶 LADRC（首选）/ 高速 PID（备选）**：新增 [`include/steer_control.h`](include/steer_control.h) / [`src/steer_control.c`](src/steer_control.c)，通过 `STEER_INNER_MODE` 编译期二选一：
   - `STEER_INNER_LADRC (1)`（默认）：一阶线性自抗扰控制器，二阶离散 LESO 实时观测减速带冲击、单轮打滑、侧风、负压波动及左右电机不一致性等“总扰动”并在毫秒级反向力矩抵消（1 ms 冲击测试最大偏航角 `0.0519 rad` vs 备选 PID `0.0940 rad`）。
   - `STEER_INNER_PID (2)`：1 kHz 高速位置式 PID 备选内环（与外环协同切换仅改一个宏）。
@@ -67,7 +67,7 @@ STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + 八路数字灰度（GPIO 
   - 遇到全白（`0x00` 断线/虚线）、全黑（`0xFF` 十字）或多区域（斑马线 `0x66`/`0x55` 等）干扰，立即冻结外环 PD 切入 `LINE_GAP_HOLD`，通过 16 槽环形缓冲锁存**进入干扰前 20 ms 的历史干净陀螺航向**笔直穿越直至重新捕获窄线。
 - **陀螺仪满量程 `±2000 °/s` 软硬件对齐**：MPU6050 硬件配为 `±2000 °/s`（`0x18U`）+ DLPF `98 Hz (0x02U)`，并将软件角速度合法天花板 `MPU6050_MAX_YAW_RATE_RAD_S` 由旧 **`12.0 rad/s (687 °/s)`** 抬高至 **`34.0 rad/s (~1948 °/s)`**，彻底消除急弯高角速度触发伪故障降级风险；同步在 [`platformio.ini`](platformio.ini) 禁用 `-flto`，修复 GCC 7.2.1 下 `SysTick_Handler` 落入 `.weak Default_Handler` 的隐患。
 - **彻底清除电子元器件特例与旧赛道预设**：删除空心电阻、三极管、电池极板识别与恢复特例（`gray_is_component_pattern`、`gray_is_parallel_pair`、`hollow`、`component_cross_*` 等），`JUNCTION_EVIDENCE_SEPARATED` 现要求中心两路非空 `(o.line_mask & 0x18U) != 0U`；默认 `PRESET_ROUTE_ENABLED=0`（纯高速巡线，Flash `27572 B / 42.1%`，RAM `7348 B / 35.9%`），开启路径表 `PRESET_ROUTE_ENABLED=1` 时 Flash `49128 B / 75.0%`、RAM `7348 B / 35.9%`，保留通用 `waypoint` 链与动态 INS 圆弧/环岛引擎。
-- **无刷负压风扇与灰度三模总线**：[`src/esc.c`](src/esc.c)（`PA15 / TIM2_CH1`）上电 `1000 µs` 解锁、START `0.25 s` 预增压、直道/过弯大偏角（`|pos|>=3` 或 `|yaw_rate|>=2.5 rad/s`）/制动动态调压；[`include/gray_bus_config.h`](include/gray_bus_config.h) 按 `GRAY_BUS_MODE` 三选一仅编译所选接口。
+- **无刷负压风扇与灰度三模总线**：[`src/esc.c`](src/esc.c)（`PB11 / TIM2_CH4`）上电 `1000 µs` 解锁、START `0.25 s` 预增压、直道/过弯大偏角（`|pos|>=3` 或 `|yaw_rate|>=2.5 rad/s`）/制动动态调压；[`include/gray_bus_config.h`](include/gray_bus_config.h) 按 `GRAY_BUS_MODE` 三选一仅编译所选接口。
 - **探头与机械初值**：轻量化探头前伸 `GRAY_FORWARD_OFFSET_CM = 12.5 cm`、局部 INS 滚动圆弧半径 `CORNER_ARC_RADIUS_CM = 11.5 cm`、25 mm 轮 + 1000 线 × 1:10 编码器（TI1 `20000` 计数/圈）、[`src/mpu6050.c`](src/mpu6050.c) / [`src/tilt_guard.c`](src/tilt_guard.c) 支持任意 3D 竖装轴映射与 3D 重力防拿起保护。
 
 历史版本记录与原始证据见 [`CHANGELOG.md`](CHANGELOG.md) 与 [`docs/evidence/`](docs/evidence/README.md)。当前生效的工程规则见 [`AGENTS.md`](AGENTS.md)。
@@ -105,9 +105,9 @@ git diff --check                                       # 空白检查
 | 系统时钟 | 内部 HSI 8 MHz / 2 × PLL16 = 名义 64 MHz |
 | APB1 / APB2 | 32 MHz / 64 MHz；TIM3 时钟名义 64 MHz |
 | TIM3 PWM | PSC=0、ARR=6399，名义 10 kHz，两路 PWM1 |
-| TIM2 ESC PWM | PA15 (`TIM2_PARTIAL_1` + `SWJ_NOJTAG`)，1 µs/tick，默认 50 Hz（支持 400 Hz），1000~2000 µs |
-| TIM1 / TIM4 编码器 | PSC=0、ARR=65535、默认 TI1 二倍频（`ENCODER_QUADRATURE_X2`），输入滤波 2 |
-| 控制周期 | **1 ms（1000 Hz）**，最大允许间隔 6 ms，外环/内环/速度环均使用实际控制间隔 `dt` |
+| TIM2 ESC PWM | PB11 (`TIM2_PARTIAL_2`, CH4)，1 µs/tick，默认 50 Hz（支持 400 Hz），1000~2000 µs |
+| TIM1 / TIM4 编码器 | PSC=0、ARR=65535、默认 Pulse+DIR 模式（`TIM_CLOCKSOURCE_TI1` 硬件上升沿计脉冲 + GPIO 读 `DIR`，零中断），输入滤波 2 |
+| 控制周期 | **2 ms（500 Hz）**，最大允许间隔 6 ms，外环/内环/速度环均使用实际控制间隔 `dt` |
 
 晶振未知，因此不依赖外部 HSE；[ST 数据手册](https://www.st.com/resource/en/datasheet/stm32f103c8.pdf)
 给出 HSI 作 PLL 输入时最高 64 MHz。
@@ -133,21 +133,21 @@ S0→S7 从车体前进方向看由左到右。
 | 右轮方向 | PB14、PB15 | BIN1、BIN2；BO1/BO2 接右电机 |
 | 电机使能 | PB5 | STBY，由 MCU 控制，**不要固定接高** |
 | 启动 / 停止按键 | PB10 | 常开按键另一端接 GND，内部上拉 |
-| 左轮编码器 A / B | PA8、PA9 | TIM1_CH1 / TIM1_CH2 |
-| 右轮编码器 A / B | PB6、PB7 | TIM4_CH1 / TIM4_CH2 |
+| 左轮编码器 脉冲 A / DIR | PA8 (脉冲 A)、PA9 (DIR) | TIM1_CH1 外部时钟 + GPIO 输入（正交模式为 A/B 相） |
+| 右轮编码器 脉冲 A / DIR | PB6 (脉冲 A)、PB7 (DIR) | TIM4_CH1 外部时钟 + GPIO 输入（正交模式为 A/B 相） |
 | MPU6050 SCL / SDA | PB8 / PB9 | I²C1 重映射，**上拉到 3.3 V** |
 | MPU6050 VCC / GND | +3V3 / GND | 模块必须兼容 3.3 V；AD0 接 GND = 0x68 |
 | 状态灯 | PC13 | 低电平点亮（`STATUS_LED_ACTIVE_LOW=1`），仅指示灯、不接负载 |
 | SWD | PA13、PA14 | 保留 SWDIO / SWCLK，另接调试器 GND |
-| 负压无刷电调 PWM | **PA15 / TIM2_CH1** | 1103 8500KV 微型无刷电调信号（`TIM2_PARTIAL_1` + `SWJ_NOJTAG`，外接 10 kΩ 下拉） |
+| 负压无刷电调 PWM | **PB11 / TIM2_CH4** | 1103 8500KV 微型无刷电调信号（`TIM2_PARTIAL_2`，建议外接 10 kΩ 下拉） |
 
 - PA9 已给编码器，PA9/PA10 不再是可用的完整 USART1 接线对。
 - 引脚极性：`MOTOR_LEFT_FORWARD_IN1_HIGH=1`、`MOTOR_RIGHT_FORWARD_IN1_HIGH=0`；
   编码器 `ENCODER_LEFT_SIGN=-1`、`ENCODER_RIGHT_SIGN=+1`（两者必须同时成立，否则速度环判反向/堵转）。
 - 灰度输入为上拉、无断线检测；模块型号/电平未知时**不要把 5 V 信号直接接入灰度引脚**。
-- 霍尔编码器六线：1 电机 −、2 编码器电源、3/4 A/B 相、5 GND、6 电机 +。
-  插拔电机/编码器插头后**先架空手转**，确认 `g_diagnostics.left_encoder/right_encoder` 随转动变化再上电。
-  （2026-10-30 实车“转一下就停”的根因就是编码器 3.3 V 线脱落。）
+- WHEELTEC 1000PPR 编码器 GH1.25-6PIN 线序（从左到右 1→6）：
+  **1 电机+**、**2 编码器电源正极（3.3–5 V，推荐接 3.3 V）**、**3 脉冲计速脚 A（接 PA8 / PB6）**、**4 方向引脚 DIR（接 PA9 / PB7）**、**5 编码器电源负极 GND**、**6 电机-**。
+  注意 1/6 脚电机极性与旧霍尔编码器相反，插拔插头后**先架空手转**核对 `left_encoder/right_encoder` 计数及电机转向。
 - 供电：电池 12 V / 1200 mAh；A10 设计 `J13 → F1 → D1 → TPS54302/L1 → VM ≈ 5.077 V → TB6612`，
   `VM → R4(0 Ω) → 核心板 +5V`。**禁止把 VM 调到 7.4 V**（会经 R4 串到核心板）。
 
@@ -179,7 +179,7 @@ S0→S7 从车体前进方向看由左到右。
 // include/control_config.h
 #define GRAY_INVERT_ENABLED 1   // 1：巡白线（line = 1 - raw）；0：巡黑线
 #define FLOOR_SEAM_FILTER_ENABLED 0
-#define LOST_LINE_STOP_ENABLED 0
+#define LOST_LINE_STOP_ENABLED 1
 ```
 
 | 配置 | GPIO → 目标线 | 目标线电平 | 背景电平 |
@@ -290,8 +290,8 @@ right_pwm = base_pwm - correction_pwm
 
 ## 8. 控制周期、编译标志与计时保护
 
-固定 **1 ms（1000 Hz）**（`CONTROL_PERIOD_MS = 1U`），控制律用实际 `dt`；单次间隔 `> 6 ms` 锁存停车。计算耗时用 DWT（1/64 µs）写入
-`task_duration_us`：**单周期 `≥ 1000 µs` 只记录**，连续 2 周期超预算或单次 `>= 3000 µs` 才锁存 `LINE_STOP_FAULT`
+固定 **2 ms（500 Hz）**（`CONTROL_PERIOD_MS = 2U`），控制律用实际 `dt`；单次间隔 `> 6 ms` 锁存停车。计算耗时用 DWT（1/64 µs）写入
+`task_duration_us`：**单周期 `≥ 2000 µs` 只记录**，连续 2 周期超预算或单次 `>= 4000 µs` 才锁存 `LINE_STOP_FAULT`
 （只在受控行驶时 arm；单次 2 ms I²C 重试超时不会误触发）。触发值写 `task_timing_fault_us`，IDLE/STOPPED 只留峰值 `task_overrun_peak_us`。
 `platformio.ini` **禁用 `-flto`**（GCC 7.2.1 下 `-flto` 会导致 `SysTick_Handler` 等中断向量落入 `.weak Default_Handler`）。IWDG 只作卡死复位退路。
 
@@ -372,7 +372,7 @@ flowchart LR
     ODO --> SPEED[双轮速度环 + 弯前撤前馈]
     MIX --> SPEED
     SPEED --> MOTOR[TB6612 10kHz PWM]
-    ROUTE --> FAN[1103无刷负压风扇 ESC PA15]
+    ROUTE --> FAN[1103无刷负压风扇 ESC PB11]
     OUTER --> FAN
     ODO --> GUARD[堵转 / 反向 / 跳变 / DWT时序]
     IMU --> GUARD2[3D重力防拿起]
@@ -391,7 +391,7 @@ stateDiagram-v2
         运行期每秒复查一次
     end note
     IMU_INIT --> IDLE: 成功用 IMU / 失败降级编码器
-    IDLE --> TRACKING: 人工 START + ESC 0.25s预增压 + 连续有效线
+    IDLE --> TRACKING: 人工 START + 5s延时(START_DELAY_MS) + ESC预增压 + 连续有效线
     TRACKING --> GAP_HOLD: 全白0x00 / 全黑0xFF / 多区域斑马线 (锁20ms前历史航向)
     GAP_HOLD --> TRACKING: 连续3帧可靠窄线恢复
     GAP_HOLD --> STOPPED: LOST_LINE_STOP_ENABLED=1且超400ms/8cm

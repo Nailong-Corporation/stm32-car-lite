@@ -16,10 +16,10 @@
 #define GRAY_I2C_SCL_PIN GPIO_PIN_4
 #define GRAY_I2C_SDA_PIN GPIO_PIN_5
 #ifndef GRAY_I2C_ADDR_7BIT
-#define GRAY_I2C_ADDR_7BIT 0x4CU /* 常见 8 路感为/数字灰度默认 7-bit I2C 地址，按实物核对 */
+#define GRAY_I2C_ADDR_7BIT 0x12U /* 亚博智能 8 路巡线模块默认 7-bit I2C 地址（原 0x4C） */
 #endif
 #ifndef GRAY_I2C_DIGITAL_REG
-#define GRAY_I2C_DIGITAL_REG 0xDD /* 数字 8 位掩码寄存器，按灰度模块手册核对 */
+#define GRAY_I2C_DIGITAL_REG 0x30U /* 亚博智能 8 路数字状态寄存器（原 0xDD） */
 #endif
 #elif GRAY_BUS_MODE == GRAY_BUS_UART
 #define GRAY_UART_INSTANCE USART2
@@ -30,7 +30,7 @@
 #define GRAY_UART_BAUDRATE 115200U /* 高速巡线建议模块配置到 115200 或 460800 */
 #endif
 #ifndef GRAY_UART_STALE_TIMEOUT_MS
-#define GRAY_UART_STALE_TIMEOUT_MS 20U /* 超过此时间无新字节则判定通信超时 */
+#define GRAY_UART_STALE_TIMEOUT_MS 100U /* 超过此时间无完整新帧则判定通信超时 */
 #endif
 #endif
 #define MOTOR_DIRECTION_PORT GPIOB
@@ -40,10 +40,10 @@
 #define MOTOR_RIGHT_IN2 GPIO_PIN_15
 #define MOTOR_STBY_PORT GPIOB
 #define MOTOR_STBY_PIN GPIO_PIN_5
-/* 2026-11-09 按用户要求两轮电机极性同时反转：左 +1（IN1 高）、右 -1（IN1 低），
- * 原左低/右高作废。编码器符号随轮向同步翻转，保持“正目标→正反馈”。 */
-#define MOTOR_LEFT_FORWARD_IN1_HIGH 1
-#define MOTOR_RIGHT_FORWARD_IN1_HIGH 0
+/* 2026-11-28 按实车两轮反转现象同步翻转电机极性：左（IN1 低）、右（IN1 高）。
+ * 编码器符号（motion_config.h）随轮向同步翻转，保持“车头前进 → 正目标 → 正反馈”。 */
+#define MOTOR_LEFT_FORWARD_IN1_HIGH 0
+#define MOTOR_RIGHT_FORWARD_IN1_HIGH 1
 #define MOTOR_PWM_PORT GPIOA
 #define MOTOR_PWM_PINS (GPIO_PIN_6 | GPIO_PIN_7)
 #define MOTOR_LEFT_CHANNEL TIM_CHANNEL_1
@@ -55,7 +55,10 @@
 #define START_STOP_PIN GPIO_PIN_10
 /* PB10 button to GND; internal pull-up. SWD PA13/PA14 remains enabled. */
 
-/* Hall quadrature inputs, default TIM1_CH1/2 and TIM4_CH1/2 in TI12 x4 mode. */
+/* Encoder inputs:
+ * - Default PULSE+DIR mode: PA8/PB6 = Pulse A (TIM1/TIM4 TI1 external clock),
+ *   PA9/PB7 = DIR level (GPIO input).
+ * - Optional quadrature mode: PA8/PA9 (TIM1_CH1/2), PB6/PB7 (TIM4_CH1/2). */
 #define ENCODER_LEFT_PORT GPIOA
 #define ENCODER_LEFT_A_PIN GPIO_PIN_8
 #define ENCODER_LEFT_B_PIN GPIO_PIN_9
@@ -97,20 +100,15 @@
 #define IMU_I2C_SCL_PIN GPIO_PIN_8
 #define IMU_I2C_SDA_PIN GPIO_PIN_9
 
-/* 负压无刷风扇电调（1103 8500KV + 微型无刷电调）：使用尚未占用的 PA15 (TIM2_CH1) 输出 PWM。
- * 启用 PA15 前须配置 __HAL_AFIO_REMAP_SWJ_NOJTAG()（保留 SWD PA13/PA14）
- * 及 __HAL_AFIO_REMAP_TIM2_PARTIAL_1()（TIM2_CH1=PA15，不触碰 PB10 按键输入）。
- * 硬件 PA15 外接 10 kΩ 下拉电阻（R5），上电复位期间保持低电平防止电调误解锁。 */
-#ifndef ESC_ENABLED
-#define ESC_ENABLED 1
-#endif
-#if ESC_ENABLED != 0 && ESC_ENABLED != 1
-#error "ESC_ENABLED must be 0 or 1"
-#endif
+/* 负压无刷风扇电调（1103 8500KV + 微型无刷电调）：使用尚未占用的 PB11 (TIM2_CH4) 输出 PWM。
+ * 启用开关 ESC_ENABLED 在 include/motion_config.h 中配置（当前默认 1，上电即输出 1000 us 解锁）。
+ * 启用 PB11 须配置 __HAL_AFIO_REMAP_TIM2_PARTIAL_2()（将 TIM2_CH3/CH4 映射到 PB10/PB11；
+ * 仅启用 CH4 复用输出，PB10 仍为普通 GPIO_MODE_INPUT 按键输入，不冲突且无需动 JTAG/SWD）。
+ * 硬件 PB11 建议外接 10 kΩ 下拉电阻到 GND，上电复位期间保持低电平防止电调误解锁。 */
 #define ESC_PWM_TIMER TIM2
-#define ESC_PWM_PORT GPIOA
-#define ESC_PWM_PIN GPIO_PIN_15
-#define ESC_PWM_CHANNEL TIM_CHANNEL_1
+#define ESC_PWM_PORT GPIOB
+#define ESC_PWM_PIN GPIO_PIN_11
+#define ESC_PWM_CHANNEL TIM_CHANNEL_4
 /* 50 Hz 兼容全部传统电调；若所用微电调支持 400 Hz PWM，可改为 400U 获得 8x 动态负压响应。 */
 #ifndef ESC_PWM_HZ
 #define ESC_PWM_HZ 50U

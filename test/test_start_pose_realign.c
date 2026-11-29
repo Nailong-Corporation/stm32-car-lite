@@ -68,8 +68,8 @@ static void run_case(float boot_yaw)
     const int counts_per_cycle = (int)lroundf(0.25f / per_count);
     int32_t left_raw = 0, right_raw = 0;
     for (unsigned i = 11; i <= 31; ++i) {
-        left_raw -= counts_per_cycle;   /* ENCODER_LEFT_SIGN = -1：前进时计数递减 */
-        right_raw += counts_per_cycle;
+        left_raw += ENCODER_LEFT_SIGN * counts_per_cycle;
+        right_raw += ENCODER_RIGHT_SIGN * counts_per_cycle;
         line_follow_update_heading(&f, center_line(),
                                    (EncoderCounts){(uint16_t)left_raw, (uint16_t)right_raw},
                                    i * CONTROL_PERIOD_MS, .005f, false,
@@ -105,8 +105,8 @@ static void run_zero_length_case(void)
     const int counts_per_cycle = (int)lroundf(0.25f / per_count);
     int32_t left_raw = 0, right_raw = 0;
     for (unsigned i = 11; i <= 31; ++i) {
-        left_raw -= counts_per_cycle;
-        right_raw += counts_per_cycle;
+        left_raw += ENCODER_LEFT_SIGN * counts_per_cycle;
+        right_raw += ENCODER_RIGHT_SIGN * counts_per_cycle;
         line_follow_update_heading(&f, center_line(),
                                    (EncoderCounts){(uint16_t)left_raw, (uint16_t)right_raw},
                                    i * CONTROL_PERIOD_MS, .005f, false, true, 0.0f);

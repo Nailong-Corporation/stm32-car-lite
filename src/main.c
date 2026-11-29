@@ -8,6 +8,7 @@
 #include "motor.h"
 #include "motion_config.h"
 #include "mpu6050.h"
+#include "start_delay.h"
 #include "status_led.h"
 #include "timing_guard.h"
 #include <math.h>
@@ -151,6 +152,8 @@ void Error_Handler(void)
     g_diagnostics.left_command = g_diagnostics.right_command = 0.0f;
     g_diagnostics.esc_throttle = 0.0f;
     g_diagnostics.esc_precharging = false;
+    g_diagnostics.start_delay_active = false;
+    g_diagnostics.start_delay_remaining_ms = 0U;
     __disable_irq();
     for (;;) { /* Watchdog resets if it has already been enabled. */ }
 }
@@ -212,6 +215,8 @@ int main(void)
                           CONTROL_MAX_INTERVAL_MS, BOARD_SYSCLK_HZ);
     bool start_pending = false;
     bool esc_precharge_armed = false;
+    StartDelay start_delay;
+    start_delay_init(&start_delay);
     g_diagnostics.gray_bus_mode = (uint8_t)GRAY_BUS_MODE;
     g_diagnostics.esc_enabled = ESC_ENABLED != 0;
     (void)button_press(init_ms);
@@ -221,26 +226,30 @@ int main(void)
         if (pressed) ++g_diagnostics.button_press_count;
         uint32_t request = g_control_request;
         g_control_request = 0;
+        bool idle_or_stopped = follow.state == LINE_IDLE || follow.state == LINE_STOPPED;
         if (pressed && request != 2U)
-            request = ((follow.state == LINE_IDLE || follow.state == LINE_STOPPED) && !esc_precharge_armed) ? 1U : 2U;
+            request = (idle_or_stopped && !start_delay.armed && !esc_precharge_armed) ? 1U : 2U;
         if (request == 2U) {
             line_follow_stop(&follow, LINE_STOP_REQUEST);
             motor_stop();
             esc_stop();
             esc_ramp_stop(&esc_ramp);
+            start_delay_cancel(&start_delay);
             start_pending = false;
             esc_precharge_armed = false;
         } else if (request == 1U) {
+            if (idle_or_stopped && !esc_precharge_armed) {
+                if (start_delay_arm(&start_delay, now_ms, START_DELAY_MS)) {
 #if ESC_ENABLED
-            if ((follow.state == LINE_IDLE || follow.state == LINE_STOPPED) &&
-                ESC_PRECHARGE_TIME_S > 0.0f && !esc_precharge_armed) {
-                esc_precharge_armed = true;
-            } else {
+                    if (ESC_PRECHARGE_TIME_S > 0.0f) esc_precharge_armed = true;
+                    else start_pending = true;
+#else
+                    start_pending = true;
+#endif
+                }
+            } else if (!idle_or_stopped) {
                 start_pending = true;
             }
-#else
-            start_pending = true;
-#endif
         }
 
         /* 本轮控制工作开始时刻（CPU 周期，精确到 1/64 us），同时用于 dt 与耗时测量。 */
@@ -249,6 +258,14 @@ int main(void)
         float dt_s = 0.0f;
         if (control_schedule_step(&schedule, now_ms, work_start_cycles,
                                   cycle_counter_ready, &interval, &dt_s)) {
+            if (start_delay_update(&start_delay, now_ms)) {
+#if ESC_ENABLED
+                if (ESC_PRECHARGE_TIME_S > 0.0f) esc_precharge_armed = true;
+                else start_pending = true;
+#else
+                start_pending = true;
+#endif
+            }
             if (esc_precharge_armed) {
                 float pre_t = esc_ramp_update(&esc_ramp, true, ESC_CRUISE_THROTTLE,
                     ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, ESC_SLEW_PER_S, dt_s);
@@ -344,9 +361,10 @@ int main(void)
             g_diagnostics.pitch_monitor_available = MPU6050_ENABLED && MPU6050_PITCH_STOP_ENABLED &&
                 imu_valid && follow.heading_source == HEADING_IMU;
 #if MPU6050_ENABLED && MPU6050_PITCH_STOP_ENABLED
-            /* Tilt is a latched safety stop even in IDLE or precharge. */
+            /* Tilt is a latched safety stop even in IDLE, start delay, or precharge. */
             if (imu.pitch_guard.tripped) {
                 line_follow_stop(&follow, LINE_STOP_TILT);
+                start_delay_cancel(&start_delay);
                 esc_precharge_armed = false;
                 esc_stop();
                 esc_ramp_stop(&esc_ramp);
@@ -377,6 +395,8 @@ int main(void)
 #endif
             g_diagnostics.esc_precharging = esc_precharge_armed;
             g_diagnostics.esc_throttle = esc_ramp.throttle;
+            g_diagnostics.start_delay_active = start_delay.armed;
+            g_diagnostics.start_delay_remaining_ms = start_delay_remaining_ms(&start_delay, now_ms);
             uint32_t duration_us = cycle_counter_ready
                 ? cycle_microseconds(work_start_cycles)
                 : (uint32_t)(HAL_GetTick() - now_ms) * 1000U;
