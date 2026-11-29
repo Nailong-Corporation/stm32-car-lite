@@ -6,6 +6,43 @@
 
 ---
 
+## 2026-11-29
+
+### 放行 MPU-65xx 家族 WHO_AM_I，修复陀螺仪初始化永久失败
+- 根因（实车只读 DAP 读回，未烧录前先诊断）：
+  - 本车 MPU 模块 `WHO_AM_I = 0x74`（MPU-6515），而 `mpu6050_init_once()` 的探测循环写死 `who == 0x68U`，
+    读到正确 ID 反而判定“未找到”，`init_failure_stage = 2`、`ready = 0`，PC13 持续闪烁，航向永久降级编码器。
+  - 该失败被诊断字段自身掩盖：`uint8_t who = 0;` 每个地址重新初始化，0x68 读到 0x74 被拒后继续探 0x69
+    （该地址本就无器件），于是 `last_who_am_i` 被写成 0、`last_i2c_error` 被写成 `HAL_I2C_ERROR_AF`，
+    现象看起来像“总线 NACK”，把真正原因藏起来了。
+- 改动：
+  - [`src/mpu6050.c`](src/mpu6050.c)：新增 `who_am_i_supported()`，放行 MPU6050(`0x68`)/MPU6500(`0x70`)/
+    MPU9250(`0x71`)/MPU9255(`0x73`)/MPU6515(`0x74`)；这些器件寄存器映射与量程编码与 MPU6050 一致
+    （`±2000 °/s` = `0x18U`、16.4 LSB/(°/s)；`±2 g` = `0x00U`、16384 LSB/g），换算无需改动，未知 ID 仍然拒绝。
+  - [`src/mpu6050.c`](src/mpu6050.c)：新增 `MPU6050_BUS_SCAN`（默认 `0`）与 `g_imu_scan` 位翻转 I2C 扫描，
+    排障时置 1 可扫 `0x08~0x77`，并在 `33 / 100 / 400 kHz` 三档复核 ACK 与 `WHO_AM_I`。不参与控制路径。
+  - [`include/motion_config.h`](include/motion_config.h)：新增 `MPU6050_I2C_CLOCK_HZ`（默认 `400000U`，可 `-D` 覆盖），
+    替换 `src/mpu6050.c` 中写死的 400 kHz；同文件 `MPU6050_POWER_SETTLE_MS` 恢复 `100U`。
+- 验证：
+  - 交叉构建 `pio run`（`genericSTM32F103C8`，`-DESC_ENABLED=1`）SUCCESS，源码零警告，
+    Flash `29376 B (44.8%)` / RAM `7132 B (34.8%)`。
+  - 实车只读 DAP 复核（pyOCD / OpenOCD，halt → 读 → resume → detach，未复位、未改 RAM）：
+    `init_failure_stage = 0`、`ready = 1`、`init_attempts = 1`、`last_i2c_status = HAL_OK`、
+    `last_who_am_i = 0x74`、`address_7bit = 0x68`、零偏 `27 LSB`、中心跨度 `4 LSB`、
+    `heading_source = HEADING_IMU`、`imu_sample_state = OK`（`2657/2657` 帧，`stale/fault/retry = 0`）、
+    `task_duration_us = 1000`（预算 `2000`，峰值 `1048`，无计时故障）。
+  - 位翻转扫描实测 `0x68` 在 `33 / 100 / 400 kHz` 三档均 ACK 且 `WHO_AM_I = 0x74`，总线健康，故保留 `400 kHz`
+    （运行期 15 字节 burst 约 `0.34 ms`；若降到 `100 kHz` 会涨到约 `1.35 ms`，挤占 `2 ms` 控制周期）。
+  - **未运行 `sh test/run_host_tests.sh`**：本次排障机为 Windows，无 host gcc / bash，只在 Mac 侧执行。
+  - **未改动 `platformio.ini`**。
+- 遗留（未在本次修改）：
+  - [`include/motion_config.h`](include/motion_config.h) 的 `ESC_ENABLED` 默认仍是 `0`，与 2026-11-28 条目
+    “默认设为 `1`”不一致；实车必须 `-DESC_ENABLED=1` 编（或改默认值），否则负压风扇不输出 PWM，电调不响。
+  - 实车电调仍不响：DAP 实测 PB11 空载 `5.0%` 占空比（`50 Hz / 1000 µs`）正常，接上电调信号线后被拉至 `0 V`，
+    疑为电调未上电（输入 ESD 钳位）或信号线/插头对地短路，属硬件待查，与固件无关。
+
+---
+
 ## 2026-11-28
 
 ### 开启丢线保护并新增按下 START 后 5 秒延时启动机制

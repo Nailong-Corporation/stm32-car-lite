@@ -45,7 +45,13 @@
 
 /* AD0 接 GND 时 7-bit 地址 0x68；若 AD0 接 3.3 V 则改为 0x69。 */
 #define MPU6050_ADDRESS_7BIT           0x68U
-#define MPU6050_POWER_SETTLE_MS         100U /* 模块电源启动后再探测，电机保持待机。 */
+/* 2026-11-29：现场已用位翻转扫描验证 PB8/PB9 总线在 400 kHz 下可正常 ACK，
+ * 保持原始 400 kHz（15 字节运行期 burst 约 0.34 ms，占 2 ms 控制周期的一小部分）。
+ * 若以后换长线/弱上拉模块导致 NACK，可临时降到 100000U 排障。 */
+#ifndef MPU6050_I2C_CLOCK_HZ
+#define MPU6050_I2C_CLOCK_HZ         400000U
+#endif
+#define MPU6050_POWER_SETTLE_MS         300U /* 模块电源启动后再探测，电机保持待机。 */
 #define MPU6050_PROBE_ATTEMPTS            5U
 #define MPU6050_PROBE_RETRY_MS           20U
 #define MPU6050_INIT_ATTEMPTS             3U /* 通信/配置异常后复位 I2C 并完整重试。 */

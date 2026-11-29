@@ -144,6 +144,183 @@ static Mpu6050Sample record_sample(Mpu6050 *imu, Mpu6050Sample result)
     }
     return result;
 }
+/* 2026-11-29 现场实测：本车芯片 WHO_AM_I 回 0x74（MPU-6515），不是 0x68。
+ * 65xx 家族与 MPU6050 的寄存器映射和量程编码完全一致（SMPLRT_DIV/CONFIG/
+ * GYRO_CONFIG/ACCEL_CONFIG/数据寄存器），±2000 dps = 0x18 且 16.4 LSB/(°/s)、
+ * ±2 g = 0x00 且 16384 LSB/g，所以放行这些 ID 不需要改任何换算；
+ * 未知 ID 仍然拒绝，避免拿错误的量程去做积分。 */
+static bool who_am_i_supported(uint8_t who)
+{
+    return who == 0x68U || /* MPU6050 */
+           who == 0x70U || /* MPU6500 */
+           who == 0x71U || /* MPU9250 */
+           who == 0x73U || /* MPU9255 */
+           who == 0x74U;   /* MPU6515 —— 本车实测值 */
+}
+#endif
+
+/* ================= 临时现场诊断：软件位翻转 I2C 总线扫描 =================
+ * 目的：完全绕开 HAL 与外设，用最慢最鲁棒的方式确认 PB8/PB9 上到底有没有
+ * 器件应答。结果写入全局 g_imu_scan（非 static，可用 SWD 按符号地址只读），
+ * 不参与任何控制逻辑。
+ * 排障结论确认后：把 MPU6050_BUS_SCAN 置 0，或整段删除。
+ *
+ * g_imu_scan 字段：
+ *   bitmap[16]   bit N 置位 = 7-bit 地址 N 回了 ACK
+ *   ack_count    本次扫到的 ACK 个数
+ *   ack_addr[]/ack_who[]  前 8 个 ACK 地址及其 0x75 回读（读失败为 0xFF）
+ *   scl_idle/sda_idle     空闲电平（1 = 3.3 V）
+ *   done         扫描已执行
+ */
+#ifndef MPU6050_BUS_SCAN
+#define MPU6050_BUS_SCAN 0 /* 2026-11-29 排障时置 1；现场已确认芯片为 WHO_AM_I=0x74 的 MPU-6515 */
+#endif
+#if MPU6050_ENABLED && MPU6050_BUS_SCAN
+typedef struct {
+    uint8_t bitmap[16];
+    uint8_t ack_count;
+    uint8_t ack_addr[8];
+    uint8_t ack_who[8];
+    uint8_t scl_idle, sda_idle;
+    uint8_t done;
+    /* 速度阶梯：同一颗 0x68 在不同位翻转速率下还能不能 ACK（0=fail, 1=ack）。 */
+    uint8_t ack68_33k, ack68_100k, ack68_400k;
+    uint8_t who68_100k, who68_400k;
+} ImuBusScan;
+
+ImuBusScan g_imu_scan;
+
+static uint32_t bb_loops = 80U; /* 半周期忙等次数：80≈33 kHz，25≈100 kHz，8≈400 kHz */
+static void bb_delay(void) { for (volatile uint32_t i = 0U; i < bb_loops; ++i) { } }
+static void bb_scl(uint8_t v) { HAL_GPIO_WritePin(IMU_I2C_PORT, IMU_I2C_SCL_PIN, v ? GPIO_PIN_SET : GPIO_PIN_RESET); }
+static void bb_sda(uint8_t v) { HAL_GPIO_WritePin(IMU_I2C_PORT, IMU_I2C_SDA_PIN, v ? GPIO_PIN_SET : GPIO_PIN_RESET); }
+static uint8_t bb_scl_read(void) { return HAL_GPIO_ReadPin(IMU_I2C_PORT, IMU_I2C_SCL_PIN) == GPIO_PIN_SET; }
+static uint8_t bb_sda_read(void) { return HAL_GPIO_ReadPin(IMU_I2C_PORT, IMU_I2C_SDA_PIN) == GPIO_PIN_SET; }
+
+static void bb_start(void)
+{
+    bb_sda(1); bb_scl(1); bb_delay();
+    bb_sda(0); bb_delay();
+    bb_scl(0); bb_delay();
+}
+static void bb_stop(void)
+{
+    bb_sda(0); bb_delay();
+    bb_scl(1); bb_delay();
+    bb_sda(1); bb_delay();
+}
+/* 返回 1 = 从机回了 ACK。 */
+static uint8_t bb_write(uint8_t byte)
+{
+    for (int i = 7; i >= 0; --i) {
+        bb_sda((byte >> i) & 1U); bb_delay();
+        bb_scl(1); bb_delay();
+        bb_scl(0); bb_delay();
+    }
+    bb_sda(1); bb_delay();
+    bb_scl(1); bb_delay();
+    uint8_t ack = (uint8_t)!bb_sda_read();
+    bb_scl(0); bb_delay();
+    return ack;
+}
+static uint8_t bb_read(uint8_t ack)
+{
+    uint8_t value = 0U;
+    bb_sda(1);
+    for (int i = 7; i >= 0; --i) {
+        bb_delay(); bb_scl(1); bb_delay();
+        value = (uint8_t)((value << 1) | (bb_sda_read() ? 1U : 0U));
+        bb_scl(0); bb_delay();
+    }
+    bb_sda(ack ? 0U : 1U); bb_delay();
+    bb_scl(1); bb_delay();
+    bb_scl(0); bb_delay();
+    return value;
+}
+/* 最多 9 个时钟把可能被拉住的从机敲完，再补 STOP。 */
+static void bb_recover(void)
+{
+    bb_sda(1);
+    for (unsigned i = 0U; i < 9U && !bb_sda_read(); ++i) {
+        bb_scl(1); bb_delay();
+        bb_scl(0); bb_delay();
+    }
+    bb_stop();
+}
+
+/* 只探测一个地址能否 ACK，可选顺带回读 WHO_AM_I(0x75)。 */
+static uint8_t bb_probe(uint8_t addr, uint8_t *who)
+{
+    uint8_t ack;
+    bb_start();
+    ack = bb_write((uint8_t)(addr << 1));
+    if (ack && who != NULL) {
+        uint8_t value = 0xFFU;
+        if (bb_write(0x75U)) {
+            bb_start();
+            if (bb_write((uint8_t)((addr << 1) | 1U))) value = bb_read(0U);
+        }
+        *who = value;
+    }
+    bb_stop();
+    return ack;
+}
+
+static void mpu6050_bus_scan(void)
+{
+    memset(&g_imu_scan, 0, sizeof(g_imu_scan));
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+    __HAL_RCC_AFIO_CLK_ENABLE();
+    __HAL_RCC_I2C1_CLK_ENABLE();
+    I2C1->CR1 &= ~I2C_CR1_PE; /* 关掉外设，避免与位翻转抢引脚 */
+    GPIO_InitTypeDef gpio = {0};
+    gpio.Pin = IMU_I2C_SCL_PIN | IMU_I2C_SDA_PIN;
+    gpio.Mode = GPIO_MODE_OUTPUT_OD;
+    gpio.Pull = GPIO_NOPULL;
+    gpio.Speed = GPIO_SPEED_FREQ_HIGH;
+    HAL_GPIO_WritePin(IMU_I2C_PORT, gpio.Pin, GPIO_PIN_SET);
+    HAL_GPIO_Init(IMU_I2C_PORT, &gpio);
+    HAL_Delay(5U); /* 让上拉把两条线拉稳再判空闲电平 */
+    bb_recover();
+    g_imu_scan.scl_idle = bb_scl_read();
+    g_imu_scan.sda_idle = bb_sda_read();
+
+    for (uint8_t addr = 0x08U; addr <= 0x77U; ++addr) {
+        bb_start();
+        if (!bb_write((uint8_t)(addr << 1))) {
+            bb_stop();
+            continue;
+        }
+        uint8_t who = 0xFFU;
+        if (bb_write(0x75U)) { /* MPU6050 WHO_AM_I */
+            bb_start();
+            if (bb_write((uint8_t)((addr << 1) | 1U))) who = bb_read(0U);
+        }
+        bb_stop();
+        if (g_imu_scan.ack_count < 8U) {
+            g_imu_scan.ack_addr[g_imu_scan.ack_count] = addr;
+            g_imu_scan.ack_who[g_imu_scan.ack_count] = who;
+        }
+        g_imu_scan.bitmap[addr >> 3] |= (uint8_t)(1U << (addr & 7U));
+        ++g_imu_scan.ack_count;
+    }
+    /* 速度阶梯：0x68 在 ~33 kHz / ~100 kHz / ~400 kHz 下逐级试探，
+     * 判断“谈不通”到底是总线上升沿余量不足，还是 F1 的 I2C 外设本身的问题。 */
+    g_imu_scan.ack68_33k = (g_imu_scan.bitmap[0x68U >> 3] & (1U << (0x68U & 7U))) ? 1U : 0U;
+    bb_loops = 25U;
+    g_imu_scan.ack68_100k = bb_probe(0x68U, &g_imu_scan.who68_100k);
+    bb_loops = 8U;
+    g_imu_scan.ack68_400k = bb_probe(0x68U, &g_imu_scan.who68_400k);
+    bb_loops = 80U;
+    g_imu_scan.done = 1U;
+
+    /* 释放总线并复位外设，交回正常初始化流程。 */
+    HAL_GPIO_WritePin(IMU_I2C_PORT, gpio.Pin, GPIO_PIN_SET);
+    gpio.Mode = GPIO_MODE_AF_OD;
+    HAL_GPIO_Init(IMU_I2C_PORT, &gpio);
+    __HAL_RCC_I2C1_FORCE_RESET();
+    __HAL_RCC_I2C1_RELEASE_RESET();
+}
 #endif
 
 static bool mpu6050_init_once(Mpu6050 *imu)
@@ -172,7 +349,7 @@ static bool mpu6050_init_once(Mpu6050 *imu)
     HAL_GPIO_Init(IMU_I2C_PORT, &gpio);
 
     imu->i2c.Instance = I2C1;
-    imu->i2c.Init.ClockSpeed = 400000U;
+    imu->i2c.Init.ClockSpeed = MPU6050_I2C_CLOCK_HZ;
     imu->i2c.Init.DutyCycle = I2C_DUTYCYCLE_2;
     imu->i2c.Init.OwnAddress1 = 0;
     imu->i2c.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
@@ -195,7 +372,7 @@ static bool mpu6050_init_once(Mpu6050 *imu)
             uint8_t who = 0;
             bool read_ok=read_reg(imu, MPU_REG_WHO_AM_I, &who, 1);
             imu->last_who_am_i=who;
-            if (read_ok && who == 0x68U) {
+            if (read_ok && who_am_i_supported(who)) {
                 found = true;
                 break;
             }
@@ -290,6 +467,10 @@ bool mpu6050_init(Mpu6050 *imu)
 #if !MPU6050_ENABLED
     return mpu6050_init_once(imu);
 #else
+#if MPU6050_BUS_SCAN
+    /* 临时诊断：先确认 PB8/PB9 上有没有器件，再走正常 HAL 初始化。 */
+    mpu6050_bus_scan();
+#endif
     uint32_t recoveries=0;
     for (uint32_t attempt = 1; attempt <= MPU6050_INIT_ATTEMPTS; ++attempt) {
         bool ok = mpu6050_init_once(imu);
