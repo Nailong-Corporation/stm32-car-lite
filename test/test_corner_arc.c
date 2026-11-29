@@ -126,8 +126,8 @@ static void test_no_turn_approach_when_arc_enabled(void)
 {
     for (int dir = 0; dir < 2; ++dir) {
         RouteStep steps[] = {
-            {1U, 50.0f, CUSTOM_TURN, 100, dir ? 90.0f : -90.0f, true, 60.0f, 0.0f, 9.0f},
-            {1U, 50.0f, STOP,        100, 0.0f, false, 60.0f, 0.0f, 0.0f},
+            { 60.0f, 1U, CUSTOM_TURN, 100, 50.0f, dir ? 90.0f : -90.0f, true, 9.0f },
+            { 60.0f, 1U, STOP, 100, 50.0f, 0.0f, false, 0.0f },
         };
         RoutePlanner p;
         route_init(&p, steps, 2U, NULL, NULL);
@@ -168,8 +168,8 @@ static void test_no_turn_approach_when_arc_enabled(void)
 static void test_braking_coast_preserves_confirm_anchor(void)
 {
     RouteStep steps[] = {
-        {1U, 50.0f, RIGHT, 100, 0.0f, true,  105.0f, 0.0f, 9.0f},
-        {1U, 50.0f, STOP,  100, 0.0f, false,  60.0f, 0.0f, 0.0f},
+        { 105.0f, 1U, RIGHT, 100, 50.0f, 0.0f, true, 9.0f },
+        { 60.0f, 1U, STOP, 100, 50.0f, 0.0f, false, 0.0f },
     };
     RoutePlanner p;
     route_init(&p, steps, 2U, NULL, NULL);
@@ -236,8 +236,8 @@ static void test_braking_coast_preserves_confirm_anchor(void)
 static void test_post_turn_stability_before_fast_accel(void)
 {
     RouteStep steps[] = {
-        {1U, 50.0f, CUSTOM_TURN, 160, 90.0f, true, 105.0f, 0.0f, 9.0f},
-        {1U, 50.0f, STOP,        160,  0.0f, false, 140.0f, 0.0f, 0.0f},
+        { 105.0f, 1U, CUSTOM_TURN, 160, 50.0f, 90.0f, true, 9.0f },
+        { 140.0f, 1U, STOP, 160, 50.0f, 0.0f, false, 0.0f },
     };
     OdometryCalibration cal = {
         LEFT_WHEEL_DIAMETER_CM, RIGHT_WHEEL_DIAMETER_CM,
@@ -365,8 +365,8 @@ static void test_post_turn_stability_before_fast_accel(void)
 static void test_skewed_entry_must_not_exit_early(void)
 {
     const RouteStep steps[] = {
-        {1U, 50.0f, CUSTOM_TURN, 160, -90.0f, true,  125.0f, 0.0f, 9.0f},
-        {1U, 50.0f, STOP,        160,   0.0f, false, 125.0f, 0.0f, 0.0f},
+        { 125.0f, 1U, CUSTOM_TURN, 160, 50.0f, -90.0f, true, 9.0f },
+        { 125.0f, 1U, STOP, 160, 50.0f, 0.0f, false, 0.0f },
     };
     RoutePlanner p;
     route_init(&p, steps, 2U, NULL, NULL);
@@ -571,9 +571,9 @@ int main(void)
     /* 1) Scheme 1 Row 0 -> Row 1 (30 cm) -> Row 2 (135 cm STOP) verifying
      *    pre-brake, inner wheel > 0, gyro 90 deg completion, and extra_out origin. */
     const RouteStep s_r01[] = {
-        {1U, 50.0f, CUSTOM_TURN, 100, 90.0f, true, 105.0f, 0.0f, 9.0f},
-        {1U, 50.0f, CUSTOM_TURN, 100, 90.0f, true,  30.0f, 0.0f, 9.0f},
-        {1U, 50.0f, STOP,        100,  0.0f, false, 135.0f, 0.0f, 0.0f},
+        { 105.0f, 1U, CUSTOM_TURN, 100, 50.0f, 90.0f, true, 9.0f },
+        { 30.0f, 1U, CUSTOM_TURN, 100, 50.0f, 90.0f, true, 9.0f },
+        { 135.0f, 1U, STOP, 100, 50.0f, 0.0f, false, 0.0f },
     };
     const Seg seg_r01[] = {
         {0.0f, 110.0f, 0.0f, 0.0f},
@@ -589,8 +589,8 @@ int main(void)
 
     /* 2) Left -90 deg turn Row 5 (140 cm vs 150 cm physical) -> Row 6 (45 cm STOP). */
     const RouteStep s_left[] = {
-        {1U, 50.0f, CUSTOM_TURN, 100, -90.0f, true,  140.0f, 0.0f, 9.0f},
-        {1U, 50.0f, STOP,        100,   0.0f, false,  45.0f, 0.0f, 0.0f},
+        { 140.0f, 1U, CUSTOM_TURN, 100, 50.0f, -90.0f, true, 9.0f },
+        { 45.0f, 1U, STOP, 100, 50.0f, 0.0f, false, 0.0f },
     };
     const Seg seg_left[] = {
         {245.0f, 170.0f, 95.0f, 170.0f},
@@ -605,8 +605,8 @@ int main(void)
 
     /* 3) Fast 160 -> 64 cm/s rolling corner arc. */
     const RouteStep s_fast[] = {
-        {1U, 64.0f, CUSTOM_TURN, 160, 90.0f, true, 145.0f, 0.0f, 9.0f},
-        {1U, 64.0f, STOP,        160,  0.0f, false, 175.0f, 0.0f, 0.0f},
+        { 145.0f, 1U, CUSTOM_TURN, 160, 64.0f, 90.0f, true, 9.0f },
+        { 175.0f, 1U, STOP, 160, 64.0f, 0.0f, false, 0.0f },
     };
     const Seg seg_fast[] = {
         {0.0f, 150.0f, 0.0f, 0.0f},
@@ -620,8 +620,8 @@ int main(void)
 
     /* 4) Custom 60 deg rolling corner arc (completes at 60 deg by gyro, inner > 0). */
     const RouteStep s_c60[] = {
-        {1U, 50.0f, CUSTOM_TURN, 140, 60.0f, true, 145.0f, 0.0f, 9.0f},
-        {1U, 50.0f, STOP,        140,  0.0f, false, 145.0f, 0.0f, 0.0f},
+        { 145.0f, 1U, CUSTOM_TURN, 140, 50.0f, 60.0f, true, 9.0f },
+        { 145.0f, 1U, STOP, 140, 50.0f, 0.0f, false, 0.0f },
     };
     const Seg seg_c60[] = {
         {0.0f, 150.0f, 0.0f, 0.0f},

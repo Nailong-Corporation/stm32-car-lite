@@ -101,3 +101,48 @@ GrayObservation gray_sensor_update(GraySensor *sensor, uint8_t raw_mask,
     result.seam_mask=(uint8_t)(prefilter & (uint8_t)~filtered);
     return result;
 }
+
+bool gray_select_fork_position(uint8_t line_mask, int side, float *position_out)
+{
+    if (line_mask == 0U || side == 0 || !position_out) return false;
+    unsigned starts[4] = {0}, ends[4] = {0}, widths[4] = {0};
+    float positions[4] = {0};
+    unsigned region_count = 0U;
+    bool in_region = false;
+    for (unsigned i = 0U; i < 8U; ++i) {
+        if ((line_mask & (1U << i)) == 0U) {
+            in_region = false;
+            continue;
+        }
+        if (!in_region) {
+            starts[region_count] = i;
+            ++region_count;
+            in_region = true;
+        }
+        unsigned r = region_count - 1U;
+        ends[r] = i;
+        ++widths[r];
+        positions[r] += weights[i];
+    }
+    if (region_count == 0U) return false;
+    for (unsigned r = 0U; r < region_count; ++r) {
+        positions[r] /= (float)widths[r];
+    }
+    if (region_count >= 2U) {
+        *position_out = (side < 0) ? positions[0] : positions[region_count - 1U];
+        return true;
+    }
+    if (widths[0] <= 2U) {
+        *position_out = positions[0];
+        return true;
+    }
+    /* 单区域加宽（>=3 路，分叉交汇过渡区）：取目标侧最外 2 路质心，提前将车头导入分支。 */
+    if (side < 0) {
+        unsigned b = starts[0];
+        *position_out = 0.5f * (weights[b] + weights[b + 1U]);
+    } else {
+        unsigned b = ends[0];
+        *position_out = 0.5f * (weights[b - 1U] + weights[b]);
+    }
+    return true;
+}

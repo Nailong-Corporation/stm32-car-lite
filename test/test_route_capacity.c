@@ -17,8 +17,8 @@ static RouteStep steps[65];
 static void fill(size_t rows)
 {
     for(size_t i=0;i+1<rows;++i)
-        steps[i]=(RouteStep){1,20.0f,CUSTOM_TURN,60,90.0f,false,300.0f,0.0f};
-    steps[rows-1]=(RouteStep){1,20.0f,STOP,60,0.0f,false,100.0f,0.0f};
+        steps[i]=(RouteStep){ 300.0f, 1, CUSTOM_TURN, 60, 20.0f, 90.0f, false, 0.0f };
+    steps[rows-1]=(RouteStep){ 100.0f, 1, STOP, 60, 20.0f, 0.0f, false, 0.0f };
 }
 static bool pose_nav_alive(size_t rows)
 {

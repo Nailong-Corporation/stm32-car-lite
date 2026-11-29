@@ -139,12 +139,13 @@
 #endif
 
 /* ==================== 无刷负压风扇启用开关与动态协同油门 ====================
- * 0：未接负压风扇（关闭 PB11/TIM2_CH4 PWM 输出，跳过 START 后 0.25 s 预增压直接起步）；
+ * 0：关闭负压风扇动态油门（PB11/TIM2_CH4 仍持续输出 1000 us 零油门脉宽让已接电调解锁静音，
+ *    强制锁定停转并跳过 START 后 0.25 s 预增压直接起步）；
  * 1：启用无刷负压风扇动态协同控制（可通过 -DESC_ENABLED=1 编译参数覆盖）。
  * 待机/停车/IMU 校准恒为 0；START 后先按 ESC_PRECHARGE_THROTTLE 预建立负压再放车轮起步；
  * 行驶中随直道 / 弯前重刹 / 圆弧过弯动态调节负压，兼顾抓地力与电池压降。 */
 #ifndef ESC_ENABLED
-#define ESC_ENABLED                   1
+#define ESC_ENABLED                   0
 #endif
 #if ESC_ENABLED != 0 && ESC_ENABLED != 1
 #error "ESC_ENABLED must be 0 or 1"
@@ -296,7 +297,7 @@
  * 仅编码器模式使用；误差为目标速度减实测速度，单位 cm/s，最终输出为 PWM 指令。
  * 左右轮分别保存 PID 历史，前馈与 PID 相加后按 0～MOTOR_PWM_LIMIT 做抗饱和限幅。
  */
-#define SPEED_KP                     1.2f  /* 速度比例系数。 */
+#define SPEED_KP                     1.8f  /* 速度比例系数。 */
 #define SPEED_KI                     8.0f  /* 速度积分系数，实际积分使用 dt。 */
 #define SPEED_KD                     0.0f  /* 速度微分系数初值，当前为 0。 */
 #define SPEED_INTEGRAL_LIMIT         10.0f /* 速度误差积分的绝对值上限，积分单位为 cm。 */
@@ -324,13 +325,13 @@
  * 内环（1 kHz 陀螺仪角速度环）输出左右轮目标半差（cm/s），正修正使左快右慢（右转）。
  */
 #ifndef OUTER_KP1_RAD_S
-#define OUTER_KP1_RAD_S               0.055f  /* 线性项：小偏差直道低增益，丝滑不画龙 */
+#define OUTER_KP1_RAD_S               0.040f  /* 线性项：小偏差直道低增益，丝滑不画龙 */
 #endif
 #ifndef OUTER_KP2_RAD_S
-#define OUTER_KP2_RAD_S               0.055f  /* 二次项：大偏差平方级暴增拉回，急弯不丢线 */
+#define OUTER_KP2_RAD_S               0.032f  /* 二次项：大偏差平方级拉回，兼顾直道稳与急弯不丢线 */
 #endif
 #ifndef OUTER_KD_RAD_S
-#define OUTER_KD_RAD_S                0.0008f /* 外环角速度参考微分阻尼 */
+#define OUTER_KD_RAD_S                0.0014f /* 外环温和微分阻尼（防 ±1 离散灰度抖动放大，主阻尼由内环角速度承担） */
 #endif
 #ifndef OUTER_DERIVATIVE_TAU_S
 #define OUTER_DERIVATIVE_TAU_S        0.012f
@@ -388,7 +389,7 @@
 #define YAW_RATE_PID_DERIVATIVE_TAU_S 0.004f
 #endif
 #ifndef ENCODER_YAW_DAMPING_CM_S_PER_RAD_S
-#define ENCODER_YAW_DAMPING_CM_S_PER_RAD_S 1.5f
+#define ENCODER_YAW_DAMPING_CM_S_PER_RAD_S 4.0f
 #endif
 
 #define POSITION_CURVE_SLOWDOWN       0.0f    /* 最大位置偏差时，相对路段基础速度的降速比例。 */
@@ -466,7 +467,11 @@
 #define TARGET_RISE_CM_S2           1000.0f
 #endif
 #ifndef LINE_FOLLOW_SPEED_CM_S
-#define LINE_FOLLOW_SPEED_CM_S        120.0f /* 编码器纯巡线基础速度（无路径表）；路径模式改用表中 cruise_speed。 */
+#if ESC_ENABLED
+#define LINE_FOLLOW_SPEED_CM_S        120.0f /* 有负压：编码器纯巡线基础速度（无路径表）；路径模式改用表中 cruise_speed。 */
+#else
+#define LINE_FOLLOW_SPEED_CM_S         60.0f /* 无负压：保守巡线基础速度，降低无吸附下的画龙与甩出风险。 */
+#endif
 #endif
 
 /* ==================== 八、丢线、全白/全黑/斑马线干扰与 20ms 历史航向保持 ====================
@@ -474,17 +479,27 @@
  * 送入角速度内环保持笔直冲过干扰区；仅当采样明确返回可靠单线后再切回外环。
  */
 #ifndef HOLD_SPEED_CM_S
+#if ESC_ENABLED
 #define HOLD_SPEED_CM_S              100.0f  /* 完全丢线(0x00)保持的基础速度上限，单位 cm/s。 */
+#else
+#define HOLD_SPEED_CM_S               45.0f  /* 无负压丢线保持速度上限，单位 cm/s。 */
+#endif
 #endif
 #ifndef AMBIGUOUS_SPEED_CM_S
+#if ESC_ENABLED
 #define AMBIGUOUS_SPEED_CM_S         120.0f  /* 全黑/斑马线多区域保持的基础速度上限，单位 cm/s。 */
+#else
+#define AMBIGUOUS_SPEED_CM_S          60.0f  /* 无负压歧义保持速度上限，单位 cm/s。 */
+#endif
 #endif
 #define HEADING_HOLD_LOOKBACK_MS     20U     /* 锁定进入干扰前 20 ms 的历史航向角，避开边沿畸变 */
 #define HEADING_HOLD_KP_RAD_S_PER_RAD 4.5f   /* 航向保持外环比例：航向误差 -> 期望角速度 (rad/s) */
 #define HEADING_HOLD_MAX_YAW_RATE_RAD_S 6.0f
 #define HEADING_KP_CM_S_PER_RAD       12.0f  /* 兼容动作/直行保持增益 (cm/s)/rad。 */
 #define INTERFERENCE_TIMEOUT_MS     400U   /* 两模式共用：最后稳定观测起的异常总时限，单位 ms。 */
-#define INTERFERENCE_MAX_DISTANCE_CM 8.0f  /* 仅编码器模式：进入异常后允许的里程偏移上限，单位 cm。 */
+#ifndef INTERFERENCE_MAX_DISTANCE_CM
+#define INTERFERENCE_MAX_DISTANCE_CM 15.0f /* 仅编码器模式：进入异常后允许的里程偏移上限，单位 cm。 */
+#endif
 
 /* ==================== 九、方向无关路口候选与动作 ====================
  * 近期中心历史 + 任意侧分支，连续帧/位移联合确认。失线与单帧骤变不触发。
@@ -644,9 +659,15 @@
 #define JUNCTION_ENTRY_BRAKE_MAX_CM 24.0f     /* 入口滑行降速距离。 */
 #define JUNCTION_COUNT_CLEAR_MS 50U
 #define JUNCTION_COUNT_CLEAR_CM 2.0f /* 离口重新武装距离：防同一路口尾缘重复计数；路口间距须大于此值。 */
-#define JUNCTION_STRAIGHT_EXIT_MAX_WIDTH 3U /* 直行过图形的出口：居中且至多3路，侧边/宽图形不解锁。 */
+#define JUNCTION_STRAIGHT_EXIT_MAX_WIDTH 3U /* 直行/分叉出口：窄线居中且至多3路，侧边/宽图形不解锁。 */
 #define JUNCTION_ADJACENT_EXIT_MS 20U /* 已确认转弯出口后，短中心走廊与新分离分支联合交接。 */
 #define JUNCTION_ADJACENT_EXIT_CM 0.30f
+#ifndef FORK_PASS_MIN_CM
+#define FORK_PASS_MIN_CM 4.0f /* 分叉选边高速巡线：至少走过交汇点 4 cm 后再判单线离口。 */
+#endif
+#ifndef FORK_PASS_MAX_CM
+#define FORK_PASS_MAX_CM 45.0f /* 分叉选边最大弧长界限，超限转有界恢复。 */
+#endif
 
 /* ==================== HEXAGON: generic INS circular-arc roundabout bounds ====================
  * Signed angle is net unwrapped yaw since action entry.

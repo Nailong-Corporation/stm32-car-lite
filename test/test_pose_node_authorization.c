@@ -35,8 +35,8 @@ static void clear_node(RoutePlanner *p)
 static void no_blind_turn(bool arc,float angle,uint8_t mask)
 {
     /* Exact user row, including short_link_cm=0; only angle/arc vary. */
-    RouteStep s[]={{2,20,CUSTOM_TURN,50,angle,arc,50,0},
-                   {3,20,STOP,50,90,false,40,0}};
+    RouteStep s[]={{ 50, 2, CUSTOM_TURN, 50, 20, angle, arc, 0.0f },
+                   { 40, 3, STOP, 50, 20, 90, false, 0.0f }};
     RoutePlanner p;setup(&p,s);
     for(unsigned i=0;i<1000;++i) {
         distance+=.25f;now+=5;
@@ -52,8 +52,8 @@ static void no_blind_turn(bool arc,float angle,uint8_t mask)
 }
 static void distance_then_node(Action action,bool arc)
 {
-    RouteStep s[]={{1,20,action,50,90,arc,50,0},
-                   {3,20,STOP,50,0,false,40,0}};
+    RouteStep s[]={{ 50, 1, action, 50, 20, 90, arc, 0.0f },
+                   { 40, 3, STOP, 50, 20, 0, false, 0.0f }};
     if(action==STOP) {s[0]=s[1];s[0].segment_length_cm=50;}
     RoutePlanner p;setup(&p,s);
     /* 2026-11-10：门禁按探头里程计，翻转点在 segment_length - ROUTE_GATE_LOOKAHEAD_CM。
@@ -79,8 +79,8 @@ static void distance_then_node(Action action,bool arc)
 }
 static void zero_distance_uses_count(void)
 {
-    RouteStep s[]={{2,20,CUSTOM_TURN,50,90,false,0,0},
-                   {3,20,STOP,50,0,false,40,0}};
+    RouteStep s[]={{ 0, 2, CUSTOM_TURN, 50, 20, 90, false, 0.0f },
+                   { 40, 3, STOP, 50, 20, 0, false, 0.0f }};
     RoutePlanner p;setup(&p,s);
     node(&p);CHECK(p.state==ROUTE_CLEARING && p.passing_junction);
     clear_node(&p);node(&p);
@@ -91,8 +91,8 @@ static void full_bar_without_center_history(void)
     /* 2026-11-13（方案 1 实车）：环岛出口后车体略偏，接近段只有偏边窄线，
      * |position|<=2 的中心记忆始终没建立；段末整排横杠必须仍能授权本行动作，
      * 否则会像现场一样直行出赛道（rejection=HISTORY）。 */
-    RouteStep s[]={{1,20,CUSTOM_TURN,50,-90,false,50,0,9},
-                   {1,20,STOP,50,0,false,40,0}};
+    RouteStep s[]={{ 50, 1, CUSTOM_TURN, 50, 20, -90, false, 9 },
+                   { 40, 1, STOP, 50, 20, 0, false, 0.0f }};
     RoutePlanner p;setup(&p,s);
     for(unsigned i=0;i<120;++i) feed(&p,0x06,.2f); /* 偏边窄线 position=-4 */
     CHECK(p.state==ROUTE_FOLLOW && p.junctions_seen==0);
@@ -103,8 +103,8 @@ static void full_bar_without_center_history(void)
 }
 static void entry_speed_gate(void)
 {
-    RouteStep s[]={{2,20,CUSTOM_TURN,50,90,false,50,0},
-                   {3,20,STOP,50,0,false,40,0}};
+    RouteStep s[]={{ 50, 2, CUSTOM_TURN, 50, 20, 90, false, 0.0f },
+                   { 40, 3, STOP, 50, 20, 0, false, 0.0f }};
     RoutePlanner p;setup(&p,s);distance=60;route_set_speed(&p,60,60);
     node(&p);CHECK(p.state==ROUTE_BRAKING && p.junctions_seen==1);
     route_set_speed(&p,5,5);feed(&p,0x18,.06f);

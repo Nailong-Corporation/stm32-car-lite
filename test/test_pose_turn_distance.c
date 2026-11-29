@@ -18,8 +18,8 @@ static void feed(RoutePlanner *p,float *d,uint32_t *now,float x,float y,float h,
 static void test_pose_waits_for_grey_node(void)
 {
     for(unsigned arc=0;arc<2;++arc) {
-        RouteStep s[]={{2,20,CUSTOM_TURN,50,90,arc!=0,50,0},
-                       {3,20,STOP,50,0,false,40,0}};
+        RouteStep s[]={{ 50, 2, CUSTOM_TURN, 50, 20, 90, arc!=0, 0.0f },
+                       { 40, 3, STOP, 50, 20, 0, false, 0.0f }};
         RoutePlanner p;route_init(&p,s,2,NULL,NULL);route_start(&p,0,0);
         CHECK(p.valid);route_set_speed(&p,10,10);
         float d=0;uint32_t now=0;
@@ -33,9 +33,9 @@ static void test_pose_waits_for_grey_node(void)
 /* Preserve the configured-angle exit after a real grey node authorizes entry. */
 static float executed_turn_angle(float angle,float sign,uint8_t pivot_mask)
 {
-    RouteStep s[]={{5,20.0f,CUSTOM_TURN,50.0f,angle,false,62.0f,0.0f},
-                   {2,20.0f,CUSTOM_TURN,50.0f,angle,false,210.0f,0.0f},
-                   {3,20.0f,STOP,50.0f,60.0f,false,80.0f,0.0f}};
+    RouteStep s[]={{ 62.0f, 5, CUSTOM_TURN, 50.0f, 20.0f, angle, false, 0.0f },
+                   { 210.0f, 2, CUSTOM_TURN, 50.0f, 20.0f, angle, false, 0.0f },
+                   { 80.0f, 3, STOP, 50.0f, 20.0f, 60.0f, false, 0.0f }};
     RoutePlanner p;route_init(&p,s,3,NULL,NULL);p.repeat_count=1;route_start(&p,0,0);
     CHECK(p.valid);route_set_speed(&p,10,10);
     float d=0.0f;uint32_t now=0;float h=0.0f;float exit_angle=-1.0f;
@@ -80,16 +80,14 @@ static void test_custom_turn_reaches_configured_angle(void)
 /* The row holds the total approach, including coast during entry braking. */
 static void check_pivot_approach(float approach,float angle,bool braking)
 {
-    RouteStep s[]={{2,20,CUSTOM_TURN,50,angle,false,50,0,approach},
-                   {3,20,STOP,50,0,false,40,0,0}};
+    RouteStep s[]={{ 50, 2, CUSTOM_TURN, 50, 20, angle, false, approach },
+                   { 40, 3, STOP, 50, 20, 0, false, 0 }};
     RoutePlanner p;route_init(&p,s,2,NULL,NULL);route_start(&p,0,0);
     CHECK(p.valid);route_set_speed(&p,braking?40:10,braking?40:10);
     float d=0,confirmed=-1.0f;uint32_t now=0;bool saw_braking=false;
     for(unsigned i=0;i<1000;++i) {
         uint8_t m=(d>=50.0f && d<53.0f)?0x1f:0x18;
         d+=0.1f;now+=5;
-        /* A pose lateness estimate must not shorten an explicit row distance. */
-        p.pose_trigger_late_cm=10.0f;
         RouteState before=p.state;
         route_update_pose(&p,gray_classify(m,true,0),d,0.0f,now,0.0f,110.0f-d);
         if(before==ROUTE_CANDIDATE &&
@@ -130,8 +128,8 @@ static void test_configured_pivot_approach(void)
  * 提前 40 cm 的节点仍然只能计数（不能因前瞻而提前放行）。 */
 static bool corner_node_authorizes(float node_before_gate_cm)
 {
-    RouteStep s[]={{2,20,CUSTOM_TURN,50,90,false,105,0,0},
-                   {3,20,STOP,50,0,false,40,0,0}};
+    RouteStep s[]={{ 105, 2, CUSTOM_TURN, 50, 20, 90, false, 0 },
+                   { 40, 3, STOP, 50, 20, 0, false, 0 }};
     RoutePlanner p;route_init(&p,s,2,NULL,NULL);route_start(&p,0,0);
     CHECK(p.valid);route_set_speed(&p,10,10);
     float d=0;uint32_t now=0;
@@ -145,7 +143,7 @@ static bool corner_node_authorizes(float node_before_gate_cm)
     return false;
 }
 
-/* 2026-11-10 20:xx 实车（方案 1 第 2 行 `{2,28,CUSTOM_TURN,80,-90,false,135,0,9}`）：
+/* 2026-11-10 20:xx 实车（方案 1 第 2 行 `{ 135, 2, CUSTOM_TURN, 80, 28, -90, false, 9 }`）：
  * 角点节点在段距门禁前 1.37 cm 就被确认（探头杆在 d=620.28、门禁 621.65），
  * 被判“通过型节点”后 junctions_seen 只有 3、索引停在 2；随后 30 cm 全无线
  * → LINE_STOP_LOST，-90° 动作从未授权（turn_exit[2] 未写入）。
@@ -153,8 +151,8 @@ static bool corner_node_authorizes(float node_before_gate_cm)
  * 所以门禁要再让出杆的半跨。 */
 static bool corner_node_authorizes_at(float node_start_cm,float segment_cm)
 {
-    RouteStep s[]={{2,20,CUSTOM_TURN,50,90,false,segment_cm,0,0},
-                   {3,20,STOP,50,0,false,40,0,0}};
+    RouteStep s[]={{ segment_cm, 2, CUSTOM_TURN, 50, 20, 90, false, 0 },
+                   { 40, 3, STOP, 50, 20, 0, false, 0 }};
     RoutePlanner p;route_init(&p,s,2,NULL,NULL);route_start(&p,0,0);
     CHECK(p.valid);route_set_speed(&p,10,10);
     float d=0;uint32_t now=0;                    /* 0.14 cm ≈ 5 ms × 28 cm/s */

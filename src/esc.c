@@ -58,15 +58,16 @@ float esc_ramp_update(EscRamp *ramp, bool active, float target_throttle,
 #include "motion_config.h"
 #include "board_config.h"
 
-#if ESC_ENABLED
 static TIM_HandleTypeDef s_esc_timer;
 static bool s_esc_ready = false;
 
+#if ESC_ENABLED
 static uint16_t throttle_to_us(float throttle)
 {
     float t = clamp01(throttle);
     return (uint16_t)((float)ESC_MIN_US + t * (float)(ESC_MAX_US - ESC_MIN_US) + 0.5f);
 }
+#endif
 
 void esc_safe_gpio_init(void)
 {
@@ -130,16 +131,15 @@ bool esc_init(void)
 
 void esc_set_throttle(float throttle)
 {
+#if ESC_ENABLED
     if (!s_esc_ready || !isfinite(throttle) || throttle <= 0.0f) {
         esc_stop();
         return;
     }
     __HAL_TIM_SET_COMPARE(&s_esc_timer, ESC_PWM_CHANNEL, throttle_to_us(throttle));
-}
 #else
-void esc_safe_gpio_init(void) {}
-bool esc_init(void) { return true; }
-void esc_set_throttle(float throttle) { (void)throttle; }
-void esc_stop(void) {}
+    (void)throttle;
+    esc_stop();
 #endif
+}
 #endif

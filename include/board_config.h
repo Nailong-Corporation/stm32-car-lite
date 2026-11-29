@@ -101,7 +101,8 @@
 #define IMU_I2C_SDA_PIN GPIO_PIN_9
 
 /* 负压无刷风扇电调（1103 8500KV + 微型无刷电调）：使用尚未占用的 PB11 (TIM2_CH4) 输出 PWM。
- * 启用开关 ESC_ENABLED 在 include/motion_config.h 中配置（当前默认 1，上电即输出 1000 us 解锁）。
+ * 启用开关 ESC_ENABLED 在 include/motion_config.h 中配置（默认 0 关闭动态油门；
+ * 无论 0/1，上电均持续输出 1000 us 零油门脉宽防止已接电调无信号报警）。
  * 启用 PB11 须配置 __HAL_AFIO_REMAP_TIM2_PARTIAL_2()（将 TIM2_CH3/CH4 映射到 PB10/PB11；
  * 仅启用 CH4 复用输出，PB10 仍为普通 GPIO_MODE_INPUT 按键输入，不冲突且无需动 JTAG/SWD）。
  * 硬件 PB11 建议外接 10 kΩ 下拉电阻到 GND，上电复位期间保持低电平防止电调误解锁。 */

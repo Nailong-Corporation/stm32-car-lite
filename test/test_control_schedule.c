@@ -88,7 +88,7 @@ static void test_fixed_cadence_and_catchup(void)
 static void test_jittered_odometry_speed_accuracy(void)
 {
     const RouteStep route[] = {
-        {1U, 20.0f, STOP, 60.0f, 0.0f, false, 200.0f, 0.0f, 0.0f}
+        { 200.0f, 1U, STOP, 60, 20.0f, 0.0f, false, 0.0f }
     };
     const OdometryCalibration cal = {
         LEFT_WHEEL_DIAMETER_CM, RIGHT_WHEEL_DIAMETER_CM,

@@ -66,8 +66,8 @@ typedef struct {
 static PivotResult run_pivot(bool use_imu, bool right_turn)
 {
     RouteStep steps[] = {
-        {2, 20.0f, CUSTOM_TURN, 50, right_turn ? 90.0f : -90.0f, false, 50.0f, 0.0f},
-        {3, 20.0f, STOP,        50, 0.0f, false, 40.0f, 0.0f},
+        { 50.0f, 2, CUSTOM_TURN, 50, 20.0f, right_turn ? 90.0f : -90.0f, false, 0.0f },
+        { 40.0f, 3, STOP, 50, 20.0f, 0.0f, false, 0.0f },
     };
     static LineFollow f;
     line_follow_init(&f, calibration(), steps, 2, NULL, NULL);
@@ -87,8 +87,8 @@ static PivotResult run_pivot(bool use_imu, bool right_turn)
         left_cm += (dl); right_cm += (dr);                                          \
         counts_left = (int32_t)lrintf(left_cm / per_count);                         \
         counts_right = (int32_t)lrintf(right_cm / per_count);                       \
-        counts.left = (uint16_t)(30000 - counts_left);                              \
-        counts.right = (uint16_t)(30000 + counts_right);                            \
+        counts.left = (uint16_t)(30000 + ENCODER_LEFT_SIGN * counts_left);          \
+        counts.right = (uint16_t)(30000 + ENCODER_RIGHT_SIGN * counts_right);       \
     } while (0)
     #define FEED(obs, start) do {                                                   \
         now_ms += 5;                                                                \

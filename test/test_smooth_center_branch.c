@@ -45,9 +45,9 @@ static void after_turn(Fixture *f, unsigned mirror, unsigned next_count)
 {
     *f = (Fixture){.mirror = mirror};
     Action action = mirror ? LEFT : RIGHT;
-    f->steps[0] = (RouteStep){1, 16, action, 60, 0, false, 0, 0};
-    f->steps[1] = (RouteStep){next_count, 16, action, 60, 0, false, 0, 0};
-    f->steps[2] = (RouteStep){1, 16, STOP, 60, 0, false, 0, 0};
+    f->steps[0] = (RouteStep){ 0, 1, action, 60, 16, 0, false, 0.0f };
+    f->steps[1] = (RouteStep){ 0, next_count, action, 60, 16, 0, false, 0.0f };
+    f->steps[2] = (RouteStep){ 0, 1, STOP, 60, 16, 0, false, 0.0f };
     route_init(&f->planner, f->steps, 3, NULL, NULL);
     f->planner.repeat_count = 1;
     route_start(&f->planner, 0, 0);

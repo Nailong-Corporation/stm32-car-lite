@@ -303,17 +303,19 @@ SysTick 只做 1 ms 计数 + 置标志，判定与相位在控制循环 `status_
 
 ## 9. 路径表（默认 `PRESET_ROUTE_ENABLED=0` 纯巡线）
 
-`src/route_table.c` 已清空旧赛道方案 0~10，仅保留 1 项通用 `STOP` 占位模板；启用新赛道路径时填入路线行并置 `PRESET_ROUTE_ENABLED = 1`：
+`src/route_table.c` 采用面向**缓弯连续高速巡线 + 斜向分叉选边 + 大角度急弯**的精简路径表（默认仅保留 1 项通用 `STOP` 占位模板；启用路径时填入路线行并置 `PRESET_ROUTE_ENABLED = 1`）：
 
 ```c
-{junction_count, turn_speed, action, cruise_speed, angle_deg,
- corner_arc_enabled, segment_length_cm, short_link_cm(保留填0), turn_approach_cm}
+{segment_length_cm, junction_count, action, cruise_speed, turn_speed,
+ angle_deg, corner_arc_enabled, turn_approach_cm}
 ```
 
-- `segment_length_cm` = START / 上次动作完成点 → 目标灰度触发点的总长，中间节点不重建；`0` 表示仅按计数授权。
-- 末项必须 `STOP`，中途不得 `STOP`；`turn_speed ≤ cruise_speed ≤ WHEEL_TARGET_MAX_CM_S`；行数上限 `ROUTE_MAX_STEPS = 64`。
-- 通用起点锚点默认 `ROUTE_START_X_CM = 0.0f`、`ROUTE_START_Y_CM = 0.0f`、`ROUTE_START_HEADING_RAD = 0.0f`（支持 `-D` 覆盖），`route_start()` 据此递推生成通用 `waypoint_x_cm/y_cm` 链。
-- **HEXAGON 通用 INS 圆弧绕环**：动态锚定圆心（`R = HEXAGON_ARC_RADIUS_CM`），`turn_approach_cm == 0` 默认走 `HEXAGON_ARC_APPROACH_CM` 直行到切点，匀速绕环至满足转角/弧长条件交棒 `ROUTE_CLEARING`。详见 [`docs/hexagon.md`](docs/hexagon.md)。
+- 便捷宏：`ROUTE_FORK_LEFT(len, cruise, fork_spd)`、`ROUTE_FORK_RIGHT(...)`、`ROUTE_ARC_LEFT/RIGHT(...)`、`ROUTE_PIVOT_LEFT/RIGHT(...)`、`ROUTE_STRAIGHT(...)`、`ROUTE_STOP(...)`。
+- **低角度缓弯不单独建项**：直接将沿弯道/斜线的弧长并入 `segment_length_cm`，由高速串级巡线自然通过；段内已取消全局直线 `waypoint` 强绑，避免斜向行驶时被旧直线航向拉偏。
+- **分叉路口（`FORK_LEFT` / `FORK_RIGHT`）**：到达段距门禁后自动靠左/靠右选边继续高速巡线（双区域选最左/最右分支，单区域加宽带选最左/最右 2 路），不触发急停、不做陀螺仪定点转向，过口回到单条窄线后切换下一段。
+- **大角度急弯（`LEFT` / `RIGHT` / `CUSTOM_TURN`）**：在节点确认瞬间按当前实际斜向到达航向动态锚定局部 INS 滚动圆弧或切点枢轴。
+- `segment_length_cm` = START / 上次动作完成点 → 目标灰度触发点的沿线弧长；`0` 表示仅按计数授权。末项必须 `STOP`，中途不得 `STOP`；`turn_speed ≤ cruise_speed ≤ WHEEL_TARGET_MAX_CM_S`；行数上限 `ROUTE_MAX_STEPS = 64`。
+- **HEXAGON 通用 INS 圆弧绕环**：按当前入口航向动态锚定圆心（`R = HEXAGON_ARC_RADIUS_CM`），`turn_approach_cm == 0` 默认走 `HEXAGON_ARC_APPROACH_CM` 直行到切点，匀速绕环至满足转角/弧长条件交棒 `ROUTE_CLEARING`。详见 [`docs/hexagon.md`](docs/hexagon.md)。
 
 ---
 

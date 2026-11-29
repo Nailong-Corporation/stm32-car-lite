@@ -17,8 +17,8 @@
  * 且 waypoint 仍在前方（pose_gap_bar_cm 远大于 2.5 cm 确认半径）。 */
 
 static const RouteStep table[] = {
-    { 1, 50.0f, CUSTOM_TURN, 50, -90.0f, false, 100.0f, 0.0f }, /* 与生产第 0 行同形 */
-    { 1, 50.0f, STOP,        50,   0.0f, false,  50.0f, 0.0f },
+    { 100.0f, 1, CUSTOM_TURN, 50, 50.0f, -90.0f, false, 0.0f }, /* 与生产第 0 行同形 */
+    { 50.0f, 1, STOP, 50, 50.0f, 0.0f, false, 0.0f },
 };
 static const size_t table_count = sizeof(table) / sizeof(table[0]);
 
@@ -26,8 +26,8 @@ static const size_t table_count = sizeof(table) / sizeof(table[0]);
  * 2026-11-08 11:35 现场表把第 0 行改成 0 cm 后，waypoint 退化到起点前 5 cm，
  * 位姿在 d=0 就判 passed → 一按 START 立刻左转。 */
 static const RouteStep zero_len_table[] = {
-    { 1, 50.0f, CUSTOM_TURN, 50, -90.0f, false, 0.0f, 0.0f },
-    { 1, 50.0f, STOP,        50,   0.0f, false, 50.0f, 0.0f },
+    { 0.0f, 1, CUSTOM_TURN, 50, 50.0f, -90.0f, false, 0.0f },
+    { 50.0f, 1, STOP, 50, 50.0f, 0.0f, false, 0.0f },
 };
 
 /* 上电后到按下 START 之间车体被转过的角度（相对航向）。π 是现场那种“掉头摆车”的情形。 */
@@ -76,12 +76,12 @@ static void run_case(float boot_yaw)
                                    true, boot_yaw);
         assert(f.state == LINE_TRACKING);
         assert(f.route.state == ROUTE_FOLLOW);
-        assert(f.route.pose_gap_bar_cm > 20.0f);
+        assert(f.odometry.distance_cm - f.route.origin_cm < table[0].segment_length_cm - 20.0f);
     }
     /* 该段应一直直行：左右目标接近，没有枢轴差速。 */
     assert(fabsf(f.left_target_cm_s - f.right_target_cm_s) < 5.0f);
-    printf("PASS: boot_yaw=%+.2f rad -> START realigned, 5.4 cm straight, gap=%.1f cm\n",
-           boot_yaw, f.route.pose_gap_bar_cm);
+    printf("PASS: boot_yaw=%+.2f rad -> START realigned, %.1f cm straight\n",
+           boot_yaw, f.odometry.distance_cm - f.route.origin_cm);
 }
 
 /* 段长 0 的行：启动后不得由位姿交棒，必须等灰度节点。 */

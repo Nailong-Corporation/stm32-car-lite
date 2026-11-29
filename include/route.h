@@ -5,24 +5,46 @@
 #include <math.h>
 #include <stddef.h>
 
-typedef enum { LEFT, RIGHT, STRAIGHT, STOP, CUSTOM_TURN, HEXAGON } Action;
+typedef enum {
+    LEFT, RIGHT, STRAIGHT, STOP, CUSTOM_TURN, HEXAGON, FORK_LEFT, FORK_RIGHT
+} Action;
 typedef struct {
-    uint16_t junction_count; /* Count-only authorization when segment length is 0; otherwise diagnostic. */
-    float turn_speed;        /* Maximum measured wheel speed before entering a turn, cm/s. */
-    Action action;
-    int cruise_speed;        /* cm/s, not PWM. */
-    float angle_deg;         /* CUSTOM_TURN / HEXAGON: clockwise positive, unwrapped. */
-    bool corner_arc_enabled;
-    /* START / previous completion -> target segment length (cm); 0 means count-only. */
+    /* 本段弧长里程门禁（cm，沿弯道/斜线累计）；0 表示仅按 junction_count 授权。 */
     float segment_length_cm;
-    float short_link_cm;     /* Reserved (fill 0.0f). */
-    /* 转弯前保持入口航向的直走总距离（cm），含候选确认和入口减速行程。
-     * 配置正值的非圆弧行遇全排横线，从首个滤波横线帧起锁航向；无横线则从路口确认起算。
-     * 正值也适用于非90° CUSTOM_TURN；此阶段不使用灰度位置 PID。
-     * 正值直接使用，不叠加全局接近距离；0 保留旧行为（使用 TURN_PIVOT_APPROACH_CM）。
-     * HEXAGON 用其设定入环直走至切点的距离（0 默认 HEXAGON_ARC_APPROACH_CM）。 */
+    /* 仅当 segment_length_cm == 0 时作路口计数授权；正段距时仅作诊断。 */
+    uint16_t junction_count;
+    /* 路口动作：
+     * - LEFT / RIGHT / CUSTOM_TURN：大角度急弯（圆弧或切点枢轴）；
+     * - FORK_LEFT / FORK_RIGHT：分叉路口选边高速巡线（不做定点转向）；
+     * - STRAIGHT：直行通过；HEXAGON：局部 INS 圆弧绕环；STOP：终点停车。
+     * 低角度缓弯无需单独写入路径表，直接并入本段弧长由高速巡线自然通过。 */
+    Action action;
+    int cruise_speed;        /* 本段巡航速度上限（cm/s，非 PWM）。 */
+    float turn_speed;        /* 入口/过弯/分叉过口轮速上限（cm/s）。 */
+    float angle_deg;         /* CUSTOM_TURN / HEXAGON：目标角（度，右正左负）；其余填 0。 */
+    bool corner_arc_enabled; /* 大角度转弯启用局部 INS 滚动圆弧；FORK/STRAIGHT/HEXAGON/STOP 填 false。 */
+    /* 非圆弧枢轴前保持航向的直走距离（cm，0 用 TURN_PIVOT_APPROACH_CM）；
+     * HEXAGON 用其设定入环直走至切点的距离（0 用 HEXAGON_ARC_APPROACH_CM）。 */
     float turn_approach_cm;
 } RouteStep;
+
+/* 路径表便捷构造宏（段内低角度缓弯不建项，直接并入 segment_length_cm 连续巡线）。 */
+#define ROUTE_FORK_LEFT(len, cruise, fork_spd) \
+    { (len), 0U, FORK_LEFT,  (cruise), (fork_spd), 0.0f, false, 0.0f }
+#define ROUTE_FORK_RIGHT(len, cruise, fork_spd) \
+    { (len), 0U, FORK_RIGHT, (cruise), (fork_spd), 0.0f, false, 0.0f }
+#define ROUTE_ARC_LEFT(len, cruise, turn_spd) \
+    { (len), 0U, LEFT,       (cruise), (turn_spd), 0.0f, true,  0.0f }
+#define ROUTE_ARC_RIGHT(len, cruise, turn_spd) \
+    { (len), 0U, RIGHT,      (cruise), (turn_spd), 0.0f, true,  0.0f }
+#define ROUTE_PIVOT_LEFT(len, cruise, turn_spd, approach) \
+    { (len), 0U, LEFT,       (cruise), (turn_spd), 0.0f, false, (approach) }
+#define ROUTE_PIVOT_RIGHT(len, cruise, turn_spd, approach) \
+    { (len), 0U, RIGHT,      (cruise), (turn_spd), 0.0f, false, (approach) }
+#define ROUTE_STRAIGHT(len, cruise, pass_spd) \
+    { (len), 0U, STRAIGHT,   (cruise), (pass_spd), 0.0f, false, 0.0f }
+#define ROUTE_STOP(len, cruise, stop_spd) \
+    { (len), 0U, STOP,       (cruise), (stop_spd), 0.0f, false, 0.0f }
 typedef enum {
     ROUTE_FOLLOW, ROUTE_CANDIDATE, ROUTE_EXECUTING, ROUTE_CLEARING,
     ROUTE_FINISHED, ROUTE_FAILED, ROUTE_DISABLED, ROUTE_BRAKING, ROUTE_RECOVERING
@@ -155,18 +177,15 @@ typedef struct {
     bool previous_line_valid;
     float previous_line_position;
     uint32_t candidate_restarts, smooth_edge_rejections;
-    /* Generic pose-segment navigation: waypoint_x/y derived in route_start from
-     * start pose plus the cumulative table chain. */
+    /* Local 2D odometry pose (used strictly for local INS corner-arc / hexagon / clearing;
+     * segments themselves follow curved/diagonal lines by arc-length, not global straight waypoints). */
     float start_x_cm, start_y_cm, start_heading_rad;
     bool pose_mode;
-    bool pose_valid, pose_cross_valid;
-    float pose_gap_bar_cm, pose_bearing_rad;
+    bool pose_valid;
     float pose_axle_x_cm, pose_axle_y_cm;
-    float pose_cross_cm, pose_cross_bar_cm, pose_seg_heading_rad;
-    float pose_trigger_late_cm, turn_approach_cm;
+    float turn_approach_cm;
     bool post_turn_slow;
     uint8_t post_turn_samples;
-    float waypoint_x_cm[ROUTE_MAX_STEPS], waypoint_y_cm[ROUTE_MAX_STEPS];
 } RoutePlanner;
 
 /* Unwrapped target heading at the end of the current turn. */
@@ -205,6 +224,10 @@ static inline void route_update(RoutePlanner *planner, GrayObservation obs, floa
 }
 /* 返回有效方向：CUSTOM_TURN / HEXAGON 按符号映射 LEFT/RIGHT；非末轮 STOP 使用闭合动作。 */
 Action route_current_action(const RoutePlanner *planner);
+/* 判断动作是否为分叉选边巡线（FORK_LEFT / FORK_RIGHT）。 */
+bool route_action_is_fork(Action action);
+/* 返回当前是否处于分叉选边高速巡线模式：-1 靠左、+1 靠右、0 普通巡线。 */
+int route_fork_bias_dir(const RoutePlanner *planner, float distance_cm);
 /* Effective LEFT/RIGHT above includes CUSTOM_TURN direction; signed target stays unwrapped. */
 bool route_uses_corner_arc(const RoutePlanner *planner);
 float route_turn_target_rad(const RoutePlanner *planner);

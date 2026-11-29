@@ -16,6 +16,7 @@ sh "$project_dir/test/run_status_led_tests.sh"
 sh "$project_dir/test/run_imu_sample_stability_tests.sh"
 
 # 3. Generic navigation & motion tests (component-free)
+sh "$project_dir/test/run_fork_and_curve_tests.sh"
 sh "$project_dir/test/run_corner_arc_tests.sh"
 sh "$project_dir/test/run_pre_turn_decel_smoothness_tests.sh"
 sh "$project_dir/test/run_straight_gray_steer_tests.sh"
@@ -170,6 +171,7 @@ for invert in 1 0; do
         -DENCODER_CONTROL_ENABLED=1 -DPRESET_ROUTE_ENABLED=0 \
         -DCONTROL_PERIOD_MS=5U -DCONTROL_MAX_INTERVAL_MS=15U -DSTARTUP_RAMP_TIME_S=1.0f \
         -DLINE_FOLLOW_SPEED_CM_S=50.0f -DHOLD_SPEED_CM_S=40.0f -DAMBIGUOUS_SPEED_CM_S=80.0f \
+        -DINTERFERENCE_MAX_DISTANCE_CM=8.0f \
         -fsanitize=address,undefined -fno-omit-frame-pointer \
         -I"$project_dir/include" \
         "$project_dir/test/test_line_only.c" "$project_dir/src/gray_sensor.c" \

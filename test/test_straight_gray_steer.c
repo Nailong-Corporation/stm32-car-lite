@@ -30,8 +30,8 @@ static OdometryCalibration calibration(void)
                                  1560, 1560, WHEEL_TRACK_CM, -1, 1, true};
 }
 static const RouteStep route_steps[] = {
-    {4, 28.0f, CUSTOM_TURN, 160, 90.0f, false, 1000.0f, 0.0f},
-    {1, 28.0f, STOP,         60,  0.0f, false, 105.0f, 0.0f},
+    { 1000.0f, 4, CUSTOM_TURN, 160, 28.0f, 90.0f, false, 0.0f },
+    { 105.0f, 1, STOP, 60, 28.0f, 0.0f, false, 0.0f },
 };
 static LineFollow follow;
 static uint32_t now_ms;
@@ -81,8 +81,8 @@ static float differential(void)
 static void test_user_row_requires_grey_junction(void)
 {
     for(unsigned arc=0;arc<2;++arc) {
-        RouteStep steps[]={{2,20,CUSTOM_TURN,50,90,arc!=0,50,0},
-                           {3,20,STOP,50,90,false,40,0}};
+        RouteStep steps[]={{ 50, 2, CUSTOM_TURN, 50, 20, 90, arc!=0, 0.0f },
+                           { 40, 3, STOP, 50, 20, 90, false, 0.0f }};
         line_follow_init(&follow,calibration(),steps,2,NULL,NULL);
         follow.route.repeat_count=1;
         counts=(EncoderCounts){30000,30000};imu_heading=0;now_ms=0;
@@ -109,8 +109,8 @@ static void test_user_row_requires_grey_junction(void)
 static void test_transistor_approach_holds_heading(void)
 {
     for(unsigned left=0;left<2;++left) {
-        RouteStep steps[]={{2,28,CUSTOM_TURN,80,left?-110.0f:110.0f,false,135,0,14},
-                           {1,28,STOP,80,0,false,100,0,0}};
+        RouteStep steps[]={{ 135, 2, CUSTOM_TURN, 80, 28, left?-110.0f:110.0f, false, 14 },
+                           { 100, 1, STOP, 80, 28, 0, false, 0 }};
         line_follow_init(&follow,calibration(),steps,2,NULL,NULL);
         follow.route.repeat_count=1;
         counts=(EncoderCounts){30000,30000};imu_heading=0;now_ms=0;
@@ -176,9 +176,7 @@ int main(void)
         CHECK(fabsf(differential()) <= 2.0f);
     }
 
-    /* 2) 位姿横偏已很大时，可见窄线仍必须被采信并纠偏。
-     *    先让车头偏 0.25 rad 再保持直行，位姿横偏会累积到 >12 cm；
-     *    旧实现在这里把 mask=0x04 判成不可信并进入 GAP_HOLD（按位姿反向打舵）。 */
+    /* 2) 车头斜向行驶且累积较大横向位移时，可见窄线仍必须被采信并纠偏。 */
     start_driving();
     for (unsigned i = 1; i <= 10; ++i) {
         imu_heading = 0.25f * (float)i / 10.0f;
@@ -188,8 +186,8 @@ int main(void)
         imu_heading = 0.25f;
         feed(gray_classify(0x18, true, 0), false, 0.9f, 0.9f);
     }
-    CHECK(follow.route.pose_mode && follow.route.pose_cross_valid);
-    CHECK(fabsf(follow.route.pose_cross_cm) > ROUTE_WAYPOINT_GATE_CM);
+    CHECK(follow.route.pose_mode);
+    CHECK(fabsf(follow.odometry.y_cm) > ROUTE_WAYPOINT_GATE_CM);
     now_ms += 5; /* one measuring frame with the line visible off-centre */
     line_follow_update_heading(&follow, gray_classify(0x20, true, 0), counts, now_ms, 0.005f,
                                false, true, imu_heading);
@@ -248,7 +246,7 @@ int main(void)
     CHECK(follow.route.pose_mode && follow.route.state == ROUTE_FOLLOW);
     CHECK(follow.state == LINE_TRACKING);
     CHECK(!follow.abnormal);
-    CHECK(fabsf(follow.route.pose_cross_cm) < 0.5f);
+    CHECK(fabsf(follow.odometry.y_cm) < 0.5f);
     float distance_before_black = follow.odometry.distance_cm;
     bool armed = false;
     bool stopped = false;

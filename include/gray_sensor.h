@@ -27,5 +27,7 @@ void gray_sensor_init(GraySensor *sensor);
 GrayObservation gray_classify(uint8_t line_mask, bool have_previous, float previous);
 GrayObservation gray_sensor_update(GraySensor *sensor, uint8_t raw_mask,
                                    bool have_previous, float previous);
+/* 分叉路口选边位置计算：side < 0 选最左分支/左边缘，side > 0 选最右分支/右边缘。 */
+bool gray_select_fork_position(uint8_t line_mask, int side, float *position_out);
 
 #endif

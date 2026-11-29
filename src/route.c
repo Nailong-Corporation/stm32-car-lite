@@ -43,10 +43,32 @@ bool route_is_narrow_line(GrayObservation o)
            o.white_count > 0U && o.white_count <= SENSOR_MAX_REGION_WIDTH;
 }
 
+bool route_action_is_fork(Action action)
+{
+    return action == FORK_LEFT || action == FORK_RIGHT;
+}
+
+int route_fork_bias_dir(const RoutePlanner *p, float d)
+{
+    if (!p || p->index >= p->count || p->passing_junction) return 0;
+    Action a = p->steps[p->index].action;
+    if (!route_action_is_fork(a)) return 0;
+    if (p->state == ROUTE_EXECUTING || p->state == ROUTE_CLEARING)
+        return a == FORK_LEFT ? -1 : 1;
+    if ((p->state == ROUTE_FOLLOW || p->state == ROUTE_CANDIDATE) &&
+        route_target_ready(p, d, true))
+        return a == FORK_LEFT ? -1 : 1;
+    return 0;
+}
+
 bool route_is_clear_line(const RoutePlanner *p, GrayObservation o)
 {
     if (!route_is_narrow_line(o)) return false;
-    return route_current_action(p) != STRAIGHT ||
+    Action a = route_current_action(p);
+    if (route_action_is_fork(a)) {
+        return o.white_count <= JUNCTION_STRAIGHT_EXIT_MAX_WIDTH && !route_gray_shows_branch(o);
+    }
+    return a != STRAIGHT ||
            (fabsf(o.position) <= JUNCTION_CENTER_LIMIT &&
             o.white_count <= JUNCTION_STRAIGHT_EXIT_MAX_WIDTH);
 }
@@ -220,7 +242,7 @@ void route_init(RoutePlanner *p, const RouteStep *steps, size_t count,
     for (size_t i = 0; p->valid && i < count; ++i) {
         RouteStep s = steps[i];
         p->valid = (s.junction_count > 0U || s.segment_length_cm > 0.0f) &&
-                   (unsigned)s.action <= (unsigned)HEXAGON &&
+                   (unsigned)s.action <= (unsigned)FORK_RIGHT &&
                    s.cruise_speed > 0 && s.cruise_speed <= WHEEL_TARGET_MAX_CM_S &&
                    isfinite(s.turn_speed) && s.turn_speed > 0.0f && s.turn_speed <= s.cruise_speed &&
                    isfinite(s.turn_approach_cm) && s.turn_approach_cm >= 0.0f &&
@@ -233,6 +255,7 @@ void route_init(RoutePlanner *p, const RouteStep *steps, size_t count,
                    (s.action != HEXAGON ||
                     (isfinite(s.angle_deg) && fabsf(s.angle_deg) >= 60.0f &&
                      fabsf(s.angle_deg) <= HEXAGON_MAX_ANGLE_DEG && !s.corner_arc_enabled)) &&
+                   (!route_action_is_fork(s.action) || !s.corner_arc_enabled) &&
                    (s.action != STOP || i == count - 1U) &&
                    (!s.corner_arc_enabled ||
                     (isfinite(CORNER_ARC_RADIUS_CM) && CORNER_ARC_RADIUS_CM > WHEEL_TRACK_CM * 0.5f));
@@ -253,17 +276,6 @@ void route_start(RoutePlanner *p, float d, uint32_t now)
     p->post_turn_samples = 0;
     p->arc_just_exited = p->arc_active = false;
     p->arc_exit_speed_cm_s = 0.0f;
-    float wx = p->start_x_cm, wy = p->start_y_cm, wh = p->start_heading_rad;
-    for (size_t i = 0; i < p->count && i < ROUTE_MAX_STEPS; ++i) {
-        float len = p->steps[i].segment_length_cm > 0.0f
-                        ? p->steps[i].segment_length_cm + ROUTE_WAYPOINT_MARGIN_CM
-                        : 0.0f;
-        wx += len * cosf(wh);
-        wy += len * sinf(wh);
-        p->waypoint_x_cm[i] = wx;
-        p->waypoint_y_cm[i] = wy;
-        wh += (p->steps[i].angle_deg * 0.0174532925f);
-    }
     p->index = 0;
     p->completed_laps = 0;
     p->junctions_seen = 0;
@@ -330,7 +342,8 @@ float route_turn_threshold_rad(const RoutePlanner *p, float threshold)
 
 uint32_t route_action_timeout_ms(const RoutePlanner *p)
 {
-    if (route_current_action(p) == STRAIGHT) return JUNCTION_STRAIGHT_TIMEOUT_MS;
+    Action a = route_current_action(p);
+    if (a == STRAIGHT || route_action_is_fork(a)) return JUNCTION_STRAIGHT_TIMEOUT_MS;
     float target = fabsf(route_turn_target_rad(p));
     if (target <= JUNCTION_TURN_TARGET_RAD) return JUNCTION_ACTION_TIMEOUT_MS;
     return (uint32_t)((float)JUNCTION_ACTION_TIMEOUT_MS * (target / JUNCTION_TURN_TARGET_RAD) + 0.5f);
@@ -377,9 +390,11 @@ static void begin_action(RoutePlanner *p, float d, float h, uint32_t now)
     p->turn_approach_cm = row_pivot_approach_cm(p);
     bool uses_arc = route_uses_corner_arc(p);
     if (uses_arc) p->turn_approach_cm = 0.0f;
+    Action eff_action = route_current_action(p);
     p->turn_approaching = !p->passing_junction && !uses_arc &&
                           p->steps[p->index].action != HEXAGON &&
-                          route_current_action(p) != STRAIGHT && route_current_action(p) != STOP;
+                          eff_action != STRAIGHT && eff_action != STOP &&
+                          !route_action_is_fork(eff_action);
     bool have_confirm = p->arc_confirm_valid;
     float confirm_cm = p->arc_confirm_cm;
     float confirm_h = p->arc_confirm_heading_rad;
@@ -392,9 +407,6 @@ static void begin_action(RoutePlanner *p, float d, float h, uint32_t now)
     reset_evidence(p, now);
     if (uses_arc) {
         float hbase = p->entry_heading;
-        if (p->pose_cross_valid &&
-            fabsf(fast_wrap_rad(p->pose_seg_heading_rad - p->entry_heading)) <= POST_TURN_ALIGNED_HEADING_RAD)
-            hbase = p->entry_heading + fast_wrap_rad(p->pose_seg_heading_rad - p->entry_heading);
         float corner_lead_cm = fmaxf(CORNER_ARC_RADIUS_CM,
                                      GRAY_FORWARD_OFFSET_CM - CORNER_ARC_CONFIRM_LAG_CM);
         float base_confirm_cm = have_confirm ? confirm_cm : d;
@@ -408,16 +420,6 @@ static void begin_action(RoutePlanner *p, float d, float h, uint32_t now)
             if (isfinite(ax) && isfinite(ay)) {
                 float wh0 = hbase + p->start_heading_rad;
                 float ux = cosf(wh0), uy = sinf(wh0);
-                if (p->index < p->count) {
-                    float wp_ahead = (p->waypoint_x_cm[p->index] - ax) * ux +
-                                     (p->waypoint_y_cm[p->index] - ay) * uy;
-                    if (wp_ahead >= CORNER_ARC_RADIUS_CM &&
-                        fabsf(wp_ahead - corner_lead_cm) <= 5.0f &&
-                        wp_ahead < corner_lead_cm) {
-                        corner_lead_cm = wp_ahead;
-                        p->arc_corner_cm = base_confirm_cm + corner_lead_cm;
-                    }
-                }
                 p->arc_anchor_x_cm = ax + corner_lead_cm * ux;
                 p->arc_anchor_y_cm = ay + corner_lead_cm * uy;
                 p->arc_anchor_valid = true;
@@ -476,8 +478,10 @@ static void anchor_next_segment(RoutePlanner *p, float d, uint32_t now)
 
 static void enter_clear(RoutePlanner *p, float d, uint32_t now)
 {
+    Action a = route_current_action(p);
+    bool is_turn = a != STRAIGHT && !route_action_is_fork(a);
     p->state = ROUTE_CLEARING;
-    if (!p->passing_junction && route_current_action(p) != STRAIGHT) {
+    if (!p->passing_junction && is_turn) {
         p->post_turn_slow = p->pose_mode;
         p->post_turn_samples = 0;
     } else if (!p->passing_junction) {
@@ -490,41 +494,10 @@ static void enter_clear(RoutePlanner *p, float d, uint32_t now)
     p->exit_candidate_pending = false;
     p->turn_capturing = false;
     p->turn_ended_on_line = true;
-    if (!p->passing_junction && route_current_action(p) != STRAIGHT) anchor_next_segment(p, d, now);
-    if (route_current_action(p) == STRAIGHT) {
+    if (!p->passing_junction && is_turn) anchor_next_segment(p, d, now);
+    if (!is_turn) {
         p->capture_line_ms = now;
         p->capture_line_cm = d;
-    }
-}
-
-static void refresh_pose_segment(RoutePlanner *p, float h)
-{
-    if (p->pose_valid && p->index < p->count) {
-        float wh = h + p->start_heading_rad;
-        float sx = p->pose_axle_x_cm + GRAY_FORWARD_OFFSET_CM * cosf(wh);
-        float sy = p->pose_axle_y_cm + GRAY_FORWARD_OFFSET_CM * sinf(wh);
-        p->pose_gap_bar_cm = fast_hypot(sx - p->waypoint_x_cm[p->index], sy - p->waypoint_y_cm[p->index]);
-        p->pose_bearing_rad = atan2f(p->waypoint_y_cm[p->index] - p->pose_axle_y_cm,
-                                     p->waypoint_x_cm[p->index] - p->pose_axle_x_cm) - p->start_heading_rad;
-        float px = p->index > 0U ? p->waypoint_x_cm[p->index - 1U] : p->start_x_cm;
-        float py = p->index > 0U ? p->waypoint_y_cm[p->index - 1U] : p->start_y_cm;
-        float dx = p->waypoint_x_cm[p->index] - px, dy = p->waypoint_y_cm[p->index] - py;
-        float len = fast_hypot(dx, dy);
-        if (len > 1e-3f) {
-            float seg_w = atan2f(dy, dx);
-            p->pose_cross_cm = (-(p->pose_axle_x_cm - px) * dy + (p->pose_axle_y_cm - py) * dx) / len;
-            p->pose_cross_bar_cm = p->pose_cross_cm + GRAY_FORWARD_OFFSET_CM * sinf(wh - seg_w);
-            p->pose_seg_heading_rad = seg_w - p->start_heading_rad;
-            p->pose_cross_valid = true;
-        } else {
-            p->pose_cross_valid = false;
-            p->pose_cross_cm = p->pose_cross_bar_cm = 0.0f;
-            p->pose_bearing_rad = p->pose_seg_heading_rad = p->entry_heading;
-        }
-    } else {
-        p->pose_gap_bar_cm = INFINITY;
-        p->pose_cross_valid = false;
-        p->pose_cross_cm = p->pose_cross_bar_cm = 0.0f;
     }
 }
 
@@ -538,6 +511,7 @@ static bool post_turn_sample_ok(GrayObservation o, float h, float ref_heading)
 
 static bool complete_clear(RoutePlanner *p, float d, float h, uint32_t now)
 {
+    (void)h;
     bool passed = p->passing_junction;
     if (passed) {
         p->passing_junction = false;
@@ -549,7 +523,6 @@ static bool complete_clear(RoutePlanner *p, float d, float h, uint32_t now)
             return false;
         }
         p->junctions_seen = 0;
-        refresh_pose_segment(p, h);
         if (p->post_turn_samples >= LINE_CONFIRM_SAMPLES) {
             p->post_turn_slow = false;
             p->arc_just_exited = false;
@@ -577,7 +550,7 @@ static void hexagon_update(RoutePlanner *p, GrayObservation o, float d, float h,
     int dir = route_turn_target_rad(p) >= 0.0f ? 1 : -1;
     float target_rad = fabsf(route_turn_target_rad(p));
     float h0 = p->entry_heading;
-    float hbase = p->pose_cross_valid ? (h0 + fast_wrap_rad(p->pose_seg_heading_rad - h0)) : h0;
+    float hbase = h0;
     float axle_x = p->pose_axle_x_cm, axle_y = p->pose_axle_y_cm;
     x->speed_cm_s = fminf(p->steps[p->index].turn_speed, WHEEL_TARGET_MAX_CM_S);
     if ((uint32_t)(now - x->action_ms) >= HEXAGON_ACTION_TIMEOUT_MS ||
@@ -837,7 +810,6 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
     p->pose_mode = p->pose_valid;
     p->pose_axle_x_cm = axle_x_cm;
     p->pose_axle_y_cm = axle_y_cm;
-    refresh_pose_segment(p, h);
     RouteStep s = p->steps[p->index];
     update_bar_hold(p, o, d, h, now);
     if (p->state == ROUTE_FAILED) return;
@@ -876,7 +848,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         bool center = narrow && fabsf(o.position) <= JUNCTION_CENTER_LIMIT;
         if (p->post_turn_slow) {
             if (p->state == ROUTE_FOLLOW && p->bar_hold_state == ROUTE_BAR_HOLD_NONE) {
-                float ref_h = p->pose_cross_valid ? p->pose_seg_heading_rad : p->line_exit_heading_rad;
+                float ref_h = p->line_exit_heading_rad;
                 if (adjacent && post_turn_sample_ok(o, h, ref_h)) {
                     if (++p->post_turn_samples >= LINE_CONFIRM_SAMPLES) {
                         p->post_turn_slow = false;
@@ -913,7 +885,10 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
                              (uint32_t)(now - p->approach_center_ms) < JUNCTION_CENTER_MEMORY_MS &&
                              d >= p->approach_center_cm &&
                              d - p->approach_center_cm <= JUNCTION_CENTER_MEMORY_CM;
-        bool history = (p->state == ROUTE_CANDIDATE && d >= p->entry_cm) || recent_center || o.line_mask == 0xFFU;
+        bool history = (p->state == ROUTE_CANDIDATE && d >= p->entry_cm) || recent_center ||
+                       o.line_mask == 0xFFU ||
+                       (route_target_ready(p, d, true) && o.region_count == 1U &&
+                        o.white_count >= 5U && (o.line_mask & 0x18U) != 0U);
         if (((p->index > 0U && p->steps[p->index - 1U].action == HEXAGON) || s.action == HEXAGON) &&
             route_target_ready(p, d, true) && o.white_count >= 4U) {
             history = true;
@@ -921,7 +896,22 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         }
         uint8_t sides = 0;
         JunctionEvidence kind = junction_shape(o, &sides);
-        bool smooth = (kind == JUNCTION_EVIDENCE_EDGE ||
+        bool fork_ready = route_action_is_fork(s.action) && route_target_ready(p, d, true);
+        if (fork_ready && kind == JUNCTION_EVIDENCE_NONE) {
+            if (o.region_count == 2U && o.white_count >= 2U) {
+                /* 对称 Y 型分叉（如 0x66 / 0x42）：仅在分叉门禁到达后接受无中心路双区域证据。 */
+                kind = JUNCTION_EVIDENCE_SEPARATED;
+                sides = 3U;
+            } else if (o.region_count == 1U && o.white_count >= 3U) {
+                /* 斜向分叉合流加宽带（>=3 路）：在分叉门禁到达后即可作为候选触发。 */
+                kind = JUNCTION_EVIDENCE_CENTER_BRANCH;
+                sides = (uint8_t)((o.line_mask & 0x0FU) ? 1U : 0U) |
+                        (uint8_t)((o.line_mask & 0xF0U) ? 2U : 0U);
+                if (!sides) sides = 3U;
+            }
+        }
+        bool smooth = !fork_ready &&
+                      (kind == JUNCTION_EVIDENCE_EDGE ||
                        (kind == JUNCTION_EVIDENCE_CENTER_BRANCH && o.white_count <= JUNCTION_EDGE_MAX_WIDTH)) &&
                       (sides & p->smooth_edge_sides);
         bool shape = history && kind != JUNCTION_EVIDENCE_NONE && !smooth;
@@ -969,9 +959,10 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             return;
         }
         bool weak = p->candidate_kind != JUNCTION_EVIDENCE_CENTER_BRANCH && !p->candidate_separated;
-        bool early = same_sides && p->candidate_kind == JUNCTION_EVIDENCE_CENTER_BRANCH &&
-                     route_target_ready(p, d, true) &&
-                     ((s.action == LEFT && sides == 1U) || (s.action == RIGHT && sides == 2U));
+        bool early = fork_ready ||
+                     (same_sides && p->candidate_kind == JUNCTION_EVIDENCE_CENTER_BRANCH &&
+                      route_target_ready(p, d, true) &&
+                      ((s.action == LEFT && sides == 1U) || (s.action == RIGHT && sides == 2U)));
         unsigned samples = early ? JUNCTION_EARLY_CONFIRM_SAMPLES
                                  : (weak ? JUNCTION_EDGE_CONFIRM_SAMPLES : JUNCTION_CONFIRM_SAMPLES);
         float distance = early ? JUNCTION_EARLY_CONFIRM_CM
@@ -997,7 +988,8 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         p->arc_confirm_heading_rad = h;
         p->arc_confirm_x_cm = axle_x_cm;
         p->arc_confirm_y_cm = axle_y_cm;
-        if (route_current_action(p) != STRAIGHT && !entry_speed_ready(p)) {
+        Action eff = route_current_action(p);
+        if (eff != STRAIGHT && !route_action_is_fork(eff) && !entry_speed_ready(p)) {
             p->state = ROUTE_BRAKING;
             p->phase_ms = now;
             p->entry_cm = d;
@@ -1038,13 +1030,15 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
     }
 
     Action action = route_current_action(p);
+    bool is_fork = route_action_is_fork(action);
+    bool is_turn = action != STRAIGHT && !is_fork;
     float sign = route_turn_target_rad(p) < 0.0f ? -1.0f : 1.0f;
     float turn = (h - p->entry_heading) * sign;
     float target = fabsf(route_turn_target_rad(p));
-    bool arc_row = action != STRAIGHT && !p->passing_junction && route_uses_corner_arc(p);
+    bool arc_row = is_turn && !p->passing_junction && route_uses_corner_arc(p);
 
-    if (action != STRAIGHT && (turn < -JUNCTION_WRONG_WAY_RAD ||
-                               turn > route_turn_threshold_rad(p, JUNCTION_TURN_MAX_RAD))) {
+    if (is_turn && (turn < -JUNCTION_WRONG_WAY_RAD ||
+                    turn > route_turn_threshold_rad(p, JUNCTION_TURN_MAX_RAD))) {
         fail(p, turn < 0.0f ? ROUTE_FAILURE_WRONG_WAY : ROUTE_FAILURE_TURN_LIMIT);
         return;
     }
@@ -1052,6 +1046,22 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
     if (p->state == ROUTE_EXECUTING) {
         if ((uint32_t)(now - p->phase_ms) >= route_action_timeout_ms(p)) {
             fail(p, ROUTE_FAILURE_ACTION_TIMEOUT);
+            return;
+        }
+        if (is_fork) {
+            if (d - p->entry_cm >= FORK_PASS_MAX_CM) {
+                fail(p, ROUTE_FAILURE_ACTION_TIMEOUT);
+                return;
+            }
+            bool exit = (d - p->entry_cm >= FORK_PASS_MIN_CM) && route_is_clear_line(p, o);
+            if (!exit || !adjacent) p->exit_count = 0;
+            if (exit && p->exit_count < LINE_CONFIRM_SAMPLES) ++p->exit_count;
+            if (p->exit_count >= LINE_CONFIRM_SAMPLES) {
+                p->line_exit_confirmed = true;
+                p->line_exit_heading_rad = h;
+                enter_clear(p, d, now);
+                if (!p->passing_junction) anchor_next_segment(p, d, now);
+            }
             return;
         }
         if (action == STRAIGHT) {
@@ -1141,16 +1151,9 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         route_update_pose(p, o, d, h, now, axle_x_cm, axle_y_cm);
         return;
     }
-    if (p->post_turn_slow && !p->passing_junction && action != STRAIGHT) {
-        size_t next_idx = p->lap_boundary ? 0U : p->index + 1U;
+    if (p->post_turn_slow && !p->passing_junction && is_turn) {
         float ref_h = (s.action == HEXAGON || arc_row) ? p->line_exit_heading_rad
                                                        : (p->entry_heading + route_turn_target_rad(p));
-        if (p->pose_valid && next_idx < p->count && p->steps[next_idx].segment_length_cm > 0.0f) {
-            float px = next_idx > 0U ? p->waypoint_x_cm[next_idx - 1U] : p->start_x_cm;
-            float py = next_idx > 0U ? p->waypoint_y_cm[next_idx - 1U] : p->start_y_cm;
-            float dx = p->waypoint_x_cm[next_idx] - px, dy = p->waypoint_y_cm[next_idx] - py;
-            if (fast_hypot(dx, dy) > 1e-3f) ref_h = atan2f(dy, dx) - p->start_heading_rad;
-        }
         if (adjacent && post_turn_sample_ok(o, h, ref_h)) {
             if (p->post_turn_samples < LINE_CONFIRM_SAMPLES) ++p->post_turn_samples;
         } else {

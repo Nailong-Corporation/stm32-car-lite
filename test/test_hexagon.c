@@ -210,8 +210,8 @@ static void test_planner_cw_and_ccw_and_shifted_pose(void)
     const float yaws[3] = {0.0f, 0.10f, -0.10f};
     for (unsigned c = 0U; c < 3U; ++c) {
         RouteStep steps[] = {
-            {1U, 50.0f, HEXAGON, 80, 360.0f, false, 50.0f, 0.0f, HEXAGON_ARC_APPROACH_CM},
-            {1U, 50.0f, STOP,    80,   0.0f, false, 50.0f, 0.0f, 0.0f}
+            { 50.0f, 1U, HEXAGON, 80, 50.0f, 360.0f, false, HEXAGON_ARC_APPROACH_CM },
+            { 50.0f, 1U, STOP, 80, 50.0f, 0.0f, false, 0.0f }
         };
         g_start_pose = (RouteStartPose){345.0f, 110.0f, PI_F * 0.5f};
         RoutePlanner p;
@@ -256,23 +256,24 @@ static void test_planner_cw_and_ccw_and_shifted_pose(void)
         CHECK(p.hexagon.turning && !p.hexagon.use_line);
         float expected_v0x = 345.0f + shifts_x[c];
         float expected_v0y = 110.0f + shifts_y[c] + d;
-        NEAR_VAL(p.hexagon.center_x_cm, expected_v0x - HEXAGON_ARC_RADIUS_CM, 0.5f);
-        NEAR_VAL(p.hexagon.center_y_cm, expected_v0y, 0.5f);
+        float wh0 = yaws[c] + PI_F * 0.5f;
+        NEAR_VAL(p.hexagon.center_x_cm, expected_v0x - HEXAGON_ARC_RADIUS_CM * sinf(wh0), 0.5f);
+        NEAR_VAL(p.hexagon.center_y_cm, expected_v0y + HEXAGON_ARC_RADIUS_CM * cosf(wh0), 0.5f);
 
         /* Walk CW circle of radius R = 32.5 cm from theta=0 to 2*pi, passing blank/multi-region masks. */
         const unsigned arc_steps = 400U;
         const float ds = (2.0f * PI_F * HEXAGON_ARC_RADIUS_CM) / (float)arc_steps;
         const float dphi = (2.0f * PI_F) / (float)arc_steps;
         float phi = 0.0f;
-        /* When entry yaw had residual, hbase = 0 so target tangent starts aligned with track South (pi/2). */
-        h = 0.0f;
+        /* Local INS circle anchors from actual entry heading yaws[c]. */
+        h = yaws[c];
         for (unsigned k = 0U; k < arc_steps && p.state == ROUTE_EXECUTING; ++k) {
             t += CONTROL_PERIOD_MS;
             d += ds;
             phi += dphi;
-            h = phi;
-            ax = p.hexagon.center_x_cm + HEXAGON_ARC_RADIUS_CM * cosf(phi);
-            ay = p.hexagon.center_y_cm + HEXAGON_ARC_RADIUS_CM * sinf(phi);
+            h = yaws[c] + phi;
+            ax = p.hexagon.center_x_cm + HEXAGON_ARC_RADIUS_CM * cosf(yaws[c] + phi);
+            ay = p.hexagon.center_y_cm + HEXAGON_ARC_RADIUS_CM * sinf(yaws[c] + phi);
             uint8_t m = (k % 3U == 0U) ? 0x00U : ((k % 3U == 1U) ? 0x99U : 0xFFU);
             GrayObservation o = obs_from_line_mask(&s, m, false, 0.0f);
             route_update_pose(&p, o, d, h, t, ax, ay);
@@ -293,8 +294,8 @@ static void test_planner_cw_and_ccw_and_shifted_pose(void)
     /* 1b: CCW -360 deg from (345,220) heading North (-pi/2). */
     {
         RouteStep steps[] = {
-            {1U, 28.0f, HEXAGON, 160, -360.0f, false, 50.0f, 0.0f, HEXAGON_ARC_APPROACH_CM},
-            {1U, 28.0f, STOP,    160,   90.0f, false, 50.0f, 0.0f, 0.0f}
+            { 50.0f, 1U, HEXAGON, 160, 28.0f, -360.0f, false, HEXAGON_ARC_APPROACH_CM },
+            { 50.0f, 1U, STOP, 160, 28.0f, 90.0f, false, 0.0f }
         };
         g_start_pose = (RouteStartPose){345.0f, 220.0f, -PI_F * 0.5f};
         RoutePlanner p;
@@ -351,8 +352,8 @@ static void run_closed_loop_speed_case(float turn_speed, float angle_deg, bool u
         ? (RouteStartPose){345.0f, 110.0f, PI_F * 0.5f}
         : (RouteStartPose){345.0f, 220.0f, -PI_F * 0.5f};
     RouteStep steps[] = {
-        {1U, turn_speed, HEXAGON, 80, angle_deg, false, 50.0f, 0.0f, HEXAGON_ARC_APPROACH_CM},
-        {1U, turn_speed, STOP,    80,      0.0f, false, 50.0f, 0.0f, 0.0f}
+        { 50.0f, 1U, HEXAGON, 80, turn_speed, angle_deg, false, HEXAGON_ARC_APPROACH_CM },
+        { 50.0f, 1U, STOP, 80, turn_speed, 0.0f, false, 0.0f }
     };
     SimRig rig;
     rig_init(&rig, steps, 2U, start, use_imu);
@@ -448,8 +449,8 @@ static void test_gray_pid_pause_and_immunity(void)
 {
     RouteStartPose start = {345.0f, 110.0f, PI_F * 0.5f};
     RouteStep steps[] = {
-        {1U, 28.0f, HEXAGON, 80, 360.0f, false, 50.0f, 0.0f, HEXAGON_ARC_APPROACH_CM},
-        {1U, 28.0f, STOP,    80,   0.0f, false, 50.0f, 0.0f, 0.0f}
+        { 50.0f, 1U, HEXAGON, 80, 28.0f, 360.0f, false, HEXAGON_ARC_APPROACH_CM },
+        { 50.0f, 1U, STOP, 80, 28.0f, 0.0f, false, 0.0f }
     };
     /* 5 parallel rigs experiencing wildly different gray patterns throughout HEXAGON. */
     enum { NUM_PATTERNS = 5 };
@@ -514,9 +515,9 @@ static void test_gray_pid_pause_and_immunity(void)
      * then >=4-channel branch 0x0F at (345,220) authorizes -90 deg without prior centered frames. */
     {
         RouteStep post_steps[] = {
-            {1U, 50.0f, HEXAGON,     80, 360.0f, false, 50.0f, 0.0f, HEXAGON_ARC_APPROACH_CM},
-            {1U, 50.0f, CUSTOM_TURN, 80, -90.0f, false, 50.0f, 0.0f, 9.0f},
-            {1U, 50.0f, STOP,        80,   0.0f, false, 50.0f, 0.0f, 0.0f}
+            { 50.0f, 1U, HEXAGON, 80, 50.0f, 360.0f, false, HEXAGON_ARC_APPROACH_CM },
+            { 50.0f, 1U, CUSTOM_TURN, 80, 50.0f, -90.0f, false, 9.0f },
+            { 50.0f, 1U, STOP, 80, 50.0f, 0.0f, false, 0.0f }
         };
         SimRig gap_rig;
         rig_init(&gap_rig, post_steps, 3U, start, MPU6050_ENABLED != 0);
@@ -555,8 +556,8 @@ static void test_safety_guards_and_legacy(void)
     /* 4a: Planner WRONG_WAY, TURN_LIMIT, ACTION_TIMEOUT, and legacy ENTRY_SPEED. */
     {
         RouteStep steps[] = {
-            {1U, 50.0f, HEXAGON, 80, 360.0f, false, 0.0f, 0.0f, HEXAGON_ARC_APPROACH_CM},
-            {0U, 50.0f, STOP,    80,   0.0f, false, 5.0f, 0.0f, 0.0f}
+            { 0.0f, 1U, HEXAGON, 80, 50.0f, 360.0f, false, HEXAGON_ARC_APPROACH_CM },
+            { 5.0f, 0U, STOP, 80, 50.0f, 0.0f, false, 0.0f }
         };
         g_start_pose = (RouteStartPose){345.0f, 110.0f, PI_F * 0.5f};
         GraySensor s;
@@ -625,8 +626,8 @@ static void test_safety_guards_and_legacy(void)
 
         /* Zero turn_approach_cm defaults to HEXAGON_ARC_APPROACH_CM and enters HEXAGON_FOLLOWING */
         RouteStep legacy_steps[] = {
-            {1U, 50.0f, HEXAGON, 80, 360.0f, false, 0.0f, 0.0f, 0.0f},
-            {0U, 50.0f, STOP,    80,   0.0f, false, 5.0f, 0.0f, 0.0f}
+            { 0.0f, 1U, HEXAGON, 80, 50.0f, 360.0f, false, 0.0f },
+            { 5.0f, 0U, STOP, 80, 50.0f, 0.0f, false, 0.0f }
         };
         gray_sensor_init(&s);
         route_init(&p, legacy_steps, 2U, NULL, NULL);
@@ -649,8 +650,8 @@ static void test_safety_guards_and_legacy(void)
     {
         RouteStartPose start = {345.0f, 110.0f, PI_F * 0.5f};
         RouteStep steps[] = {
-            {1U, 28.0f, HEXAGON, 80, 360.0f, false, 50.0f, 0.0f, HEXAGON_ARC_APPROACH_CM},
-            {1U, 28.0f, STOP,    80,   0.0f, false, 50.0f, 0.0f, 0.0f}
+            { 50.0f, 1U, HEXAGON, 80, 28.0f, 360.0f, false, HEXAGON_ARC_APPROACH_CM },
+            { 50.0f, 1U, STOP, 80, 28.0f, 0.0f, false, 0.0f }
         };
         SimRig rig;
         rig_init(&rig, steps, 2U, start, true);
@@ -686,8 +687,8 @@ static void test_safety_guards_and_legacy(void)
     /* 4d: Legacy !pose_mode (route_update with NaN pose) -> HEXAGON_DONE -> ROUTE_CLEARING. */
     {
         RouteStep steps[] = {
-            {1U, 50.0f, HEXAGON, 80, 360.0f, false, 50.0f, 0.0f, HEXAGON_ARC_APPROACH_CM},
-            {1U, 50.0f, STOP,    80,   0.0f, false, 50.0f, 0.0f, 0.0f}
+            { 50.0f, 1U, HEXAGON, 80, 50.0f, 360.0f, false, HEXAGON_ARC_APPROACH_CM },
+            { 50.0f, 1U, STOP, 80, 50.0f, 0.0f, false, 0.0f }
         };
         GraySensor s;
         RoutePlanner p;

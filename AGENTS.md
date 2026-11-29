@@ -183,16 +183,19 @@
 ## 11. 路径表与预设路径状态
 
 - **`PRESET_ROUTE_ENABLED` 默认 `0`**（2026-11-25）：因决赛赛道地图和规则完全改变，默认以纯高速巡线 + IMU 阻尼 + 负压风扇模式编译运行；保留全部通用路径引擎与控制算法，决赛新赛道确定后填入 `src/route_table.c` 并设 `PRESET_ROUTE_ENABLED=1` 即可启用。
-- `src/route_table.c`：已删除旧赛道全部预设方案（原 `ROUTE_SCHEME_SELECT` 0~10）及方案特例钩子（`route_scenario_start_pose`、`route_scenario_dashed_row`、`route_scenario_close_corner`），仅保留 1 项通用 `STOP` 占位模板。
-- 字段顺序：
+- `src/route_table.c`：已重构为面向**任意弯道连续高速巡线 + 斜向分叉选边 + 大角度急弯**的精简路径表（默认仅保留 1 项通用 `STOP` 占位模板）。
+- 字段顺序（已删除废弃 `short_link_cm`）：
   ```c
-  {junction_count, turn_speed, action, cruise_speed, angle_deg,
-   corner_arc_enabled, segment_length_cm, short_link_cm(保留填0), turn_approach_cm}
+  {segment_length_cm, junction_count, action, cruise_speed, turn_speed,
+   angle_deg, corner_arc_enabled, turn_approach_cm}
   ```
-  - `angle_deg`：`CUSTOM_TURN`/`HEXAGON` 右正左负，`HEXAGON` 取绝对值 60~720 且不得取模。
-  - `segment_length_cm`：START/上次动作完成点 → 目标灰度触发点的**总长**，中间节点不重建；`0` 表示仅按计数授权。
+  - 提供便捷构造宏：`ROUTE_FORK_LEFT/RIGHT`、`ROUTE_ARC_LEFT/RIGHT`、`ROUTE_PIVOT_LEFT/RIGHT`、`ROUTE_STRAIGHT`、`ROUTE_STOP`。
+  - **低角度缓弯不建项**：直接将缓弯与斜向行驶的弧长并入本段 `segment_length_cm`，由外环二次项 PD + 500 Hz LADRC/PID 内环连续高速巡线自然通过。
+  - **分叉选边高速巡线（`FORK_LEFT` / `FORK_RIGHT`）**：到达段距门禁后自动启用 `gray_select_fork_position()`（双区域 Y 型分叉选最左/最右分支，单区域 `>=3` 路合流加宽带取最左/最右 2 路质心），不触发 `ROUTE_BRAKING` 急停、不做陀螺仪定点转向，越过 `FORK_PASS_MIN_CM`（4 cm）并连续 3 帧回到干净窄线即切换下一段。
+  - **取消段内全局直线航点绑定**：删除 `waypoint_x_cm/y_cm` 全局直线链与 `pose_cross_cm`/`pose_seg_heading_rad` 强绑；段内巡航与弯前减速包络统一按编码器 **1D 弧长里程**执行，干扰保持用 **20 ms 历史陀螺航向**；大角度急弯（`LEFT`/`RIGHT`/`CUSTOM_TURN`/`HEXAGON`）保留**局部 INS 相对位姿**，在节点确认瞬间从当前斜向到达航向动态锚定圆弧/枢轴。
+  - `angle_deg`：`CUSTOM_TURN`/`HEXAGON` 右正左负，`HEXAGON` 取绝对值 60~720 且不得取模；`FORK_*` 禁止开启 `corner_arc_enabled`。
+  - `segment_length_cm`：START/上次动作完成点 → 目标灰度触发点的**沿线弧长总距**，中间节点不重建；`0` 表示仅按计数授权。
   - 末项必须 `STOP`，中途不得 `STOP`；`turn_speed ≤ cruise_speed ≤ WHEEL_TARGET_MAX_CM_S`。
-- 通用起点锚点：`ROUTE_START_X_CM = 0.0f`、`ROUTE_START_Y_CM = 0.0f`、`ROUTE_START_HEADING_RAD = 0.0f`（支持 `-D` 覆盖）。通用 `waypoint_x_cm/y_cm` 链由 `route_start()` 根据当前表动态递推生成，供弯前减速包络、出弯对齐与位姿保持使用。
 - 表行上限 `ROUTE_MAX_STEPS = 64`，超限在 `route_init` 直接判 `ROUTE_FAILED/INVALID`。
 - **HEXAGON 通用 INS 圆弧绕环**：
   入口节点确认并过实测轮速门禁后，在 `HEXAGON_ENTERING` 按本行 `turn_approach_cm`（0 默认 `HEXAGON_ARC_APPROACH_CM`）直行到切点；`ENTERING→FOLLOWING` 用当前轮轴位姿与计划航向 `hbase` 动态锚定圆心（不依赖固定地图坐标），按 `turn_speed` 匀速执行 `R = HEXAGON_ARC_RADIUS_CM` 顺/逆时针圆弧至满足转角/弧长/圆心角条件，交棒 `ROUTE_CLEARING`。
