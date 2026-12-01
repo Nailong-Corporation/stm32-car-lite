@@ -125,12 +125,13 @@
 #error "ROUTE_AUTO_RESUME_ENABLED must be 0 or 1"
 #endif
 
-/* 预设路径执行轮数：0 无限循环，1 单轮，N 连续执行 N 轮。
- * 非最后一轮的末项 STOP 按 ROUTE_REPEAT_ACTION 转向通过，离口去重后返回第 0 项。
+/* 预设路径执行轮数：1 单轮（末项 STOP 到点停车，默认），N 连续执行 N 轮，0 无限循环。
+ * 当 repeat_count == 0 或尚未到达最后一轮时，末项 STOP 按 ROUTE_REPEAT_ACTION 转向通过，
+ * 离口去重后返回第 0 项（须闭合赛道且路线表至少 2 行；1 行 STOP + repeat_count=0 将被 route_init 拒绝）。
  * 每次明确 START 清零已完成轮数；仅路径模式使用，赛道须能闭合回到首段。
  */
 #ifndef ROUTE_REPEAT_COUNT
-#define ROUTE_REPEAT_COUNT           0U
+#define ROUTE_REPEAT_COUNT           1U
 #endif
 #if ROUTE_REPEAT_COUNT < 0 || ROUTE_REPEAT_COUNT > 4294967295ULL
 #error "ROUTE_REPEAT_COUNT must be in 0..UINT32_MAX"
@@ -291,7 +292,7 @@
 #ifndef SPEED_FILTER_TAU_S
 #define SPEED_FILTER_TAU_S           0.010f /* 1000 线高分辨率下 10 ms 轻滤波，延迟降为原来 1/3 */
 #endif
-#define WHEEL_TARGET_MAX_CM_S        500.0f /* 单轮目标速度天花板；路径表 cruise/turn 均不得超过。 */
+#define WHEEL_TARGET_MAX_CM_S        500.0f /* 单轮瞬态目标速度天花板（供转向优先/差速压低内轮用）；路径表 cruise_speed 不得超过 VEHICLE_MAX_SPEED_CM_S。 */
 
 /* 转向优先饱和开关：高速入弯/急纠偏外轮逼近满 PWM 时，压低共模油门以完整保留差模转向力矩，
  * 防止外轮饱和导致“推头”冲出弯道。 */
@@ -307,9 +308,8 @@
 #define SPEED_KI                     8.0f  /* 速度积分系数，实际积分使用 dt。 */
 #define SPEED_KD                     0.0f  /* 速度微分系数初值，当前为 0。 */
 #define SPEED_INTEGRAL_LIMIT         10.0f /* 速度误差积分的绝对值上限，积分单位为 cm。 */
-/* 前馈 = 满 PWM 255 ÷ VEHICLE_MAX_SPEED_CM_S = 255/190 ≈ 1.34 PWM/(cm/s)。
- * 2026-11-08 实测断驱点 pwm/v ≈ 1.33，与此一致；旧的 255/500=0.51 只有实际
- * 需要的 40%，目标 160 时前馈 82 + Kp 23 + 积分上限 80 卡在 185，实测只能到 140。 */
+/* 前馈 = 满 PWM 255 ÷ VEHICLE_MAX_SPEED_CM_S（25 mm 轮初值 255/240 ≈ 1.0625 PWM/(cm/s)；
+ * 旧 48 mm 底盘曾实测 190 cm/s / 1.34，换新车模后须在直道实测 speed/(pwm/255) 外推校准）。 */
 #define SPEED_FEEDFORWARD             (255.0f / VEHICLE_MAX_SPEED_CM_S)
 
 /* ==================== 六、编码器反馈与堵转保护 ====================
@@ -328,13 +328,16 @@
 
 /* ==================== 七、串级转向外环（二次项非线性 PD）+ 内环（LADRC/PID）与速度规划 ====================
  * 外环（灰度位置偏差 -7..+7）输出期望偏航角速度 omega_ref (rad/s)，无积分项 I=0 防出弯甩尾；
- * 内环（1 kHz 陀螺仪角速度环）输出左右轮目标半差（cm/s），正修正使左快右慢（右转）。
+ * 内环（500 Hz 陀螺仪角速度环，直连 1 kHz 零滞后角速度）输出左右轮目标半差（cm/s），正修正使左快右慢（右转）。
  */
 #ifndef OUTER_KP1_RAD_S
 #define OUTER_KP1_RAD_S               0.040f  /* 线性项：小偏差直道低增益，丝滑不画龙 */
 #endif
 #ifndef OUTER_KP2_RAD_S
-#define OUTER_KP2_RAD_S               0.032f  /* 二次项：大偏差平方级拉回，兼顾直道稳与急弯不丢线 */
+#define OUTER_KP2_RAD_S               0.032f  /* 二次项：中小偏差温和拉回，保持直道稳态不放大 ±1 量化抖动 */
+#endif
+#ifndef OUTER_EDGE_KP2_RAD_S
+#define OUTER_EDGE_KP2_RAD_S          0.270f  /* 外缘死区二次项（|e|>3 生效）：不干扰中内区直道稳态，平滑提升急弯曲率权限 */
 #endif
 #ifndef OUTER_KD_RAD_S
 #define OUTER_KD_RAD_S                0.0014f /* 外环温和微分阻尼（防 ±1 离散灰度抖动放大，主阻尼由内环角速度承担） */
@@ -343,10 +346,10 @@
 #define OUTER_DERIVATIVE_TAU_S        0.012f
 #endif
 #ifndef OUTER_CURVE_SPEED_REF_CM_S
-#define OUTER_CURVE_SPEED_REF_CM_S    90.0f   /* 速度增益参考：高速时仅放大二次项保直道稳、急弯狠 */
+#define OUTER_CURVE_SPEED_REF_CM_S    90.0f   /* 速度增益参考：高速时按车速放大二次项保直道稳、急弯狠 */
 #endif
 #ifndef OUTER_CURVE_SPEED_MAX_SCALE
-#define OUTER_CURVE_SPEED_MAX_SCALE   2.0f
+#define OUTER_CURVE_SPEED_MAX_SCALE   2.2f
 #endif
 #ifndef OUTER_MAX_YAW_RATE_RAD_S
 #define OUTER_MAX_YAW_RATE_RAD_S      18.0f   /* 外环期望角速度饱和上限 (~1031 deg/s) */
@@ -398,7 +401,28 @@
 #define ENCODER_YAW_DAMPING_CM_S_PER_RAD_S 4.0f
 #endif
 
-#define POSITION_CURVE_SLOWDOWN       0.0f    /* 最大位置偏差时，相对路段基础速度的降速比例。 */
+#define POSITION_CURVE_SLOWDOWN       0.0f    /* 路径模式下最大位置偏差时的降速比例（保持 0，避免影响已标定包络）。 */
+#ifndef PURE_CURVE_SLOWDOWN_MAX
+#define PURE_CURVE_SLOWDOWN_MAX       0.35f   /* 纯巡线（PRESET_ROUTE_ENABLED=0）外缘大偏差(|pos|>3.5)最大降速比例。 */
+#endif
+#ifndef PURE_CORNER_MEMORY_MS
+#define PURE_CORNER_MEMORY_MS         120U    /* 纯巡线急弯单边出线记忆时窗，供直角/45°盲区转向搜索使用。 */
+#endif
+#ifndef PURE_CORNER_MEMORY_CM
+#define PURE_CORNER_MEMORY_CM         10.0f   /* 纯巡线急弯单边出线记忆距离窗（cm）。 */
+#endif
+#ifndef PURE_CORNER_SEARCH_RADIUS_CM
+#define PURE_CORNER_SEARCH_RADIUS_CM  9.5f    /* 纯巡线急弯转弯搜索半径（cm，保内轮正转扫线）。 */
+#endif
+#ifndef PURE_CORNER_SEARCH_MAX_CM
+#define PURE_CORNER_SEARCH_MAX_CM     26.0f   /* 纯巡线急弯搜索最大弧长（cm），超限仍按 LINE_STOP_LOST 停车。 */
+#endif
+#ifndef PURE_CORNER_SEARCH_TIMEOUT_MS
+#define PURE_CORNER_SEARCH_TIMEOUT_MS 800U    /* 纯巡线急弯搜索最大时长（ms），超限按 LINE_STOP_LOST 停车。 */
+#endif
+#ifndef PURE_CORNER_SEARCH_MAX_TURN_RAD
+#define PURE_CORNER_SEARCH_MAX_TURN_RAD 1.95f /* 纯巡线急弯最大转角界限（~112°），超限按 LINE_STOP_LOST 停车。 */
+#endif
 /* 转弯速度功能独立开关：修改头文件后 pio run，不增加构建环境。 */
 #ifndef TURN_APPROACH_SLOWDOWN_ENABLED
 #define TURN_APPROACH_SLOWDOWN_ENABLED 1
@@ -683,7 +707,7 @@
 #define HEXAGON_ACTION_MAX_CM         400.0f
 #define HEXAGON_OVERANGLE_RAD           2.0943951f /* at most 120 deg after minimum yaw */
 
-/* 2026-11-19: total-segment planning; table cruise applies above 70 cm (covers 85 cm rows). */
+/* 兼容保留常量：route_cruise_speed() 不再以 70 cm / 60 cm/s 覆盖路径表内的 cruise_speed。 */
 #ifndef ROUTE_SHORT_SPEED_CM_S
 #define ROUTE_SHORT_SPEED_CM_S 60.0f
 #endif
@@ -734,7 +758,7 @@
 #define JUNCTION_CROSS_KP 2.0f /* (cm/s) differential per cm of pose cross-track */
 #define POSE_PURSUIT_LOOKAHEAD_CM 30.0f
 #ifndef STRAIGHT_YAW_DAMPING
-#define STRAIGHT_YAW_DAMPING 2.8f /* 兼容保留常量（现由 1 kHz LADRC/PID 内环闭环控制角速度） */
+#define STRAIGHT_YAW_DAMPING 2.8f /* 兼容保留常量（现由 500 Hz LADRC/PID 内环闭环控制角速度） */
 #endif
 /* Generic INS circular-arc roundabout parameters (dynamically anchored at entry). */
 #define HEXAGON_ARC_RADIUS_CM          32.5f

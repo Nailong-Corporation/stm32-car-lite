@@ -11,7 +11,7 @@
 #endif
 
 /* 丢线/宽线/多区域保持超限后是否自动停车，修改后重新编译。
- * 1：保留最后稳定线起 400 ms / 编码器异常后 8 cm 的停车；
+ * 1：保留最后稳定线起 400 ms / 编码器异常后 15 cm (INTERFERENCE_MAX_DISTANCE_CM) 的停车；
  * 0：继续低速保持并等待连续有效线恢复；不关闭路径/反馈/时序/按键停车。
  * 关闭后可能持续离开赛道，调试时须具备人工停车条件。 */
 #ifndef LOST_LINE_STOP_ENABLED
@@ -32,7 +32,8 @@
 #endif
 
 /* 控制时基：500 Hz (2 ms) 控制周期（64 MHz 无 FPU 下实测 LINE_TRACKING 约 1.2~1.5 ms，
- * 1 ms 周期会触发 timing_guard 超时锁存 LINE_STOP_FAULT；2 ms 与 1 kHz 陀螺内环配合留足余量）。
+ * 1 ms 周期会触发 timing_guard 超时锁存 LINE_STOP_FAULT；2 ms 与 500 Hz 陀螺角速度内环配合，
+ * 直连 MPU6050 1 kHz 零滞后输出并留足计算余量）。
  * 允许主机旧夹具通过 -D 覆盖 CONTROL_PERIOD_MS / CONTROL_MAX_INTERVAL_MS。 */
 #ifndef CONTROL_PERIOD_MS
 #define CONTROL_PERIOD_MS           2U
@@ -42,6 +43,12 @@
 #endif
 #ifndef SENSOR_FILTER_SAMPLES
 #define SENSOR_FILTER_SAMPLES       3U /* 3 帧 2-of-3 多数表决抗单帧毛刺 */
+#endif
+#ifndef GRAY_BUS_FAULT_CONFIRM_FRAMES
+#define GRAY_BUS_FAULT_CONFIRM_FRAMES 3U   /* 连续 3 帧总线读取失败确认异常，屏蔽旧掩码 */
+#endif
+#ifndef GRAY_BUS_FAULT_TIMEOUT_MS
+#define GRAY_BUS_FAULT_TIMEOUT_MS     200U /* 灰度总线持续失效超时锁存 LINE_STOP_FAULT */
 #endif
 #include "motion_config.h"
 #if ENCODER_CONTROL_ENABLED

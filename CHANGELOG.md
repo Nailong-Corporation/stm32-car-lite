@@ -6,6 +6,34 @@
 
 ---
 
+## 2026-11-30
+
+### 逐一修复并优化 DeepSeek 提交的全部 15 个 issue（`#1`–`#15`）
+- **改动汇总**：
+  1. **#1（小角度纯弯无分支触发）**：[`include/route.h`](include/route.h)、[`src/route.c`](src/route.c) 为 `15°–60°` 小角度 `CUSTOM_TURN` 增加 `bend_gate` / `bend_deflected` 授权路径，段距门禁后无岔路分支亦可随持续弯道偏转触发，不再在 `search_pending` 卡死低速爬行。
+  2. **#2（默认纯巡线急弯脱线保护）**：[`include/motion_config.h`](include/motion_config.h)、[`include/line_follow.h`](include/line_follow.h)、[`src/line_follow.c`](src/line_follow.c) 为 `PRESET_ROUTE_ENABLED=0` 增加 `PURE_CORNER_MEMORY_*`（`120 ms / 10 cm`）单边急弯记忆与 `PURE_CORNER_SEARCH_*`（`9.5 cm` 半径、`26 cm / 800 ms / 1.95 rad`）有界搜线，并加入 `PURE_CURVE_SLOWDOWN_MAX = 0.35f` 弯道适度减速；重获 `GRAY_VALID` 后保留搜线状态直至稳定退出异常保持。
+  3. **#3（外环急弯曲率不足）**：[`include/motion_config.h`](include/motion_config.h)、[`src/steer_control.c`](src/steer_control.c) 维持直道基础增益 `OUTER_KP1_RAD_S = 0.040f` / `OUTER_KP2_RAD_S = 0.032f` 不变，在默认主参数且 `|e| > 3.0f` 进入外侧通道时平滑 `C¹` 接入 `OUTER_EDGE_KP2_RAD_S = 0.270f`，并提升速度放缩上限 `OUTER_CURVE_SPEED_MAX_SCALE = 2.2f`，兼顾直道稳态抑制与小半径过弯能力。
+  4. **#4（`<= 70 cm` 短段强制 `60 cm/s` 钳位）**：[`src/route.c`](src/route.c) 移除 `route_cruise_speed()` 中按 `ROUTE_LONG_SEGMENT_CM` 截断为 `ROUTE_SHORT_SPEED_CM_S` 的逻辑，正段距直接按路径表 `cruise_speed` 执行。
+  5. **#5（滚动圆弧统一按 90° 校验腿长且静默失效）**：[`include/route.h`](include/route.h)、[`src/route.c`](src/route.c)、[`include/main.h`](include/main.h)、[`src/main.c`](src/main.c) 重写 `corner_arc_check()` 按实际转角校验出弯直道 `>= 2*R*tan(|target|/2) + 4 cm`，并新增 `CornerArcDisabledReason` 显式输出到 `g_diagnostics.route_arc_disabled_reason`。
+  6. **#6（`VEHICLE_MAX_SPEED_CM_S` 注释漂移与路径表上界缺失）**：[`include/motion_config.h`](include/motion_config.h) 对齐 `240.0f` 注释；[`src/route.c`](src/route.c) 在 `route_init()` 中校验 `cruise_speed <= fminf(VEHICLE_MAX_SPEED_CM_S, WHEEL_TARGET_MAX_CM_S)`。
+  7. **#7（`ROUTE_BRAKING` 滑过 `E` 沿用旧确认锚点）**：[`src/route.c`](src/route.c) 在 `begin_action()` 显式处理超 `E` 滑行：越过 `<= enter_tol` 时在当前轮轴重锚定 `arc_entry_override` 启动圆弧，`enter_tol < overrun <= K + enter_tol` 降级切点枢轴 (`arc_brake_fallback_pivot`)，超出 `K + enter_tol` 报 `ROUTE_FAILURE_ENTRY_SPEED`。
+  8. **#8（非 90° 圆弧 `arc_progress_rad` 跨 `E` 回跳）**：[`include/route.h`](include/route.h)、[`src/route.c`](src/route.c) 引入 `arc_entry_lead_rad` 锁存跨点前馈角，确保 `arc_progress_rad` 跨越 `E` 严格单调递增。
+  9. **#9 / #10（枢轴 3.4° 阶跃与 `settle_rad` 口径不统一）**：[`include/route.h`](include/route.h)、[`src/route.c`](src/route.c)、[`src/line_follow.c`](src/line_follow.c) 抽取统一 `route_corner_arc_settle_rad()`（含 `ODOMETRY_HEADING_SCALE`），并在备用枢轴中以动态缩放后的 `JUNCTION_SETTLE_BAND_RAD`（下限 `0.12 rad`）平滑平方根收敛配合抗低速堵转兜底。
+  10. **#11 / #12（`HEXAGON` 缩放不一致与 500 Hz 零滞后角速度统一）**：[`src/line_follow.c`](src/line_follow.c)（及同步 [`test/test_hexagon.c`](test/test_hexagon.c)）使 `HEXAGON` 在 IMU/编码器模式统一使用 `ODOMETRY_HEADING_SCALE`，并将 `HEXAGON`、`corner_arc`、`ROUTE_RECOVERING`、枢轴阻尼切到无 30 ms 滤波滞后的 `yaw_rate_rad_s`（`bar_hold` 保留 `turn_yaw_rate_rad_s`）；同步更新内环注释为 `500 Hz`。
+  11. **#13（灰度总线故障静默回放旧帧）**：[`include/control_config.h`](include/control_config.h)、[`include/line_follow.h`](include/line_follow.h)、[`src/line_follow.c`](src/line_follow.c)、[`include/main.h`](include/main.h)、[`src/main.c`](src/main.c) 在 `!gray_ok` 时复位 `gray_sensor` 并通过 `line_follow_set_gray_health()` 屏蔽 `GRAY_NONE`、拦截带故障 `START`，连续 `GRAY_BUS_FAULT_CONFIRM_FRAMES(3)` 帧且超时/超距即停机。
+  12. **#14（`ROUTE_REPEAT_COUNT=0U` 导致默认 `STOP` 表死循环）**：[`include/motion_config.h`](include/motion_config.h) 设 `ROUTE_REPEAT_COUNT 1U`；[`src/route.c`](src/route.c) 在 `route_init()` 拒绝“仅 1 项 `STOP` 且 `repeat_count == 0U`”。
+  13. **#15（文档同步）**：同步 [`AGENTS.md`](AGENTS.md)、[`README.md`](README.md) 中全部 drift 参数与 `board_config.h` 极性/编码器方向/帧容量/内环频率/新机制说明。
+- **验证**：
+  - 新增专项测试 [`test/test_deepseek_issues.c`](test/test_deepseek_issues.c) 与脚本 [`test/run_deepseek_issues_tests.sh`](test/run_deepseek_issues_tests.sh) 并接入 [`test/run_host_tests.sh`](test/run_host_tests.sh)。
+  - `sh test/run_deepseek_issues_tests.sh`（6 组配置）及全量 `sh test/run_host_tests.sh` **全部 PASS（退出码 `0`）**。
+  - 三种 PlatformIO ARM 交叉编译（`-Werror` 下源码零警告）与向量检查全部通过：
+    - 默认（`PRESET_ROUTE_ENABLED=0, STEER_INNER_MODE=1`）：RAM `7200 B (35.2%)`，Flash `29948 B (45.7%)`；`SysTick_Handler (08006e3c T)` / `HardFault_Handler (08006e4e T)` 独立于 `Default_Handler (08007528 T)`。
+    - `-DPRESET_ROUTE_ENABLED=1`：RAM `7200 B (35.2%)`，Flash `50964 B (77.8%)`。
+    - `-DSTEER_INNER_MODE=2`：RAM `7200 B (35.2%)`，Flash `29560 B (45.1%)`。
+  - **硬件状态**：未烧录、未下发指令、未实车验证。
+
+---
+
 ## 2026-11-29
 
 ### 放行 MPU-65xx 家族 WHO_AM_I，修复陀螺仪初始化永久失败

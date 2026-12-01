@@ -82,6 +82,9 @@ typedef struct {
     int16_t imu_gyro_raw[3]; /* [0]=X, [1]=Y, [2]=Z */
     uint8_t gray_bus_mode;   /* 0=GPIO, 1=I2C, 2=UART */
     bool gray_bus_healthy;
+    uint8_t gray_fault_streak;
+    uint32_t gray_fault_count;
+    uint8_t route_arc_disabled_reason;
     bool esc_enabled, esc_precharging;
     float esc_throttle;
     bool start_delay_active;

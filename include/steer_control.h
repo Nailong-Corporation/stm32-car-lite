@@ -29,7 +29,7 @@ void steer_inner_init(SteerInnerLoop *loop);
 void steer_inner_reset(SteerInnerLoop *loop);
 
 /**
- * @brief 1 kHz 转向角速度内环更新，输出两轮目标速度半差 (cm/s，右转为正)。
+ * @brief 500 Hz 转向角速度内环更新，输出两轮目标速度半差 (cm/s，右转为正)。
  */
 bool steer_inner_update(SteerInnerLoop *loop, float omega_ref, float measured_yaw_rate,
                         float forward_speed_cm_s, bool imu_active, float dt,

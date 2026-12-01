@@ -16,6 +16,7 @@ sh "$project_dir/test/run_status_led_tests.sh"
 sh "$project_dir/test/run_imu_sample_stability_tests.sh"
 
 # 3. Generic navigation & motion tests (component-free)
+sh "$project_dir/test/run_deepseek_issues_tests.sh"
 sh "$project_dir/test/run_fork_and_curve_tests.sh"
 sh "$project_dir/test/run_corner_arc_tests.sh"
 sh "$project_dir/test/run_pre_turn_decel_smoothness_tests.sh"
@@ -41,7 +42,7 @@ for invert in 0 1; do
             -DCONTROL_PERIOD_MS=5U -DSTARTUP_RAMP_TIME_S=1.0f \
             -fsanitize=address,undefined -fno-omit-frame-pointer \
             -I"$project_dir/include" -DGRAY_INVERT_ENABLED="$invert" \
-            -DMPU6050_ENABLED="$imu" -DODOMETRY_HEADING_SCALE=1.0f \
+            -DMPU6050_ENABLED="$imu" -DODOMETRY_HEADING_SCALE=0.748f \
             "$project_dir/test/test_hexagon.c" "$project_dir/src/gray_sensor.c" \
             "$project_dir/src/pid.c" "$project_dir/src/steer_control.c" \
             "$project_dir/src/odometry.c" "$project_dir/src/braking_planner.c" \

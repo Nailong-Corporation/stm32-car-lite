@@ -153,9 +153,7 @@ static void rig_step(SimRig *rig, uint8_t line_mask, HeadingSample imu_sample)
     rig->counts.left = (uint16_t)((int32_t)rig->counts.left + ENCODER_LEFT_SIGN * dl_ticks);
     rig->counts.right = (uint16_t)((int32_t)rig->counts.right + ENCODER_RIGHT_SIGN * dr_ticks);
 
-    bool imu_active = MPU6050_ENABLED && rig->follow.heading_source == HEADING_IMU &&
-                      imu_sample == HEADING_SAMPLE_OK;
-    float yaw_gain = imu_active ? 1.0f : ODOMETRY_HEADING_SCALE;
+    float yaw_gain = ODOMETRY_HEADING_SCALE;
     float dtheta = (dl_cm - dr_cm) / WHEEL_TRACK_CM * yaw_gain;
     float ds = 0.5f * (dl_cm + dr_cm);
     float mid_h = rig->body_heading_rad + 0.5f * dtheta;
@@ -404,7 +402,7 @@ static void run_closed_loop_speed_case(float turn_speed, float angle_deg, bool u
                     } else {
                         CHECK(rig.follow.right_target_cm_s > rig.follow.left_target_cm_s);
                     }
-                    float yaw_gain = (MPU6050_ENABLED && use_imu) ? 1.0f : ODOMETRY_HEADING_SCALE;
+                    float yaw_gain = ODOMETRY_HEADING_SCALE;
                     float expected_half_diff = (expected * (WHEEL_TRACK_CM / (2.0f * HEXAGON_ARC_RADIUS_CM))) /
                                                yaw_gain;
                     float actual_half_diff = fabsf(rig.follow.correction);

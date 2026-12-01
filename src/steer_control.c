@@ -28,7 +28,13 @@ bool steer_outer_pd_update(Pid *pd, float kp1, float kp2, float kd, float deriva
     float slope = pd->primed ? (error - pd->previous_error) / dt : 0.0f;
     float alpha = dt / (derivative_tau + dt);
     pd->derivative += alpha * (slope - pd->derivative);
-    float val = kp1 * error + kp2 * quad_scale * fabsf(error) * error + kd * pd->derivative;
+    float abs_e = fabsf(error);
+    float edge_excess = abs_e > 3.0f ? (abs_e - 3.0f) : 0.0f;
+    float edge_kp2 = (kp2 == OUTER_KP2_RAD_S) ? OUTER_EDGE_KP2_RAD_S : 0.0f;
+    float edge_sign = error >= 0.0f ? 1.0f : -1.0f;
+    float val = kp1 * error + kp2 * quad_scale * abs_e * error +
+                edge_kp2 * quad_scale * edge_excess * edge_excess * edge_sign +
+                kd * pd->derivative;
     if (!isfinite(val)) {
         pid_reset(pd);
         return false;

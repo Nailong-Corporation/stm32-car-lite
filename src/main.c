@@ -281,10 +281,21 @@ int main(void)
             if (!encoder_read(&counts)) Error_Handler();
 #endif
             uint8_t raw_mask = 0xFFU;
+            static bool prev_gray_ok = true;
             bool gray_ok = gray_driver_read(now_ms, &raw_mask);
             g_diagnostics.gray_bus_healthy = gray_ok;
-            GrayObservation observation = gray_sensor_update(&sensor, raw_mask,
-                line_follow_have_recent_position(&follow, now_ms), follow.reliable_position);
+            line_follow_set_gray_health(&follow, gray_ok);
+            GrayObservation observation = {0};
+            if (gray_ok) {
+                if (!prev_gray_ok) gray_sensor_init(&sensor);
+                observation = gray_sensor_update(&sensor, raw_mask,
+                    line_follow_have_recent_position(&follow, now_ms), follow.reliable_position);
+            } else {
+                gray_sensor_init(&sensor);
+                observation.kind = GRAY_NONE;
+                observation.raw_mask = raw_mask;
+            }
+            prev_gray_ok = gray_ok;
             bool imu_valid = false;
             float imu_heading_rad = 0.0f;
             HeadingSample heading_sample = HEADING_SAMPLE_FAULT_DATA;
@@ -453,6 +464,9 @@ int main(void)
             g_diagnostics.route_smooth_edge_rejections=follow.route.smooth_edge_rejections;
             g_diagnostics.route_turn_rad = follow.odometry.heading_rad - follow.route.entry_heading;
             g_diagnostics.route_index = (uint32_t)follow.route.index;
+            g_diagnostics.route_arc_disabled_reason = follow.route.arc_disabled_reason;
+            g_diagnostics.gray_fault_streak = follow.gray_fault_streak;
+            g_diagnostics.gray_fault_count = follow.gray_fault_count;
             g_diagnostics.stop_snapshot = follow.stop_snapshot;
             g_diagnostics.turn_exit[0] = follow.turn_exit[0];
             g_diagnostics.turn_exit[1] = follow.turn_exit[1];
