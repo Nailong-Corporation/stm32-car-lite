@@ -6,6 +6,7 @@ trap 'rm -f "$test_binary"' EXIT HUP INT TERM
 
 # 1. Core 1 kHz cascaded steering (LADRC / high-speed PID + Quadratic PD + 20ms hold + +-2000 dps)
 sh "$project_dir/test/run_steer_control_tests.sh"
+sh "$project_dir/test/run_speed_profiles_tests.sh"
 sh "$project_dir/test/run_lite_tests.sh"
 
 # 2. Timing, schedule, start delay, status LED & IMU sample stability

@@ -6,6 +6,35 @@
 
 ---
 
+## 2026-12-01
+
+### 联合仿真器修复转弯控制算法，新增可调物理抓地模型与三档可移植速度配置（稳定版 / 快速版 / 极速版）
+- **背景**：正式赛道尚未公布，需要在不写死赛道几何的前提下，结合 200 g 车重、1~5 N 负压、`μ_s=0.75 / μ_k=0.55` 及参数波动的真实动力学仿真，修复各类弯道（含大曲率、S 弯、直角与 120°~135° 锐角折弯）转向与抓地极限问题，并提供稳定/快速/极速三档可移植配置。
+- **固件改动**：
+  1. **赛道无关物理抓地模型与三档速度配置（[`include/motion_config.h`](include/motion_config.h)）**：
+     - 新增可 `-D` 覆盖的物理参数宏：`VEHICLE_MASS_KG = 0.2f`、`DOWNFORCE_MIN_N = 1.0f`、`DOWNFORCE_MAX_N = 5.0f`、`TIRE_MU_STATIC = 0.75f`、`TIRE_MU_KINETIC = 0.55f`、`TRACTION_REAR_LOAD_SHARE = 0.75f`、`CURVE_GOVERNOR_MIN_SPEED_CM_S = 30.0f`、`CURVE_GOVERNOR_SPEED_FLOOR_CM_S = 20.0f`。
+     - 新增 `SPEED_PROFILE` 编译期三选一（默认 `SPEED_PROFILE_STABLE = 1`），派生横向摩擦圆加速度 `PROFILE_LAT_ACCEL_CM_S2`、纵向牵引加速度 `PROFILE_TRACTION_ACCEL_CM_S2` 与纯巡线油门 `PROFILE_ESC_CRUISE_THROTTLE`：
+       - `1` 稳定版 (`STABLE`)：`ESC=0` `60/45 cm/s`、`ESC=1` `120/100 cm/s`，假设负压 `1.0 N`、`μ_lat = 0.8·μ_k`、`μ_trac = 0.85·μ_s`、`ESC = 0.85`；
+       - `2` 快速版 (`FAST`)：`ESC=0` `75/55 cm/s`、`ESC=1` `150/120 cm/s`，假设负压 `2.0 N`、`μ_lat = μ_k`、`μ_trac = 0.5·(μ_k+μ_s)`、`ESC = 0.90`；
+       - `3` 极速版 (`EXTREME`)：`ESC=0` `90/65 cm/s`、`ESC=1` `165/140 cm/s`，假设负压 `3.5 N`、`μ_lat = 0.9·μ_s`、`μ_trac = μ_s`、`ESC = 1.00`。
+     - 锐角折弯搜线边界扩展至 `PURE_CORNER_SEARCH_MAX_CM = 40.0f`、`PURE_CORNER_SEARCH_TIMEOUT_MS = 1200U`、`PURE_CORNER_SEARCH_MAX_TURN_RAD = 3.3f`，并新增 `PURE_CORNER_TIGHTEN_START/END_RAD = 1.0f/1.6f`、`PURE_CORNER_PIVOT_RADIUS_CM = 6.0f`、`PURE_CORNER_MIN_SPEED_CM_S = 25.0f`。
+  2. **转向纯几何前瞻与摩擦圆限速（[`include/steer_control.h`](include/steer_control.h)、[`src/steer_control.c`](src/steer_control.c)）**：
+     - 新增 `steer_line_preview_curvature()`、`steer_curve_speed_limit()`、`steer_corner_search_radius()`、`steer_friction_circle_speed()`、`steer_friction_outer_wheel_cap()` 与 `steer_corner_cue_direction()`。
+  3. **纯巡线转向/搜线与牵引限幅集成（[`include/line_follow.h`](include/line_follow.h)、[`src/line_follow.c`](src/line_follow.c)、[`include/speed_control.h`](include/speed_control.h)、[`src/speed_control.c`](src/speed_control.c)）**：
+     - 纯巡线 `compute_tracking_steering()` 在 `|position| > 1.0 && fwd > 20 cm/s` 时平滑叠加 `0.85 × blend × sign × fwd × κ_preview` 纯追踪曲率前馈；
+     - 巡线与急弯搜线集成摩擦圆速度上限、反侧假边线屏蔽（`opposite_search_edge`）、半径 `9.5 → 6.0 cm` 渐进收紧及入弯初速过渡；
+     - `SpeedControl` 新增 `traction_accel_cm_s2` 加速斜率限幅防止起步/出弯猛踩空转；纯巡线 ESC 巡航油门切至 `PROFILE_ESC_CRUISE_THROTTLE`。
+  4. **测试**：新增 [`test/test_speed_profiles.c`](test/test_speed_profiles.c) 与 [`test/run_speed_profiles_tests.sh`](test/run_speed_profiles_tests.sh)（覆盖 `SPEED_PROFILE=1/2/3 × ESC_ENABLED=0/1` 6 组矩阵），接入 [`test/run_host_tests.sh`](test/run_host_tests.sh)。
+- **仿真器同步改动（`/Users/zhendong/Documents/stm32car_simulator`）**：
+  - 同步固件三档配置、前瞻曲率前馈、摩擦圆限速、牵引加速限幅与锐角渐进收紧搜线算法；新增可调库仑摩擦/负压/车重及参数波动动力学模型（`src/sim/vehicle_dynamics.ts`）、多弯型测试画廊（`src/track/curve_gallery.ts`）及鲁棒性测试脚本（`tests/robustness.mjs`）；清理临时调试脚本 `tests/dbg/dbg_gallery.mjs`、`tests/dbg/dbg_physics_route.mjs`。
+- **验证**：
+  - **主机回归**：`sh test/run_host_tests.sh` **端到端全绿 PASS（退出码 `0`）**，其中 `run_speed_profiles_tests.sh` 6 组矩阵（`profile=1/2/3 × esc=0/1`）全部 PASS。
+  - **ARM 交叉编译**：全部 6 组配置 **`[SUCCESS]`**，项目源码零警告：`SPEED_PROFILE=1/2/3`（默认 `PRESET_ROUTE_ENABLED=0, STEER_INNER_MODE=1`）均为 RAM `7324 B (35.8%)`、Flash `34144 B (52.1%)`；`-DESC_ENABLED=1` 为 RAM `7324 B (35.8%)`、Flash `34748 B (53.0%)`；`-DPRESET_ROUTE_ENABLED=1` 为 RAM `7220 B (35.3%)`、Flash `51132 B (78.0%)`；`-DSTEER_INNER_MODE=2` 为 RAM `7324 B (35.8%)`、Flash `33756 B (51.5%)`；`arm-none-eabi-nm` 核对 `SysTick_Handler (0x08007cd8 T)` 与 `HardFault_Handler (0x08007cea T)` 独立于 `Default_Handler (0x08008510 T)`。
+  - **仿真器测试**：`npm test`（`node tests/run.mjs`）**全项 PASS**；`FW_DIR=... npm run parity` C-vs-TS 逐帧一致性 **PASS**（scheme 0: 16985 帧 / 88 事件 / 最大目标误差 `0.000057 cm/s`；scheme 1: 19038 帧 / 133 事件 / 最大目标误差 `0.562973 cm/s`）；`node tests/robustness.mjs` 含参数波动弯道画廊回归 **PASS**（稳定版 `114/114 = 100.0%`、总均时 `81.22 s`；快速版 `90/114 = 78.9%`、`55.06 s`；极速版 `72/114 = 63.2%`、`39.07 s`）；`npx tsc --noEmit` 零错误。
+  - **硬件状态**：未烧录、未下发指令、未实车验证。
+
+---
+
 ## 2026-11-30
 
 ### 逐一修复并优化 DeepSeek 提交的全部 15 个 issue（`#1`–`#15`）

@@ -191,6 +191,7 @@ typedef struct {
     uint32_t pure_corner_start_ms;
     float pure_corner_start_cm;
     float pure_corner_start_heading_rad;
+    float pure_corner_start_speed_cm_s;
     /* 2026-11-08 START 时对齐 IMU 相对航向的零点：位姿导航假设「START 瞬间车头朝向
      * 赛道起点航向、里程位姿为零」。上电后被搬动/旋转过的车体会让相对航向不为 0，
      * 旧换算 world = h − π/2 会把本行 waypoint 算到车后，位姿触发在 d≈0 就接受动作

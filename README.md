@@ -56,18 +56,22 @@ STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + 八路数字灰度（GPIO 
 
 ## 1. 当前重构状态与边界（stm32-car-lite）
 
-**轻量化极速抗干扰版与 DeepSeek #1–#15 优化状态（2026-11-30 更新）：**
+**轻量化极速抗干扰版、物理抓地三档配置与弯道控制优化状态（2026-12-01 更新）：**
 
 - **500 Hz（2 ms）高速串级控制与陀螺零滞后接入**：控制周期固定 **`2 ms (500 Hz)`**（`CONTROL_PERIOD_MS = 2U`、`CONTROL_MAX_INTERVAL_MS = 6 ms`，在 64 MHz 无 FPU 下为实测 ~1.2~1.56 ms 的全套双环/LADRC/I²C 周期留足余量），灰度 `SENSOR_FILTER_SAMPLES = 3U`（2-of-3 多数表决滤波），轮速低通 **`10 ms`**。[`src/main.c`](src/main.c) 直接将 `imu.gyro_z_rate_rad_s` 零相位滞后送入控制内环，并在圆弧/环岛/`RECOVERING`/枢轴阻尼中全面改用零滞后 `yaw_rate_rad_s`（`bar_hold` 保留 30 ms 滤波 `turn_yaw_rate_rad_s`）。
 - **转向内环（物理抗干扰核心）：500 Hz 陀螺仪角速度一阶 LADRC（首选）/ 高速 PID（备选）**：[`include/steer_control.h`](include/steer_control.h) / [`src/steer_control.c`](src/steer_control.c) 通过 `STEER_INNER_MODE` 编译期二选一：
   - `STEER_INNER_LADRC (1)`（默认）：一阶线性自抗扰控制器，二阶离散 LESO 实时观测减速带冲击、单轮打滑、侧风、负压波动及左右电机不一致性等“总扰动”并在控制步长内反向力矩抵消（1 ms 冲击测试最大偏航角 `0.0519 rad` vs 备选 PID `0.0940 rad`）。
   - `STEER_INNER_PID (2)`：500 Hz 高速位置式 PID 备选内环（与外环协同切换仅改一个宏）。
-- **转向外环（巡线核心）：`C¹` 边缘增强二次项非线性 PD（严格 $I=0$）+ 20 ms 历史航向保持 + 纯巡线锐角搜索**：
-  - 外环采用**二次项非线性 PD**（`OUTER_KP1_RAD_S=0.040f`、`OUTER_KP2_RAD_S=0.032f`、`OUTER_KD_RAD_S=0.0014f`，严格 $I=0$）；在 `|e| <= 3` 保持柔和抑制直道画龙，默认主参数下当 `|e| > 3` 进入外侧通道时平滑 `C¹` 接入边缘高阶增益 `OUTER_EDGE_KP2_RAD_S = 0.270f`（并允许速度放缩上限 `OUTER_CURVE_SPEED_MAX_SCALE = 2.2f`），兼顾直道平稳与小半径急弯曲率能力。
-  - 遇到全白（`0x00` 断线/虚线）、全黑（`0xFF` 十字）或多区域（斑马线 `0x66`/`0x55` 等）干扰，冻结外环 PD 切入 `LINE_GAP_HOLD`，通过 16 槽环形缓冲锁存**进入干扰前 20 ms 的历史干净陀螺航向**；纯巡线模式（`PRESET_ROUTE_ENABLED=0`）下，若完全失线前 `120 ms / 10 cm` 内记住了有效单边急弯（`|pos| >= 4.0`），则自动进入 `pure_corner_searching` 沿 `R = 9.5 cm` 有界圆弧搜线（边界 `26 cm / 800 ms / 1.95 rad`），辅以 `PURE_CURVE_SLOWDOWN_MAX = 0.35` 弯道适度降速。
+- **转向外环（巡线核心）：`C¹` 边缘增强二次项非线性 PD（严格 $I=0$）+ 前瞻纯追踪曲率前馈 + 摩擦圆限速 + 锐角渐进收紧搜线**：
+  - 外环采用**二次项非线性 PD**（`OUTER_KP1_RAD_S=0.040f`、`OUTER_KP2_RAD_S=0.032f`、`OUTER_KD_RAD_S=0.0014f`，严格 $I=0$）；在 `|e| <= 3` 保持柔和抑制直道画龙，默认主参数下当 `|e| > 3` 进入外侧通道时平滑 `C¹` 接入边缘高阶增益 `OUTER_EDGE_KP2_RAD_S = 0.270f`（并允许速度放缩上限 `OUTER_CURVE_SPEED_MAX_SCALE = 2.2f`）。纯巡线模式（`PRESET_ROUTE_ENABLED=0`）在 `|position| > 1.0 && fwd > 20 cm/s` 时平滑叠加 `0.85 × blend × sign × fwd × κ_preview` 前瞻纯追踪曲率前馈，并通过 `steer_curve_speed_limit()` 按摩擦圆横向加速度 `PROFILE_LAT_ACCEL_CM_S2` 对前瞻曲率与实测曲率动态限速；速度环同步施加 `PROFILE_TRACTION_ACCEL_CM_S2` 纵向牵引加速限幅防打滑。
+  - 遇到全白（`0x00` 断线/虚线）、全黑（`0xFF` 十字）或多区域（斑马线 `0x66`/`0x55` 等）干扰，冻结外环 PD 切入 `LINE_GAP_HOLD`，通过 16 槽环形缓冲锁存**进入干扰前 20 ms 的历史干净陀螺航向**；纯巡线模式（`PRESET_ROUTE_ENABLED=0`）下，若完全失线前 `120 ms / 10 cm` 内记住了有效单边急弯（`|pos| >= 3.5` 或 `steer_corner_cue_direction` 单侧偏置线索），则自动进入 `pure_corner_searching` 沿动态收紧半径（`9.5 cm` 在转角 `1.0~1.6 rad` 线性收紧至 `6.0 cm`）与摩擦圆外轮限速有界搜线（边界 `40 cm / 1200 ms / 3.3 rad`，支持 120°~135° 锐角折弯并屏蔽反侧假边线），辅以 `PURE_CURVE_SLOWDOWN_MAX = 0.35` 弯道适度降速。
+- **可移植物理抓地模型与三档速度配置（`SPEED_PROFILE=1/2/3`，赛道无关）**：[`include/motion_config.h`](include/motion_config.h) 内置 200 g 车重（`VEHICLE_MASS_KG=0.2`）、1~5 N 负压（`DOWNFORCE_MIN/MAX_N=1/5`）、静/动摩擦系数（`TIRE_MU_STATIC=0.75`、`TIRE_MU_KINETIC=0.55`）参数（均支持 `-D` 覆盖），提供三档编译期配置，不绑定特定赛道几何：
+  - **`SPEED_PROFILE=1`（稳定版 `STABLE`，默认）**：按最差负压 `1.0 N` 与 `0.8×μ_k` 保守限速，无负压 `60/45 cm/s`、开负压 `120/100 cm/s`、`ESC=0.85`，稳定通过各类弯道与参数波动；
+  - **`SPEED_PROFILE=2`（快速版 `FAST`）**：提速并按 `2.0 N / μ_k` 设定抓地，无负压 `75/55 cm/s`、开负压 `150/120 cm/s`、`ESC=0.90`；
+  - **`SPEED_PROFILE=3`（极速版 `EXTREME`）**：按 `3.5 N / 0.9×μ_s` 满负压（`ESC=1.00`）优化速度，无负压 `90/65 cm/s`、开负压 `165/140 cm/s`。
 - **灰度总线运行时健康门控**：[`src/main.c`](src/main.c) 与 [`src/line_follow.c`](src/line_follow.c) 协同处理 `gray_driver_read()` 失败，不再静默喂给控制器缓存旧掩码：异常帧立即置 `GRAY_NONE`、禁止带总线故障 `START`，连续 `3` 帧且超过 `200 ms`（或超失线距离）直接触发保护停机（诊断 `gray_bus_healthy / gray_fault_streak / gray_fault_count`）。
 - **陀螺仪满量程 `±2000 °/s` 软硬件对齐**：MPU6050 硬件配为 `±2000 °/s`（`0x18U`）+ DLPF `98 Hz (0x02U)`，软件合法角速度天花板 `MPU6050_MAX_YAW_RATE_RAD_S = 34.0 rad/s (~1948 °/s)`，消除急弯高角速度伪故障降级；[`platformio.ini`](platformio.ini) 禁用 `-flto` 避免 `SysTick_Handler` 被覆盖。
-- **彻底清除电子元器件特例与旧赛道预设**：默认 `PRESET_ROUTE_ENABLED=0`（纯高速巡线，Flash `29948 B / 45.7%`，RAM `7200 B / 35.2%`），开启路径表 `PRESET_ROUTE_ENABLED=1` 时 Flash `50964 B / 77.8%`、RAM `7200 B / 35.2%`；新增 `ROUTE_REPEAT_COUNT = 1U` 默认单圈于 `STOP` 停机、`15°–60°` 小角度 `CUSTOM_TURN` 无岔路 `bend_gate` 过弯、取消 `<= 70 cm` 短段 `60 cm/s` 强制截断、按转角检验滚动圆弧出弯腿长、切点枢轴平滑平方根收敛、`HEXAGON` 统一使用 `ODOMETRY_HEADING_SCALE`。
+- **彻底清除电子元器件特例与旧赛道预设**：默认 `PRESET_ROUTE_ENABLED=0`（纯高速巡线，Flash `34144 B / 52.1%`，RAM `7324 B / 35.8%`），开启路径表 `PRESET_ROUTE_ENABLED=1` 时 Flash `51132 B / 78.0%`、RAM `7220 B / 35.3%`；新增 `ROUTE_REPEAT_COUNT = 1U` 默认单圈于 `STOP` 停机、`15°–60°` 小角度 `CUSTOM_TURN` 无岔路 `bend_gate` 过弯、取消 `<= 70 cm` 短段 `60 cm/s` 强制截断、按转角检验滚动圆弧出弯腿长、切点枢轴平滑平方根收敛、`HEXAGON` 统一使用 `ODOMETRY_HEADING_SCALE`。
 - **无刷负压风扇与灰度三模总线**：[`src/esc.c`](src/esc.c)（`PB11 / TIM2_CH4`，`ESC_ENABLED` 默认 `0`，置 `1` 启用）上电 `1000 µs` 解锁、START `0.25 s` 预增压、直道/过弯大偏角/制动动态调压；[`include/gray_bus_config.h`](include/gray_bus_config.h) 按 `GRAY_BUS_MODE` 三选一仅编译所选接口。
 - **探头与机械初值**：探头前伸 `GRAY_FORWARD_OFFSET_CM = 12.5 cm`、局部 INS 滚动圆弧半径 `CORNER_ARC_RADIUS_CM = 11.5 cm`、25 mm 轮 + 1000 线 × 1:10 编码器（`PULSE_DIR` 默认 `10000` 计数/圈）、[`src/mpu6050.c`](src/mpu6050.c) / [`src/tilt_guard.c`](src/tilt_guard.c) 支持任意 3D 竖装轴映射与 3D 重力防拿起保护。
 
@@ -78,21 +82,25 @@ STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + 八路数字灰度（GPIO 
 ## 2. 构建与验证
 
 ```sh
-pio run                                                # 默认构建：PRESET_ROUTE_ENABLED=0, STEER_INNER_MODE=1 (LADRC)
+pio run                                                # 默认构建：PRESET_ROUTE_ENABLED=0, SPEED_PROFILE=1 (STABLE), STEER_INNER_MODE=1 (LADRC)
+PLATFORMIO_BUILD_FLAGS="-DSPEED_PROFILE=2" pio run     # 快速版 (FAST)
+PLATFORMIO_BUILD_FLAGS="-DSPEED_PROFILE=3" pio run     # 极速版 (EXTREME)
 PLATFORMIO_BUILD_FLAGS="-DPRESET_ROUTE_ENABLED=1" pio run
 PLATFORMIO_BUILD_FLAGS="-DSTEER_INNER_MODE=2" pio run  # 备选：500 Hz 高速位置式 PID 内环
 sh test/run_host_tests.sh                              # 主机回归：ASan/UBSan，全套通过
+sh test/run_speed_profiles_tests.sh                    # 三档速度配置与物理抓地限速回归
 sh test/run_deepseek_issues_tests.sh                   # DeepSeek #1-#14 专项回归
 git diff --check                                       # 空白检查
 ```
 
-- 主机套件使用 C11/C99、`-Werror`、ASan/UBSan，覆盖两极性、三种控制模式、500 Hz 串级 LADRC/PID 抗干扰、20 ms 历史航向保持、HAL 假件、真实 IMU 驱动与故障注入；**当前已端到端全绿通过**。
-- 实测编译与验证结果（2026-11-30）：
-  - `pio run`（默认 `PRESET_ROUTE_ENABLED=0`, `STEER_INNER_MODE=1` LADRC）：SUCCESS，Flash **`29948 B (45.7%)`** / RAM **`7200 B (35.2%)`**；
-  - `-DPRESET_ROUTE_ENABLED=1`：SUCCESS，Flash **`50964 B (77.8%)`** / RAM **`7200 B (35.2%)`**；
-  - `-DSTEER_INNER_MODE=2`（PID 内环）：SUCCESS，Flash **`29560 B (45.1%)`** / RAM **`7200 B (35.2%)`**；
-  - 项目源码零警告，`arm-none-eabi-nm` 已核对 `SysTick_Handler (0x08006e3c T)` 与 `HardFault_Handler (0x08006e4e T)` 独立于 `Default_Handler (0x08007528 T)`；
-  - `sh test/run_host_tests.sh` 端到端全绿 PASS（依次通过 [`run_deepseek_issues_tests.sh`](test/run_deepseek_issues_tests.sh)、[`run_steer_control_tests.sh`](test/run_steer_control_tests.sh)、[`run_lite_tests.sh`](test/run_lite_tests.sh)、[`run_timing_guard_tests.sh`](test/run_timing_guard_tests.sh)、[`run_control_schedule_tests.sh`](test/run_control_schedule_tests.sh)、[`run_status_led_tests.sh`](test/run_status_led_tests.sh)、[`run_imu_sample_stability_tests.sh`](test/run_imu_sample_stability_tests.sh)、[`run_corner_arc_tests.sh`](test/run_corner_arc_tests.sh)、[`run_pre_turn_decel_smoothness_tests.sh`](test/run_pre_turn_decel_smoothness_tests.sh)、[`run_straight_gray_steer_tests.sh`](test/run_straight_gray_steer_tests.sh)、[`run_encoder_heading_scale_tests.sh`](test/run_encoder_heading_scale_tests.sh)、[`run_pose_turn_distance_tests.sh`](test/run_pose_turn_distance_tests.sh)、[`run_pose_node_authorization_tests.sh`](test/run_pose_node_authorization_tests.sh)、[`run_route_capacity_tests.sh`](test/run_route_capacity_tests.sh)、[`run_smooth_center_branch_tests.sh`](test/run_smooth_center_branch_tests.sh)、[`test_hexagon.c`](test/test_hexagon.c)、[`test_configured_start.c`](test/test_configured_start.c)、[`test_start_pose_realign.c`](test/test_start_pose_realign.c)、[`test_mpu6050.c`](test/test_mpu6050.c)、[`test_heading_scale.c`](test/test_heading_scale.c)、[`test_tilt_guard.c`](test/test_tilt_guard.c)、[`test_imu_heading.c`](test/test_imu_heading.c) 及全矩阵 `test_logic`/`test_encoder_hal`/`test_motor_hal`/`test_line_only`/`test_open_loop`/`test_loss_stop`/`test_floor_seam`）。
+- 主机套件使用 C11/C99、`-Werror`、ASan/UBSan，覆盖两极性、三种控制模式、三档速度配置与物理抓地限速、500 Hz 串级 LADRC/PID 抗干扰、20 ms 历史航向保持、HAL 假件、真实 IMU 驱动与故障注入；**当前已端到端全绿通过**。
+- 实测编译与验证结果（2026-12-01）：
+  - `pio run`（`SPEED_PROFILE=1/2/3`，默认 `PRESET_ROUTE_ENABLED=0`, `STEER_INNER_MODE=1` LADRC）：三档全部 SUCCESS，Flash **`34144 B (52.1%)`** / RAM **`7324 B (35.8%)`**；
+  - `-DESC_ENABLED=1`：SUCCESS，Flash **`34748 B (53.0%)`** / RAM **`7324 B (35.8%)`**；
+  - `-DPRESET_ROUTE_ENABLED=1`：SUCCESS，Flash **`51132 B (78.0%)`** / RAM **`7220 B (35.3%)`**；
+  - `-DSTEER_INNER_MODE=2`（PID 内环）：SUCCESS，Flash **`33756 B (51.5%)`** / RAM **`7324 B (35.8%)`**；
+  - 项目源码零警告，`arm-none-eabi-nm` 已核对 `SysTick_Handler (0x08007cd8 T)` 与 `HardFault_Handler (0x08007cea T)` 独立于 `Default_Handler (0x08008510 T)`；
+  - `sh test/run_host_tests.sh` 端到端全绿 PASS（依次通过 [`run_steer_control_tests.sh`](test/run_steer_control_tests.sh)、[`run_speed_profiles_tests.sh`](test/run_speed_profiles_tests.sh)、[`run_lite_tests.sh`](test/run_lite_tests.sh)、[`run_timing_guard_tests.sh`](test/run_timing_guard_tests.sh)、[`run_control_schedule_tests.sh`](test/run_control_schedule_tests.sh)、[`run_start_delay_tests.sh`](test/run_start_delay_tests.sh)、[`run_status_led_tests.sh`](test/run_status_led_tests.sh)、[`run_imu_sample_stability_tests.sh`](test/run_imu_sample_stability_tests.sh)、[`run_deepseek_issues_tests.sh`](test/run_deepseek_issues_tests.sh)、[`run_corner_arc_tests.sh`](test/run_corner_arc_tests.sh)、[`run_pre_turn_decel_smoothness_tests.sh`](test/run_pre_turn_decel_smoothness_tests.sh)、[`run_straight_gray_steer_tests.sh`](test/run_straight_gray_steer_tests.sh)、[`run_encoder_heading_scale_tests.sh`](test/run_encoder_heading_scale_tests.sh)、[`run_pose_turn_distance_tests.sh`](test/run_pose_turn_distance_tests.sh)、[`run_pose_node_authorization_tests.sh`](test/run_pose_node_authorization_tests.sh)、[`run_route_capacity_tests.sh`](test/run_route_capacity_tests.sh)、[`run_smooth_center_branch_tests.sh`](test/run_smooth_center_branch_tests.sh)、[`test_hexagon.c`](test/test_hexagon.c)、[`test_configured_start.c`](test/test_configured_start.c)、[`test_start_pose_realign.c`](test/test_start_pose_realign.c)、[`test_mpu6050.c`](test/test_mpu6050.c)、[`test_heading_scale.c`](test/test_heading_scale.c)、[`test_tilt_guard.c`](test/test_tilt_guard.c)、[`test_imu_heading.c`](test/test_imu_heading.c) 及全矩阵 `test_logic`/`test_encoder_hal`/`test_motor_hal`/`test_line_only`/`test_open_loop`/`test_loss_stop`/`test_floor_seam`）。
 - 仅 `ROUTE_NEW_ALGO_TESTS=1`（`run_turn_speed_unlock_tests.sh`）、`ROUTE_GENERATOR_CHECK=1`、`ROUTE_OLD_ENCODER_TESTS=1`、`test/run_pending_rewrite_tests.sh` 须显式环境变量开启，不在默认回归内。
 - CI（`.github/workflows/ci.yml`）只做 `pio run` + size + 上传固件，**不跑主机回归**。
 
@@ -208,7 +216,7 @@ right_pwm = base_pwm - correction_pwm
 ```
 
 正误差 = 目标线在右侧 → 正修正使左轮更快 → 向右转。两轮“正指令均向前”仍须架空确认。
-单区域宽度上限：编码器模式 6 路、PWM 模式 7 路，超宽按歧义。**只有可靠单一区域**才进**外环二次项非线性 PD**（无积分项 `I=0`，默认参数下 `|e| > 3` 平滑接入边缘增强曲率 `OUTER_EDGE_KP2_RAD_S = 0.270f`）输出期望角速度 $\omega_{\text{ref}}$ 给 **500 Hz 内环 LADRC / 高速 PID**；全白（`0x00`）/ 全黑（`0xFF`）/ 多区域斑马线立即冻结外环并切换**进入干扰前 20 ms 历史陀螺航向保持**（`LINE_GAP_HOLD`）笔直冲过，直至连续 `LINE_CONFIRM_SAMPLES=3` 帧稳定恢复窄线；纯巡线模式（`PRESET_ROUTE_ENABLED=0`）下若入白前记住了单边急弯，自动按 `R = 9.5 cm` 有界圆弧搜线找回新直道。3 帧逐路 2-of-3 多数滤波后再做分类（500 Hz 下约 `4 ms` / 2 帧延迟）；若灰度总线读取失败，控制器立即屏蔽旧缓存掩码。
+单区域宽度上限：编码器模式 6 路、PWM 模式 7 路，超宽按歧义。**只有可靠单一区域**才进**外环二次项非线性 PD**（无积分项 `I=0`，默认参数下 `|e| > 3` 平滑接入边缘增强曲率 `OUTER_EDGE_KP2_RAD_S = 0.270f`）输出期望角速度 $\omega_{\text{ref}}$ 给 **500 Hz 内环 LADRC / 高速 PID**；全白（`0x00`）/ 全黑（`0xFF`）/ 多区域斑马线立即冻结外环并切换**进入干扰前 20 ms 历史陀螺航向保持**（`LINE_GAP_HOLD`）笔直冲过，直至连续 `LINE_CONFIRM_SAMPLES=3` 帧稳定恢复窄线；纯巡线模式（`PRESET_ROUTE_ENABLED=0`）下若入白前记住了单边急弯，自动按动态收紧半径（`R = 9.5 → 6.0 cm`）与摩擦圆外轮限速有界圆弧搜线找回新直道。3 帧逐路 2-of-3 多数滤波后再做分类（500 Hz 下约 `4 ms` / 2 帧延迟）；若灰度总线读取失败，控制器立即屏蔽旧缓存掩码。
 
 `LOST_LINE_STOP_ENABLED=0` 只影响非路径实验；`PRESET_ROUTE_ENABLED=1` 时路径模式强制有界停车。
 
@@ -256,7 +264,7 @@ right_pwm = base_pwm - correction_pwm
 
 | 量 | 值（源码 `include/motion_config.h`） |
 |---|---|
-| 纯巡线（`PRESET_ROUTE_ENABLED=0`） | `ESC_ENABLED=0` 默认：`LINE_FOLLOW=60`、`HOLD=45`、`AMBIGUOUS=60 cm/s`（`-DESC_ENABLED=1`：`120 / 100 / 120 cm/s`） |
+| 纯巡线三档速度配置（`SPEED_PROFILE=1/2/3`，`PRESET_ROUTE_ENABLED=0`） | **`1` 稳定版 (`STABLE`，默认)**：`ESC=0` `60/45`、`ESC=1` `120/100 cm/s`（`1.0 N / 0.8·μ_k / ESC=0.85`）；<br>**`2` 快速版 (`FAST`)**：`ESC=0` `75/55`、`ESC=1` `150/120 cm/s`（`2.0 N / μ_k / ESC=0.90`）；<br>**`3` 极速版 (`EXTREME`)**：`ESC=0` `90/65`、`ESC=1` `165/140 cm/s`（`3.5 N / 0.9·μ_s / ESC=1.00`） |
 | 段内巡航（所有正段距行） | 直接按表内 `cruise_speed` 执行（已移除 `≤ 70 cm` 强制降到 `60 cm/s` 钳位） |
 | 弯前包络 | `base ≤ sqrt(v_entry² + 2·350·d)`，末 `4 cm` 硬压到入口速度；进入包络/圆弧收尾时激活 `decel_engaged` 连续线性撤除共模前馈 |
 | 入弯上限 / 转弯外轮 / 滚动圆弧 / 环岛圆弧轴速 | 表内 `turn_speed`（≤ `WHEEL_TARGET_MAX_CM_S`） |
@@ -272,7 +280,7 @@ right_pwm = base_pwm - correction_pwm
 | 场景 | 界限 |
 |---|---|
 | 普通 FOLLOW / 未确认候选 | 400 ms / 15 cm（`INTERFERENCE_MAX_DISTANCE_CM = 15.0f`）→ `LINE_STOP_LOST` |
-| 纯巡线单边脱线急弯搜索（`PRESET_ROUTE_ENABLED=0`） | `800 ms / 26 cm / 1.95 rad` |
+| 纯巡线单边脱线急弯搜索（`PRESET_ROUTE_ENABLED=0`） | `1200 ms / 40 cm / 3.3 rad`（半径 `9.5 → 6.0 cm` 渐进收紧） |
 | 位姿模式直行 / `bar_hold` 期间 | 2000 ms / 30 cm；`line_mask==0` 无条件 arm |
 | 灰度总线硬件故障 | 连续 3 帧且 `>= 200 ms` 或超失线距离 → `LINE_STOP_FAULT` |
 | 普通 EXECUTING / CLEARING | 由阶段时距接管，转 `RECOVERING` |

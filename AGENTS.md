@@ -35,7 +35,9 @@
        - `STEER_INNER_LADRC (1)`（默认首选）：一阶线性自抗扰控制器（二阶离散 LESO 实时估计包括减速带、单轮打滑、侧风、负压波动与左右电机差异在内的“总扰动” $z_2$ 并前馈抵消），参数 `LADRC_B0 = 6.0f`、`LADRC_WC_RAD_S = 28.0f`、`LADRC_WO_RAD_S = 90.0f`、`LADRC_Z2_LIMIT = 240.0f`、`LADRC_Z2_LEAK_PER_S = 23.5f`；带饱和反馈抗积分漂移。
        - `STEER_INNER_PID (2)`（备选）：高速位置式 PID（`YAW_RATE_PID_KP = 3.2f`、`KI = 20.0f`、`KD = 0.015f`、`INTEGRAL_LIMIT = 2.5f`、`DERIVATIVE_TAU_S = 0.004f`）。
        - IMU 不可用/降级时内环无缝回退到 `STEER_YAW_FF_CM_S_PER_RAD_S * omega_ref - ENCODER_YAW_DAMPING_CM_S_PER_RAD_S * yaw_rate`。
-5. 只有“可靠单一区域”才进外环非线性 PD；全白（`0x00` 断线/虚线）、全黑（`0xFF` 十字）、多区域（斑马线 `0x66`/`0x55` 等）或超宽都不能当成居中——外环立即冻结并切入 `LINE_GAP_HOLD`，通过 16 槽环形缓冲锁存**进入干扰前 `HEADING_HOLD_LOOKBACK_MS = 20 ms` 的历史干净陀螺航向**，由内环锁死车身笔直冲过干扰区直至重新扫到可靠窄线。纯巡线模式（`PRESET_ROUTE_ENABLED=0`）下，若进入完全失线前 `PURE_CORNER_MEMORY_MS = 120 ms / PURE_CORNER_MEMORY_CM = 10 cm` 内记住有效单边急弯（`|pos| >= 4.0`），则触发 `pure_corner_searching` 沿 `PURE_CORNER_SEARCH_RADIUS_CM = 9.5 cm` 有界圆弧搜线（边界 `26 cm / 800 ms / 1.95 rad`），重扫到 `GRAY_VALID` 时保持搜索窗直到稳定帧退出异常态后再回归常规巡线。
+5. 只有“可靠单一区域”才进外环非线性 PD；全白（`0x00` 断线/虚线）、全黑（`0xFF` 十字）、多区域（斑马线 `0x66`/`0x55` 等）或超宽都不能当成居中——外环立即冻结并切入 `LINE_GAP_HOLD`，通过 16 槽环形缓冲锁存**进入干扰前 `HEADING_HOLD_LOOKBACK_MS = 20 ms` 的历史干净陀螺航向**，由内环锁死车身笔直冲过干扰区直至重新扫到可靠窄线。纯巡线模式（`PRESET_ROUTE_ENABLED=0`）下：
+   - 外环在 `|position| > 1.0 && fwd > 20 cm/s` 时叠加纯追踪前瞻曲率前馈（`steer_line_preview_curvature`），并通过 `steer_curve_speed_limit()` 按摩擦圆横向加速度上限 `PROFILE_LAT_ACCEL_CM_S2` 对前瞻曲率与实测曲率动态限速；速度环同步施加 `PROFILE_TRACTION_ACCEL_CM_S2` 纵向牵引加速限幅防打滑。
+   - 若进入完全失线前 `PURE_CORNER_MEMORY_MS = 120 ms / PURE_CORNER_MEMORY_CM = 10 cm` 内记住有效单边急弯（`|pos| >= 3.5` 或 `steer_corner_cue_direction` 单侧偏置线索），则触发 `pure_corner_searching` 沿动态收紧半径（`steer_corner_search_radius`：`9.5 cm` 在转角 `1.0~1.6 rad` 线性收紧至 `PURE_CORNER_PIVOT_RADIUS_CM = 6.0 cm`）与摩擦圆外轮限速有界搜线（边界 `40 cm / 1200 ms / 3.3 rad`，支持 120°~135° 锐角折弯并屏蔽反侧假边线），重扫到同侧 `GRAY_VALID` 时保持搜索窗直到稳定帧退出异常态后再回归常规巡线。
 6. 里程/航向是**赛道绝对量**：`world = start + R(start_heading)·(odom.x, odom.y)`，`ROUTE_START_HEADING_RAD` 定义起点朝向。
    不要按起点航向再旋转一次。
 
@@ -102,7 +104,7 @@
 | 入口速度上限 / 转弯外轮 / 角点横线保持 / 滚动与环岛圆弧轴速 | 表内 `turn_speed`（≤ `WHEEL_TARGET_MAX_CM_S`）；实测轮速超限 → `ROUTE_BRAKING`（双轮 0） |
 | 入口 BRAKING 界限 | `2000 ms` / `24 cm` / 航向变化超限 → 转 `RECOVERING`（**不是**无线起转） |
 | 出弯 CLEARING 与提速 | 非圆弧 `min(turn_speed, JUNCTION_EXIT_SPEED_CM_S = 60)`；滚动圆弧保持 `arc_exit_speed_cm_s`（`turn_speed`）。圆弧与非圆弧转弯离口后经 `post_turn_aligning` 门禁（连续 3 帧窄线居中 `\|position\|<=1.5`、航向 `<=0.06 rad`、角速度 `<=0.50 rad/s`）：未达标前按 `POST_TURN_SLOW_ACCEL_CM_S2(250)` 缓升并封顶 `90 cm/s`，达标后切 `TURN_EXIT_ACCEL_CM_S2(1000)` 弹射提速 |
-| 纯巡线默认速度（`PRESET_ROUTE_ENABLED=0`） | `ESC_ENABLED=0`（默认无负压风扇）下：`LINE_FOLLOW_SPEED_CM_S = 60`、`HOLD_SPEED_CM_S = 45`、`AMBIGUOUS_SPEED_CM_S = 60`；`-DESC_ENABLED=1` 下：`120 / 100 / 120 cm/s` |
+| 纯巡线三档速度配置（`SPEED_PROFILE=1/2/3`，`PRESET_ROUTE_ENABLED=0`） | 赛道无关物理抓地模型（`VEHICLE_MASS_KG=0.2`、`DOWNFORCE_MIN/MAX_N=1/5`、`TIRE_MU_STATIC/KINETIC=0.75/0.55`，均支持 `-D` 覆盖）：<br>• **`1` 稳定版 (`STABLE`，默认)**：`ESC=0` `60/45`、`ESC=1` `120/100 cm/s`，假设负压 `1.0 N`、`μ_lat=0.8·μ_k`、`ESC=0.85`<br>• **`2` 快速版 (`FAST`)**：`ESC=0` `75/55`、`ESC=1` `150/120 cm/s`，假设负压 `2.0 N`、`μ_lat=μ_k`、`ESC=0.90`<br>• **`3` 极速版 (`EXTREME`)**：`ESC=0` `90/65`、`ESC=1` `165/140 cm/s`，假设负压 `3.5 N`、`μ_lat=0.9·μ_s`、`ESC=1.00` |
 | 通过型节点 | 不降速、不置 `post_turn_slow`（已删除 `<3` 口行 `COMPONENT_RECOVERY_SPEED_CM_S` 降速特例） |
 | 满速 / 前馈 | `VEHICLE_MAX_SPEED_CM_S = 240`（初值，待 25 mm 轮实测），`SPEED_FEEDFORWARD = 255/240` |
 | 单轮天花板 | `WHEEL_TARGET_MAX_CM_S = 500`（`route_init()` 额外校验 `cruise_speed <= min(VEHICLE_MAX_SPEED_CM_S, WHEEL_TARGET_MAX_CM_S)`） |
@@ -118,7 +120,7 @@
 | 场景 | 界限 |
 |---|---|
 | 普通 FOLLOW / 未确认候选 | `400 ms / 15 cm`（`INTERFERENCE_MAX_DISTANCE_CM = 15.0f`）→ `LINE_STOP_LOST` |
-| 纯巡线单边脱线急弯搜索 | `800 ms / 26 cm / 1.95 rad`（`PURE_CORNER_SEARCH_*`，`PRESET_ROUTE_ENABLED=0`） |
+| 纯巡线单边脱线急弯搜索 | `1200 ms / 40 cm / 3.3 rad`（`PURE_CORNER_SEARCH_*`，`PRESET_ROUTE_ENABLED=0`，半径 `9.5 → 6.0 cm` 渐进收紧） |
 | 位姿模式直行（`pose_mode`） / `bar_hold` 期间 | `2000 ms / 30 cm`（`POSE_BOUNDED_LOSS_MS/CM`）；**`line_mask==0` 无条件 arm**，不以位姿横偏为前提 |
 | 灰度硬件总线故障 | 连续 `GRAY_BUS_FAULT_CONFIRM_FRAMES = 3` 帧且 `>= GRAY_BUS_FAULT_TIMEOUT_MS(200 ms)` 或超失线距离 → `LINE_STOP_FAULT` |
 | 普通 EXECUTING/CLEARING | 由阶段时距接管（不是立即停车）；转 `RECOVERING` |
@@ -232,22 +234,25 @@
 
 ```sh
 sh test/run_host_tests.sh             # 主机回归（ASan/UBSan，两极性 + 多模式，现已全绿通过）
+sh test/run_speed_profiles_tests.sh   # 三档速度配置与物理抓地限速回归（SPEED_PROFILE=1/2/3 × ESC=0/1）
 sh test/run_deepseek_issues_tests.sh  # DeepSeek #1-#14 专项回归（pure_route=0 / preset_route=1 × invert=0/1）
-pio run                               # 默认构建：PRESET_ROUTE_ENABLED=0, STEER_INNER_MODE=1 (LADRC)
+pio run                               # 默认构建：PRESET_ROUTE_ENABLED=0, SPEED_PROFILE=1 (STABLE), STEER_INNER_MODE=1 (LADRC)
+PLATFORMIO_BUILD_FLAGS="-DSPEED_PROFILE=2" pio run  # 快速版 (FAST)
+PLATFORMIO_BUILD_FLAGS="-DSPEED_PROFILE=3" pio run  # 极速版 (EXTREME)
 PLATFORMIO_BUILD_FLAGS="-DPRESET_ROUTE_ENABLED=1" pio run
 PLATFORMIO_BUILD_FLAGS="-DSTEER_INNER_MODE=2" pio run
 git diff --check                      # 空白检查
 ```
 
-- **主机聚合套件与交叉编译已全绿通过（2026-11-30）**：`sh test/run_host_tests.sh` 依次全部 PASS：
+- **主机聚合套件与交叉编译已全绿通过（2026-12-01）**：`sh test/run_host_tests.sh` 依次全部 PASS：
   1. `run_deepseek_issues_tests.sh`（覆盖 45° 无分叉纯弯、纯巡线锐角失线恢复、边缘非线性曲率、`segment_length<=70` 不截断、按角度圆弧腿长检验、制动超限重锚/降级枢轴、非 90° 单调 `arc_progress_rad`、平滑枢轴收敛、`HEXAGON` 统一缩放、500 Hz 零滞后阻尼、灰度总线故障保护、`STOP` 单圈停机）；
-  2. `run_steer_control_tests.sh`（500 Hz 一阶 LADRC vs 高速 PID 抗 1 ms 减速带与持续打滑、二次项非线性 PD 无积分饱和、`0x00`/`0xFF`/`0x66`/`0x55` 20 ms 历史航向保持、`±2000 °/s` 高角速度不误降级）与 `run_lite_tests.sh`；
+  2. `run_steer_control_tests.sh`（500 Hz 一阶 LADRC vs 高速 PID 抗 1 ms 减速带与持续打滑、二次项非线性 PD 无积分饱和、`0x00`/`0xFF`/`0x66`/`0x55` 20 ms 历史航向保持、`±2000 °/s` 高角速度不误降级）、`run_speed_profiles_tests.sh`（`SPEED_PROFILE=1/2/3 × ESC_ENABLED=0/1` 摩擦圆限速、牵引加速限幅与锐角折弯渐进收紧搜线）与 `run_lite_tests.sh`；
   3. `run_timing_guard_tests.sh`、`run_control_schedule_tests.sh`、`run_status_led_tests.sh`、`run_imu_sample_stability_tests.sh`；
   4. 通用导航/运动套件：`run_corner_arc_tests.sh`、`run_pre_turn_decel_smoothness_tests.sh`、`run_straight_gray_steer_tests.sh`、`run_encoder_heading_scale_tests.sh`、`run_pose_turn_distance_tests.sh`、`run_pose_node_authorization_tests.sh`、`run_route_capacity_tests.sh`、`run_smooth_center_branch_tests.sh`；
   5. 通用 INS 环岛 `test_hexagon.c`（`invert=0/1 × imu=0/1`）；
   6. 启动/MPU6050/TiltGuard/IMU 降级矩阵（`test_configured_start.c`、`test_start_pose_realign.c`、`test_mpu6050.c`、`test_heading_scale.c`、`test_tilt_guard.c`、`test_imu_heading.c`）；
   7. 两极性与多模式全矩阵（`test_logic.c`、`test_encoder_hal.c`、`test_motor_hal.c`、`test_line_only.c`、`test_open_loop.c`、`test_loss_stop.c`、`test_floor_seam.c`）。
-- 三种配置交叉构建全部 `[SUCCESS]`：默认（RAM `7200 B / 35.2%`、Flash `29948 B / 45.7%`）、`-DPRESET_ROUTE_ENABLED=1`（RAM `7200 B / 35.2%`、Flash `50964 B / 77.8%`）、`-DSTEER_INNER_MODE=2`（RAM `7200 B / 35.2%`、Flash `29560 B / 45.1%`），`SysTick_Handler` 与 `HardFault_Handler` 独立于 `Default_Handler`。
+- 全配置交叉构建全部 `[SUCCESS]`：`SPEED_PROFILE=1/2/3`（默认 `PRESET_ROUTE_ENABLED=0, STEER_INNER_MODE=1`）均为 RAM `7324 B / 35.8%`、Flash `34144 B / 52.1%`；`-DESC_ENABLED=1` 为 RAM `7324 B / 35.8%`、Flash `34748 B / 53.0%`；`-DPRESET_ROUTE_ENABLED=1` 为 RAM `7220 B / 35.3%`、Flash `51132 B / 78.0%`；`-DSTEER_INNER_MODE=2` 为 RAM `7324 B / 35.8%`、Flash `33756 B / 51.5%`；`arm-none-eabi-nm` 已核对 `SysTick_Handler (0x08007cd8 T)` 与 `HardFault_Handler (0x08007cea T)` 独立于 `Default_Handler (0x08008510 T)`。
 - 仅 `ROUTE_NEW_ALGO_TESTS=1`（`run_turn_speed_unlock_tests.sh`）、`ROUTE_GENERATOR_CHECK=1`、`ROUTE_OLD_ENCODER_TESTS=1`、`test/run_pending_rewrite_tests.sh` 等未随 `run_host_tests.sh` 默认触发。
 - 仿真器（工作区外 `/Users/zhendong/Documents/stm32car_simulator`）**不在本仓库**：
   同名常量需手工同步；`ROUTE_GATE_LOOKAHEAD_CM` 等与固件 1:1 的差异要单独记录。

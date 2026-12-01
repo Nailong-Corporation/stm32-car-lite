@@ -10,6 +10,75 @@ static float clamp_sym(float value, float limit)
     return value;
 }
 
+float steer_line_preview_curvature(float position)
+{
+    if (!isfinite(position)) return 0.0f;
+    float y = fabsf(position) * 0.5f * GRAY_SENSOR_PITCH_CM;
+    float L = GRAY_FORWARD_OFFSET_CM;
+    return (2.0f * y) / (L * L + y * y);
+}
+
+float steer_curve_speed_limit(float position, float yaw_rate_rad_s,
+                              float forward_speed_cm_s, float lat_accel_cm_s2,
+                              float base_speed)
+{
+    if (!isfinite(base_speed) || !isfinite(lat_accel_cm_s2) || lat_accel_cm_s2 <= 0.0f) {
+        return base_speed;
+    }
+    float k_preview = steer_line_preview_curvature(position);
+    float v = isfinite(forward_speed_cm_s) ? forward_speed_cm_s : 0.0f;
+    float w = isfinite(yaw_rate_rad_s) ? fabsf(yaw_rate_rad_s) : 0.0f;
+    float k_meas = w / fmaxf(v, CURVE_GOVERNOR_SPEED_FLOOR_CM_S);
+    float kappa = fmaxf(k_preview, k_meas);
+    if (kappa <= 1.0e-6f) return base_speed;
+    float cap = fmaxf(CURVE_GOVERNOR_MIN_SPEED_CM_S, sqrtf(lat_accel_cm_s2 / kappa));
+    return fminf(base_speed, cap);
+}
+
+float steer_corner_search_radius(float turned_rad)
+{
+    float t = isfinite(turned_rad) ? fabsf(turned_rad) : 0.0f;
+    if (t <= PURE_CORNER_TIGHTEN_START_RAD) return PURE_CORNER_SEARCH_RADIUS_CM;
+    if (t >= PURE_CORNER_TIGHTEN_END_RAD) return PURE_CORNER_PIVOT_RADIUS_CM;
+    float k = (t - PURE_CORNER_TIGHTEN_START_RAD) /
+              (PURE_CORNER_TIGHTEN_END_RAD - PURE_CORNER_TIGHTEN_START_RAD);
+    return PURE_CORNER_SEARCH_RADIUS_CM +
+           (PURE_CORNER_PIVOT_RADIUS_CM - PURE_CORNER_SEARCH_RADIUS_CM) * k;
+}
+
+float steer_friction_circle_speed(float radius_cm, float lat_accel_cm_s2)
+{
+    if (!isfinite(radius_cm) || radius_cm <= 0.0f || !(lat_accel_cm_s2 > 0.0f)) {
+        return 0.0f;
+    }
+    return sqrtf(lat_accel_cm_s2 * radius_cm);
+}
+
+float steer_friction_outer_wheel_cap(float yaw_rate_rad_s, float lat_accel_cm_s2)
+{
+    float w = isfinite(yaw_rate_rad_s) ? fabsf(yaw_rate_rad_s) : 0.0f;
+    if (!(lat_accel_cm_s2 > 0.0f)) return 0.0f;
+    if (w < 0.05f) return WHEEL_TARGET_MAX_CM_S;
+    return fminf(WHEEL_TARGET_MAX_CM_S, lat_accel_cm_s2 / w + 0.5f * WHEEL_TRACK_CM * w);
+}
+
+int8_t steer_corner_cue_direction(uint8_t line_mask, uint8_t white_count)
+{
+    if ((line_mask & 0x18U) == 0U || white_count < 3U) return 0;
+    int lo = -1, hi = -1;
+    for (int i = 0; i < 8; ++i) {
+        if ((line_mask >> i) & 1U) {
+            if (lo < 0) lo = i;
+            hi = i;
+        }
+    }
+    float right_ext = (float)hi - 3.5f;
+    float left_ext = 3.5f - (float)lo;
+    if (right_ext - left_ext >= 2.0f) return 1;
+    if (left_ext - right_ext >= 2.0f) return -1;
+    return 0;
+}
+
 bool steer_outer_pd_update(Pid *pd, float kp1, float kp2, float kd, float derivative_tau,
                            float error, float quad_scale, float dt, float limit, float *output)
 {

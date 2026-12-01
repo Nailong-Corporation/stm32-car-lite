@@ -415,13 +415,25 @@
 #define PURE_CORNER_SEARCH_RADIUS_CM  9.5f    /* 纯巡线急弯转弯搜索半径（cm，保内轮正转扫线）。 */
 #endif
 #ifndef PURE_CORNER_SEARCH_MAX_CM
-#define PURE_CORNER_SEARCH_MAX_CM     26.0f   /* 纯巡线急弯搜索最大弧长（cm），超限仍按 LINE_STOP_LOST 停车。 */
+#define PURE_CORNER_SEARCH_MAX_CM     40.0f   /* 纯巡线急弯搜索最大弧长（cm），超限仍按 LINE_STOP_LOST 停车。 */
 #endif
 #ifndef PURE_CORNER_SEARCH_TIMEOUT_MS
-#define PURE_CORNER_SEARCH_TIMEOUT_MS 800U    /* 纯巡线急弯搜索最大时长（ms），超限按 LINE_STOP_LOST 停车。 */
+#define PURE_CORNER_SEARCH_TIMEOUT_MS 1200U   /* 纯巡线急弯搜索最大时长（ms），超限按 LINE_STOP_LOST 停车。 */
 #endif
 #ifndef PURE_CORNER_SEARCH_MAX_TURN_RAD
-#define PURE_CORNER_SEARCH_MAX_TURN_RAD 1.95f /* 纯巡线急弯最大转角界限（~112°），超限按 LINE_STOP_LOST 停车。 */
+#define PURE_CORNER_SEARCH_MAX_TURN_RAD 3.3f  /* 纯巡线急弯最大转角界限（支持 120°~135° 锐角折弯），超限仍按 LINE_STOP_LOST 停车。 */
+#endif
+#ifndef PURE_CORNER_TIGHTEN_START_RAD
+#define PURE_CORNER_TIGHTEN_START_RAD 1.0f    /* 锐角折弯搜索：转角超过此值后半径线性收紧至枢轴半径。 */
+#endif
+#ifndef PURE_CORNER_TIGHTEN_END_RAD
+#define PURE_CORNER_TIGHTEN_END_RAD   1.6f
+#endif
+#ifndef PURE_CORNER_PIVOT_RADIUS_CM
+#define PURE_CORNER_PIVOT_RADIUS_CM   6.0f
+#endif
+#ifndef PURE_CORNER_MIN_SPEED_CM_S
+#define PURE_CORNER_MIN_SPEED_CM_S    25.0f
 #endif
 /* 转弯速度功能独立开关：修改头文件后 pio run，不增加构建环境。 */
 #ifndef TURN_APPROACH_SLOWDOWN_ENABLED
@@ -496,11 +508,95 @@
 #ifndef TARGET_RISE_CM_S2
 #define TARGET_RISE_CM_S2           1000.0f
 #endif
+/* ==================== 物理抓地模型与三档速度配置（可移植、赛道无关） ====================
+ * 设计期物理参数（均可通过 -D 编译宏覆盖）：200 g 车重、1~5 N 负压、静摩擦 0.75 / 动摩擦 0.55。
+ * SPEED_PROFILE:
+ *   1 = 稳定版 (STABLE)  ：按最差负压(1 N)与动摩擦保守限速，稳定通过各类弯道与参数波动；
+ *   2 = 快速版 (FAST)    ：提速并适度信任抓地，不追求 100% 盲过极锐角折弯；
+ *   3 = 极速版 (EXTREME) ：尽可能优化直道/圆弧速度并满负压运行。 */
+#ifndef VEHICLE_MASS_KG
+#define VEHICLE_MASS_KG               0.2f
+#endif
+#ifndef GRAVITY_CM_S2
+#define GRAVITY_CM_S2                 981.0f
+#endif
+#ifndef DOWNFORCE_MIN_N
+#define DOWNFORCE_MIN_N               1.0f
+#endif
+#ifndef DOWNFORCE_MAX_N
+#define DOWNFORCE_MAX_N               5.0f
+#endif
+#ifndef TIRE_MU_STATIC
+#define TIRE_MU_STATIC                0.75f
+#endif
+#ifndef TIRE_MU_KINETIC
+#define TIRE_MU_KINETIC               0.55f
+#endif
+#ifndef TRACTION_REAR_LOAD_SHARE
+#define TRACTION_REAR_LOAD_SHARE      0.75f
+#endif
+#ifndef CURVE_GOVERNOR_MIN_SPEED_CM_S
+#define CURVE_GOVERNOR_MIN_SPEED_CM_S 30.0f
+#endif
+#ifndef CURVE_GOVERNOR_SPEED_FLOOR_CM_S
+#define CURVE_GOVERNOR_SPEED_FLOOR_CM_S 20.0f
+#endif
+
+#define SPEED_PROFILE_STABLE          1
+#define SPEED_PROFILE_FAST            2
+#define SPEED_PROFILE_EXTREME         3
+#ifndef SPEED_PROFILE
+#define SPEED_PROFILE                 SPEED_PROFILE_STABLE
+#endif
+#if SPEED_PROFILE != SPEED_PROFILE_STABLE && \
+    SPEED_PROFILE != SPEED_PROFILE_FAST && \
+    SPEED_PROFILE != SPEED_PROFILE_EXTREME
+#error "SPEED_PROFILE must be SPEED_PROFILE_STABLE(1), SPEED_PROFILE_FAST(2), or SPEED_PROFILE_EXTREME(3)"
+#endif
+
+#if SPEED_PROFILE == SPEED_PROFILE_STABLE
+#define PROFILE_LINE_SPEED_ESC_CM_S    120.0f
+#define PROFILE_LINE_SPEED_NO_ESC_CM_S  60.0f
+#define PROFILE_HOLD_SPEED_ESC_CM_S    100.0f
+#define PROFILE_HOLD_SPEED_NO_ESC_CM_S  45.0f
+#define PROFILE_DOWNFORCE_ASSUMED_N    DOWNFORCE_MIN_N
+#define PROFILE_GRIP_MU                (0.8f * TIRE_MU_KINETIC)
+#define PROFILE_TRACTION_MU            (0.85f * TIRE_MU_STATIC)
+#define PROFILE_ESC_CRUISE_THROTTLE    0.85f
+#elif SPEED_PROFILE == SPEED_PROFILE_FAST
+#define PROFILE_LINE_SPEED_ESC_CM_S    150.0f
+#define PROFILE_LINE_SPEED_NO_ESC_CM_S  75.0f
+#define PROFILE_HOLD_SPEED_ESC_CM_S    120.0f
+#define PROFILE_HOLD_SPEED_NO_ESC_CM_S  55.0f
+#define PROFILE_DOWNFORCE_ASSUMED_N    2.0f
+#define PROFILE_GRIP_MU                TIRE_MU_KINETIC
+#define PROFILE_TRACTION_MU            (0.5f * (TIRE_MU_KINETIC + TIRE_MU_STATIC))
+#define PROFILE_ESC_CRUISE_THROTTLE    0.90f
+#else /* SPEED_PROFILE_EXTREME */
+#define PROFILE_LINE_SPEED_ESC_CM_S    165.0f
+#define PROFILE_LINE_SPEED_NO_ESC_CM_S  90.0f
+#define PROFILE_HOLD_SPEED_ESC_CM_S    140.0f
+#define PROFILE_HOLD_SPEED_NO_ESC_CM_S  65.0f
+#define PROFILE_DOWNFORCE_ASSUMED_N    3.5f
+#define PROFILE_GRIP_MU                (0.9f * TIRE_MU_STATIC)
+#define PROFILE_TRACTION_MU            TIRE_MU_STATIC
+#define PROFILE_ESC_CRUISE_THROTTLE    1.00f
+#endif
+
+#if ESC_ENABLED
+#define PROFILE_ACTIVE_DOWNFORCE_N     PROFILE_DOWNFORCE_ASSUMED_N
+#else
+#define PROFILE_ACTIVE_DOWNFORCE_N     0.0f
+#endif
+#define PROFILE_GRIP_GRAVITY_CM_S2     (GRAVITY_CM_S2 * (1.0f + PROFILE_ACTIVE_DOWNFORCE_N / (VEHICLE_MASS_KG * 9.81f)))
+#define PROFILE_LAT_ACCEL_CM_S2        (PROFILE_GRIP_MU * PROFILE_GRIP_GRAVITY_CM_S2)
+#define PROFILE_TRACTION_ACCEL_CM_S2   (TRACTION_REAR_LOAD_SHARE * PROFILE_TRACTION_MU * PROFILE_GRIP_GRAVITY_CM_S2)
+
 #ifndef LINE_FOLLOW_SPEED_CM_S
 #if ESC_ENABLED
-#define LINE_FOLLOW_SPEED_CM_S        120.0f /* 有负压：编码器纯巡线基础速度（无路径表）；路径模式改用表中 cruise_speed。 */
+#define LINE_FOLLOW_SPEED_CM_S         PROFILE_LINE_SPEED_ESC_CM_S
 #else
-#define LINE_FOLLOW_SPEED_CM_S         60.0f /* 无负压：保守巡线基础速度，降低无吸附下的画龙与甩出风险。 */
+#define LINE_FOLLOW_SPEED_CM_S         PROFILE_LINE_SPEED_NO_ESC_CM_S
 #endif
 #endif
 
@@ -510,17 +606,13 @@
  */
 #ifndef HOLD_SPEED_CM_S
 #if ESC_ENABLED
-#define HOLD_SPEED_CM_S              100.0f  /* 完全丢线(0x00)保持的基础速度上限，单位 cm/s。 */
+#define HOLD_SPEED_CM_S                PROFILE_HOLD_SPEED_ESC_CM_S
 #else
-#define HOLD_SPEED_CM_S               45.0f  /* 无负压丢线保持速度上限，单位 cm/s。 */
+#define HOLD_SPEED_CM_S                PROFILE_HOLD_SPEED_NO_ESC_CM_S
 #endif
 #endif
 #ifndef AMBIGUOUS_SPEED_CM_S
-#if ESC_ENABLED
-#define AMBIGUOUS_SPEED_CM_S         120.0f  /* 全黑/斑马线多区域保持的基础速度上限，单位 cm/s。 */
-#else
-#define AMBIGUOUS_SPEED_CM_S          60.0f  /* 无负压歧义保持速度上限，单位 cm/s。 */
-#endif
+#define AMBIGUOUS_SPEED_CM_S           LINE_FOLLOW_SPEED_CM_S
 #endif
 #define HEADING_HOLD_LOOKBACK_MS     20U     /* 锁定进入干扰前 20 ms 的历史航向角，避开边沿畸变 */
 #define HEADING_HOLD_KP_RAD_S_PER_RAD 4.5f   /* 航向保持外环比例：航向误差 -> 期望角速度 (rad/s) */

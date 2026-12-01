@@ -16,6 +16,8 @@ void speed_control_reset(SpeedControl *s)
     s->reverse_pending = false;
     s->fault = SPEED_FAULT_NONE;
     s->fault_wheel = 0;
+    s->left_ref_cm_s = s->right_ref_cm_s = 0.0f;
+    s->ref_primed = false;
 }
 
 /**
@@ -26,6 +28,7 @@ void speed_control_init(SpeedControl *s)
     PidConfig c = {SPEED_KP, SPEED_KI, SPEED_KD, SPEED_INTEGRAL_LIMIT, PID_DERIVATIVE_TAU_S};
     pid_init(&s->left, c);
     pid_init(&s->right, c);
+    s->traction_accel_cm_s2 = 0.0f;
     speed_control_reset(s);
 }
 
@@ -151,6 +154,18 @@ bool speed_control_update_decel(SpeedControl *s, float lt, float rt, float lm, f
         }
     }
     float l = 0.0f, r = 0.0f, l_over = 0.0f, r_over = 0.0f;
+    if (fault == SPEED_FAULT_NONE && s->traction_accel_cm_s2 > 0.0f) {
+        if (!s->ref_primed) {
+            s->left_ref_cm_s = fmaxf(0.0f, lm);
+            s->right_ref_cm_s = fmaxf(0.0f, rm);
+            s->ref_primed = true;
+        }
+        float step = s->traction_accel_cm_s2 * dt;
+        if (lt > s->left_ref_cm_s + step) lt = s->left_ref_cm_s + step;
+        if (rt > s->right_ref_cm_s + step) rt = s->right_ref_cm_s + step;
+        s->left_ref_cm_s = lt;
+        s->right_ref_cm_s = rt;
+    }
     if (fault == SPEED_FAULT_NONE) {
         fault = wheel(&s->left, lt, lm, rt, dt, &s->left_stall_s, reverse_brake, decel_engaged, &l, &l_over);
         failed_wheel = 1;

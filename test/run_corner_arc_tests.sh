@@ -17,7 +17,7 @@ for invert in 0 1; do
                 -DPOST_TURN_SLOW_ACCEL_CM_S2=50.0f -DPOST_TURN_UNALIGNED_SPEED_CM_S=55.0f \
                 -DTURN_EXIT_ACCEL_CM_S2=400.0f -DLEFT_WHEEL_DIAMETER_CM=4.8f \
                 -DRIGHT_WHEEL_DIAMETER_CM=4.8f -DLEFT_COUNTS_PER_WHEEL_REV=1064.0f \
-                -DRIGHT_COUNTS_PER_WHEEL_REV=1064.0f \
+                -DRIGHT_COUNTS_PER_WHEEL_REV=1064.0f -DTRACTION_REAR_LOAD_SHARE=0.0f \
                 -I"$project_dir/include" \
                 "$project_dir/test/test_corner_arc.c" \
                 "$project_dir/src/gray_sensor.c" \

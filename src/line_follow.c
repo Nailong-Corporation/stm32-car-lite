@@ -115,8 +115,20 @@ static bool compute_tracking_steering(LineFollow *f, float position, float base_
                                OUTER_DERIVATIVE_TAU_S, position, quad_scale, dt,
                                OUTER_MAX_YAW_RATE_RAD_S, &omega_ref))
         return false;
-    f->outer_omega_ref_rad_s = omega_ref;
     float fwd = 0.5f * (f->odometry.left_speed_cm_s + f->odometry.right_speed_cm_s);
+#if !PRESET_ROUTE_ENABLED
+    /* 前瞻纯追踪曲率前馈（|position| > 1 时平滑介入）：给高速入弯提供与车速成正比的角速度指令，
+     * 同时保持直道区（|position| <= 1）零扰动。 */
+    if (fabsf(position) > 1.0f && fwd > 20.0f) {
+        float blend = fminf(1.0f, fabsf(position) - 1.0f);
+        float kappa = steer_line_preview_curvature(position);
+        float sign = position >= 0.0f ? 1.0f : -1.0f;
+        omega_ref = fmaxf(-OUTER_MAX_YAW_RATE_RAD_S,
+                          fminf(OUTER_MAX_YAW_RATE_RAD_S,
+                                omega_ref + 0.85f * blend * sign * fwd * kappa));
+    }
+#endif
+    f->outer_omega_ref_rad_s = omega_ref;
     return steer_inner_update(&f->inner_yaw, omega_ref, f->yaw_rate_rad_s, fwd,
                               f->heading_source == HEADING_IMU, dt, half_limit,
                               correction_out);
@@ -259,6 +271,7 @@ void line_follow_stop(LineFollow *f, LineStopReason reason)
     f->gray_fault_streak = 0U;
     f->pure_corner_dir = 0;
     f->pure_corner_searching = false;
+    f->pure_corner_start_speed_cm_s = 0.0f;
     heading_history_reset(f);
     pid_reset(&f->pid);
 #if ENCODER_CONTROL_ENABLED
@@ -643,7 +656,14 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         f->yaw_rate_rad_s = f->imu_yaw_rate_sample_rad_s;
     }
     f->imu_yaw_rate_sample_valid = false;
-    bool narrow = route_is_narrow_line(obs);
+#if !PRESET_ROUTE_ENABLED
+    bool opposite_search_edge = f->pure_corner_searching &&
+                                obs.kind == GRAY_VALID &&
+                                obs.position * (float)f->pure_corner_dir <= -5.0f;
+#else
+    bool opposite_search_edge = false;
+#endif
+    bool narrow = route_is_narrow_line(obs) && !opposite_search_edge;
     if (narrow) {
         if (f->valid_count < LINE_CONFIRM_SAMPLES) ++f->valid_count;
     } else f->valid_count = 0;
@@ -1312,17 +1332,12 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
 #if !PRESET_ROUTE_ENABLED
         f->pure_corner_searching = false;
         if (f->gray_bus_healthy) {
-            unsigned left_bits = obs.line_mask & 0x07U;
-            unsigned right_bits = (obs.line_mask >> 5U) & 0x07U;
-            bool uni_right = (obs.line_mask & 0x18U) && obs.white_count >= 3U &&
-                             right_bits >= 3U && left_bits == 0U;
-            bool uni_left = (obs.line_mask & 0x18U) && obs.white_count >= 3U &&
-                            left_bits >= 3U && right_bits == 0U;
-            if (obs.position >= 3.5f || uni_right) {
+            int8_t cue = steer_corner_cue_direction(obs.line_mask, obs.white_count);
+            if (obs.position >= 3.5f || cue > 0) {
                 f->pure_corner_dir = 1;
                 f->pure_corner_armed_ms = now_ms;
                 f->pure_corner_armed_cm = f->odometry.distance_cm;
-            } else if (obs.position <= -3.5f || uni_left) {
+            } else if (obs.position <= -3.5f || cue < 0) {
                 f->pure_corner_dir = -1;
                 f->pure_corner_armed_ms = now_ms;
                 f->pure_corner_armed_cm = f->odometry.distance_cm;
@@ -1337,6 +1352,18 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         }
         float base = base_speed * (1.0f - POSITION_CURVE_SLOWDOWN * fabsf(obs.position) / 7.0f) *
                      (1.0f - pure_slow);
+        /* 摩擦圆弯道限速（前瞻曲率 + 实测曲率）与急弯线索入弯限速 */
+        base = steer_curve_speed_limit(
+            obs.position, f->yaw_rate_rad_s,
+            0.5f * (f->odometry.left_speed_cm_s + f->odometry.right_speed_cm_s),
+            PROFILE_LAT_ACCEL_CM_S2, base);
+        if (f->pure_corner_dir != 0) {
+            base = fminf(base,
+                         fmaxf(PURE_CORNER_MIN_SPEED_CM_S,
+                               steer_friction_circle_speed(
+                                   steer_corner_search_radius(0.0f),
+                                   PROFILE_LAT_ACCEL_CM_S2)));
+        }
 #else
         float base = base_speed * (1.0f - POSITION_CURVE_SLOWDOWN * fabsf(obs.position) / 7.0f);
 #endif
@@ -1348,6 +1375,26 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             line_follow_stop(f, LINE_STOP_FAULT);
             return;
         }
+#if !PRESET_ROUTE_ENABLED
+        /* 差速转向保权：入弯减速期间若转向指令逼近饱和且角速度尚未跟上，避免双轮同时触及
+         * 减速度上限导致偏航角加速度归零；角速度跟上后放回摩擦圆弯道限速。 */
+        float wref_sign = f->outer_omega_ref_rad_s > 0.0f ? 1.0f : (f->outer_omega_ref_rad_s < 0.0f ? -1.0f : 0.0f);
+        bool yaw_aligned = fabsf(f->outer_omega_ref_rad_s) > 0.5f &&
+                           wref_sign * f->yaw_rate_rad_s >= 0.85f * fabsf(f->outer_omega_ref_rad_s);
+        if (!yaw_aligned && fabsf(correction) >= 0.35f * fmaxf(next, 1.0f)) {
+            float outer_measured = fmaxf(0.0f, fmaxf(f->odometry.left_speed_cm_s,
+                                                     f->odometry.right_speed_cm_s));
+            float outer_grip_cap = steer_friction_outer_wheel_cap(
+                f->yaw_rate_rad_s, PROFILE_LAT_ACCEL_CM_S2);
+            float lifted = fmaxf(base, fminf(base_speed, fminf(outer_measured, outer_grip_cap)));
+            if (lifted > base) {
+                if (fabsf(correction) >= 0.48f * fmaxf(next, 1.0f)) {
+                    correction = (correction >= 0.0f ? 0.5f : -0.5f) * lifted;
+                }
+                base = lifted;
+            }
+        }
+#endif
         outer_targets(f, base, correction, dt);
     } else {
         /* 全白(0x00)、全黑(0xFF)及多区域斑马线立即冻结外环 PD，锁定进入干扰前 20 ms 历史陀螺航向角。 */
@@ -1362,25 +1409,25 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                 f->hold_heading_rad = f->post_turn_heading_rad;
             }
 #else
-            bool can_corner_search = f->gray_bus_healthy &&
-                obs.kind == GRAY_NONE &&
-                f->pure_corner_dir != 0 &&
-                (uint32_t)(now_ms - f->pure_corner_armed_ms) <= PURE_CORNER_MEMORY_MS &&
-                fabsf(f->odometry.distance_cm - f->pure_corner_armed_cm) <= PURE_CORNER_MEMORY_CM;
-            if (can_corner_search) {
-                f->pure_corner_searching = true;
-                f->pure_corner_start_ms = now_ms;
-                f->pure_corner_start_cm = f->odometry.distance_cm;
-                f->pure_corner_start_heading_rad = f->odometry.heading_rad;
-            } else {
-                f->pure_corner_searching = false;
-            }
+            f->pure_corner_searching = false;
 #endif
             f->abnormal_origin_cm = f->odometry.distance_cm;
         }
 #if !PRESET_ROUTE_ENABLED
-        if (obs.kind == GRAY_AMBIGUOUS || !f->gray_bus_healthy) {
+        if (!f->gray_bus_healthy) {
             f->pure_corner_searching = false;
+        } else if (!f->pure_corner_searching &&
+                   obs.kind == GRAY_NONE &&
+                   f->pure_corner_dir != 0 &&
+                   (uint32_t)(now_ms - f->pure_corner_armed_ms) <= PURE_CORNER_MEMORY_MS &&
+                   fabsf(f->odometry.distance_cm - f->pure_corner_armed_cm) <= PURE_CORNER_MEMORY_CM) {
+            f->pure_corner_searching = true;
+            f->pure_corner_start_ms = now_ms;
+            f->pure_corner_start_cm = f->odometry.distance_cm;
+            f->pure_corner_start_heading_rad = f->odometry.heading_rad;
+            f->pure_corner_start_speed_cm_s = fmaxf(0.0f, fmaxf(f->odometry.left_speed_cm_s,
+                                                                f->odometry.right_speed_cm_s));
+            f->abnormal_origin_cm = f->odometry.distance_cm;
         }
 #endif
         f->state = LINE_GAP_HOLD;
@@ -1410,20 +1457,34 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         float correction = 0.0f;
 #if !PRESET_ROUTE_ENABLED
         if (f->pure_corner_searching) {
+            float turned = f->odometry.heading_rad - f->pure_corner_start_heading_rad;
+            float search_radius = steer_corner_search_radius(turned);
+            float fwd_meas = 0.5f * (f->odometry.left_speed_cm_s + f->odometry.right_speed_cm_s);
+            float search_yaw_cap = fminf(OUTER_MAX_YAW_RATE_RAD_S, 10.5f);
+            float target_w_mag = fminf(
+                search_yaw_cap,
+                fmaxf(fwd_meas, PURE_CORNER_MIN_SPEED_CM_S) / search_radius);
+            bool search_yaw_built =
+                (float)f->pure_corner_dir * f->yaw_rate_rad_s >= 0.9f * target_w_mag;
+            float outer_measured = fmaxf(0.0f, fmaxf(f->odometry.left_speed_cm_s,
+                                                     f->odometry.right_speed_cm_s));
+            float search_base_cap = search_yaw_built
+                ? fminf(base, steer_friction_circle_speed(search_radius, PROFILE_LAT_ACCEL_CM_S2) * 1.35f)
+                : fmaxf(base, fminf(outer_measured, f->pure_corner_start_speed_cm_s));
+            base = fmaxf(PURE_CORNER_MIN_SPEED_CM_S,
+                         fminf(search_base_cap,
+                               steer_friction_outer_wheel_cap(f->yaw_rate_rad_s,
+                                                              PROFILE_LAT_ACCEL_CM_S2)));
             float next = next_outer(f, base, dt);
-            if (obs.kind == GRAY_VALID) {
+            if (obs.kind == GRAY_VALID && !opposite_search_edge) {
                 if (!compute_tracking_steering(f, obs.position, base, 0.5f * next, dt, &correction)) {
                     line_follow_stop(f, LINE_STOP_FAULT);
                     return;
                 }
             } else {
-                float fwd = 0.5f * (f->odometry.left_speed_cm_s + f->odometry.right_speed_cm_s);
-                float omega_ref = (float)f->pure_corner_dir *
-                    (fmaxf(fwd, 25.0f) / PURE_CORNER_SEARCH_RADIUS_CM);
-                omega_ref = fmaxf(-OUTER_MAX_YAW_RATE_RAD_S,
-                                  fminf(OUTER_MAX_YAW_RATE_RAD_S, omega_ref));
+                float omega_ref = (float)f->pure_corner_dir * target_w_mag;
                 f->outer_omega_ref_rad_s = omega_ref;
-                if (!steer_inner_update(&f->inner_yaw, omega_ref, f->yaw_rate_rad_s, fwd,
+                if (!steer_inner_update(&f->inner_yaw, omega_ref, f->yaw_rate_rad_s, fwd_meas,
                                         f->heading_source == HEADING_IMU, dt,
                                         0.5f * fmaxf(next, 1.0f), &correction)) {
                     line_follow_stop(f, LINE_STOP_FAULT);
@@ -1492,6 +1553,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
 #else
     bool decel_engaged=false;
 #endif
+    f->speed.traction_accel_cm_s2 = PROFILE_TRACTION_ACCEL_CM_S2;
     if (!speed_control_update_decel(&f->speed, f->left_target_cm_s, f->right_target_cm_s,
                               f->odometry.left_speed_cm_s, f->odometry.right_speed_cm_s,
                               dt,
@@ -1574,5 +1636,9 @@ float line_follow_recommended_esc_throttle(const LineFollow *f)
     if ((f->state == LINE_TRACKING && fabsf(f->observation.position) >= 3.0f) ||
         fabsf(f->yaw_rate_rad_s) >= 2.5f)
         return ESC_CORNER_THROTTLE;
+#if PRESET_ROUTE_ENABLED
     return ESC_CRUISE_THROTTLE;
+#else
+    return PROFILE_ESC_CRUISE_THROTTLE;
+#endif
 }
