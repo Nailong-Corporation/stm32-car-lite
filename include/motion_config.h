@@ -70,10 +70,10 @@
 #define MPU6050_AXIS_Y                 1U
 #define MPU6050_AXIS_Z                 2U
 #ifndef MPU6050_YAW_AXIS
-#define MPU6050_YAW_AXIS               MPU6050_AXIS_Y /* 竖装默认 Y 轴竖直；若 X/Z 轴竖直请改此处 */
+#define MPU6050_YAW_AXIS               MPU6050_AXIS_X /* 实车竖装重力沿 X 轴（~0.97g）；若 Y/Z 轴竖直请改此处 */
 #endif
 #ifndef MPU6050_YAW_SIGN
-#define MPU6050_YAW_SIGN               1              /* 右转为正，符号相反时改为 -1 */
+#define MPU6050_YAW_SIGN               -1             /* 右转为正；实车左转时 X 轴原始角速度为正，故取 -1 */
 #endif
 #ifndef MPU6050_FWD_AXIS
 #define MPU6050_FWD_AXIS               MPU6050_AXIS_Z /* 竖装反面朝前/正面朝后时 Z 轴沿车体前后 */
@@ -154,7 +154,7 @@
  * 待机/停车/IMU 校准恒为 0；START 后先按 ESC_PRECHARGE_THROTTLE 预建立负压再放车轮起步；
  * 行驶中随直道 / 弯前重刹 / 圆弧过弯动态调节负压，兼顾抓地力与电池压降。 */
 #ifndef ESC_ENABLED
-#define ESC_ENABLED                   0
+#define ESC_ENABLED                   1
 #endif
 #if ESC_ENABLED != 0 && ESC_ENABLED != 1
 #error "ESC_ENABLED must be 0 or 1"

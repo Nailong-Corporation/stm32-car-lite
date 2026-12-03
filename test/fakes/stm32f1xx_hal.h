@@ -76,6 +76,7 @@ extern TIM_TypeDef fake_tim1, fake_tim4;
 #define GPIO_MODE_INPUT 0U
 #define GPIO_MODE_OUTPUT_PP 1U
 #define GPIO_MODE_AF_PP 2U
+#define GPIO_MODE_ANALOG 5U
 #define GPIO_SPEED_FREQ_LOW 1U
 #define GPIO_SPEED_FREQ_HIGH 2U
 #define TIM_COUNTERMODE_UP 0U
@@ -115,5 +116,35 @@ HAL_StatusTypeDef HAL_TIM_PWM_Start(TIM_HandleTypeDef *timer, uint32_t channel);
 HAL_StatusTypeDef HAL_TIM_Encoder_Init(TIM_HandleTypeDef *timer, const TIM_Encoder_InitTypeDef *config);
 HAL_StatusTypeDef HAL_TIM_Encoder_Start(TIM_HandleTypeDef *timer, uint32_t channel);
 HAL_StatusTypeDef HAL_TIM_Encoder_Stop(TIM_HandleTypeDef *timer, uint32_t channel);
+
+/* Minimal ADC1 host surrogate for gray_driver.c (GRAY_BUS_ADC). */
+typedef struct { uint32_t dummy; } ADC_TypeDef;
+typedef struct {
+    uint32_t ScanConvMode, ContinuousConvMode, DiscontinuousConvMode;
+    uint32_t ExternalTrigConv, DataAlign, NbrOfConversion;
+} ADC_InitTypeDef;
+typedef struct { ADC_TypeDef *Instance; ADC_InitTypeDef Init; } ADC_HandleTypeDef;
+typedef struct { uint32_t Channel, Rank, SamplingTime; } ADC_ChannelConfTypeDef;
+typedef struct { uint32_t PeriphClockSelection, AdcClockSelection; } RCC_PeriphCLKInitTypeDef;
+extern ADC_TypeDef fake_adc1;
+#define ADC1 (&fake_adc1)
+#define ADC_CHANNEL_0 0U
+#define ADC_REGULAR_RANK_1 1U
+#define ADC_SAMPLETIME_13CYCLES_5 2U
+#define ADC_SAMPLETIME_55CYCLES_5 5U
+#define ADC_SCAN_DISABLE 0U
+#define ADC_SOFTWARE_START 0U
+#define ADC_DATAALIGN_RIGHT 0U
+#define DISABLE 0U
+#define RCC_PERIPHCLK_ADC 1U
+#define RCC_ADCPCLK2_DIV6 6U
+#define __HAL_RCC_ADC1_CLK_ENABLE() ((void)0)
+HAL_StatusTypeDef HAL_RCCEx_PeriphCLKConfig(RCC_PeriphCLKInitTypeDef *periph_clk);
+HAL_StatusTypeDef HAL_ADC_Init(ADC_HandleTypeDef *hadc);
+HAL_StatusTypeDef HAL_ADCEx_Calibration_Start(ADC_HandleTypeDef *hadc);
+HAL_StatusTypeDef HAL_ADC_ConfigChannel(ADC_HandleTypeDef *hadc, ADC_ChannelConfTypeDef *cfg);
+HAL_StatusTypeDef HAL_ADC_Start(ADC_HandleTypeDef *hadc);
+HAL_StatusTypeDef HAL_ADC_PollForConversion(ADC_HandleTypeDef *hadc, uint32_t timeout);
+uint32_t HAL_ADC_GetValue(ADC_HandleTypeDef *hadc);
 
 #endif

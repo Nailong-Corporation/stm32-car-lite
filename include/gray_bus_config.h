@@ -1,32 +1,36 @@
 #ifndef GRAY_BUS_CONFIG_H
 #define GRAY_BUS_CONFIG_H
 
-/* ==================== 灰度传感器总线模式编译开关（三选一） ====================
+/* ==================== 灰度传感器总线模式编译开关（四选一） ====================
  * 修改此处的 GRAY_BUS_MODE（或通过 -DGRAY_BUS_MODE=... 覆盖）后重新编译，
  * 仅开启对应模式才会编译其 HAL/底层驱动代码，节省 STM32F103C8 64 KB Flash：
- *   GRAY_BUS_GPIO (0)：默认 16 路多路复用数字采集（方式二，5 GPIO：PA10=As(5V耐压FT) 读取，
+ *   GRAY_BUS_GPIO (0)：16 路多路复用数字采集（方式二，5 GPIO：PA10=As(5V耐压FT) 读取，
  *                      PA1..PA4=S0..S3 切换 0..15 通道）。
  *   GRAY_BUS_I2C  (1)：复用 PA4(SCL) / PA5(SDA) 独立软件 I2C（8 路模块），
  *                      与 MPU6050 硬件 I2C1(PB8/PB9) 物理隔离，防止总线故障耦合。
  *   GRAY_BUS_UART (2)：复用 PA2(USART2_TX) / PA3(USART2_RX) 硬件 USART2（8 路模块），
- *                      非阻塞读取，不与 TIM1(PA8/PA9) 编码器或 PB10 按键冲突。 */
+ *                      非阻塞读取，不与 TIM1(PA8/PA9) 编码器或 PB10 按键冲突。
+ *   GRAY_BUS_ADC  (3)：默认 16 路多路复用模拟量采集（方式一，PA0/ADC1_IN0=As 读取 12-bit 模拟值，
+ *                      PA1..PA4=S0..S3 切换 0..15 通道；注意 PA0 不耐 5V，模块需 3.3V 供电或分压）。 */
 #define GRAY_BUS_GPIO 0
 #define GRAY_BUS_I2C  1
 #define GRAY_BUS_UART 2
+#define GRAY_BUS_ADC  3
 
 #ifndef GRAY_BUS_MODE
-#define GRAY_BUS_MODE GRAY_BUS_GPIO
+#define GRAY_BUS_MODE GRAY_BUS_ADC
 #endif
-#if GRAY_BUS_MODE != GRAY_BUS_GPIO && GRAY_BUS_MODE != GRAY_BUS_I2C && GRAY_BUS_MODE != GRAY_BUS_UART
-#error "GRAY_BUS_MODE must be GRAY_BUS_GPIO(0), GRAY_BUS_I2C(1), or GRAY_BUS_UART(2)"
+#if GRAY_BUS_MODE != GRAY_BUS_GPIO && GRAY_BUS_MODE != GRAY_BUS_I2C && \
+    GRAY_BUS_MODE != GRAY_BUS_UART && GRAY_BUS_MODE != GRAY_BUS_ADC
+#error "GRAY_BUS_MODE must be GRAY_BUS_GPIO(0), GRAY_BUS_I2C(1), GRAY_BUS_UART(2), or GRAY_BUS_ADC(3)"
 #endif
 
 /* 灰度传感器物理通道数（8 或 16）：
- * - GRAY_BUS_GPIO 模式默认 16 路（CD74HC4067 等 16 选 1 模拟开关数字量输出）；
+ * - GRAY_BUS_GPIO / GRAY_BUS_ADC 模式默认 16 路（CD74HC4067 等 16 选 1 多路复用）；
  * - GRAY_BUS_I2C / GRAY_BUS_UART 模式默认 8 路（兼容原 8 路总线模块）。
  * 可通过 -DGRAY_CHANNEL_COUNT=8U / 16U 覆盖，以便主机兼容测试。 */
 #ifndef GRAY_CHANNEL_COUNT
-#if GRAY_BUS_MODE == GRAY_BUS_GPIO
+#if GRAY_BUS_MODE == GRAY_BUS_GPIO || GRAY_BUS_MODE == GRAY_BUS_ADC
 #define GRAY_CHANNEL_COUNT 16U
 #else
 #define GRAY_CHANNEL_COUNT 8U

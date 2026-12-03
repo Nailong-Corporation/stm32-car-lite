@@ -162,7 +162,7 @@
 - 编码器降级航向 `turn = (Δl − Δr)/WHEEL_TRACK_CM × ODOMETRY_HEADING_SCALE(0.748)`；
   标定步骤：读 `handoff_turn_rad` + 量车体实际角 → `新系数 = 当前系数 × A/(handoff×180/π)`。
   同一条 90° 行 IMU 与编码器分支的交棒角应差 ≤4°。
-- **轴映射与 3D 防拿起**：`MPU6050_YAW_AXIS`（`0=X / 1=Y / 2=Z`，竖装默认 `1=Y`）与 `MPU6050_FWD_AXIS`（竖装默认 `2=Z`），`g_diagnostics.imu_gyro_raw[0..2]` 暴露原始三轴便于核对；`tilt_guard_set_baseline()` 在启动静止时锁存 3D 重力单位基线，平装/倒装/竖装全自动防拿起。
+- **轴映射与 3D 防拿起**：`MPU6050_YAW_AXIS`（`0=X / 1=Y / 2=Z`，实车竖装默认 `0=X`）与 `MPU6050_FWD_AXIS`（竖装默认 `2=Z`），`g_diagnostics.imu_gyro_raw[0..2]` 暴露原始三轴便于核对；`tilt_guard_set_baseline()` 在启动静止时锁存 3D 重力单位基线，平装/倒装/竖装全自动防拿起。
 - 运行期自恢复未启用，已清理旧残留宏与未实现声明。
 
 ## 9. PC13 状态灯

@@ -11,9 +11,17 @@
 #include "gray_driver.h"
 
 GPIO_TypeDef fake_gpio_a, fake_gpio_b, fake_gpio_c;
-static uint16_t sim_channels_mask;
 static uint32_t init_sel_mode, init_sel_pull, init_sig_mode, init_sig_pull;
 static bool init_sel_preloaded_low, seen_sel_init, seen_sig_init;
+
+#if GRAY_BUS_MODE == GRAY_BUS_GPIO
+static uint16_t sim_channels_mask;
+#elif GRAY_BUS_MODE == GRAY_BUS_ADC
+ADC_TypeDef fake_adc1;
+static uint16_t sim_adc_channels[16];
+static bool adc_clk_configured, adc_inited, adc_calibrated, adc_channel_configured;
+static bool adc_fail_next;
+#endif
 
 void HAL_GPIO_WritePin(GPIO_TypeDef *port, uint16_t pins, GPIO_PinState state)
 {
@@ -30,13 +38,22 @@ void HAL_GPIO_Init(GPIO_TypeDef *port, GPIO_InitTypeDef *pins)
         init_sel_pull = pins->Pull;
         init_sel_preloaded_low = (port->output & GRAY_MUX_SEL_PINS) == 0U;
     }
+#if GRAY_BUS_MODE == GRAY_BUS_GPIO
     if ((pins->Pin & GRAY_MUX_SIG_PIN) == GRAY_MUX_SIG_PIN) {
         seen_sig_init = true;
         init_sig_mode = pins->Mode;
         init_sig_pull = pins->Pull;
     }
+#elif GRAY_BUS_MODE == GRAY_BUS_ADC
+    if ((pins->Pin & GRAY_MUX_ADC_PIN) == GRAY_MUX_ADC_PIN) {
+        seen_sig_init = true;
+        init_sig_mode = pins->Mode;
+        init_sig_pull = pins->Pull;
+    }
+#endif
 }
 
+#if GRAY_BUS_MODE == GRAY_BUS_GPIO
 GPIO_PinState HAL_GPIO_ReadPin(GPIO_TypeDef *port, uint16_t pin)
 {
     assert(port == GRAY_MUX_SIG_PORT && pin == GRAY_MUX_SIG_PIN);
@@ -44,6 +61,49 @@ GPIO_PinState HAL_GPIO_ReadPin(GPIO_TypeDef *port, uint16_t pin)
     uint8_t ch = (uint8_t)((port->output >> 1U) & 0x0FU);
     return ((sim_channels_mask >> ch) & 1U) ? GPIO_PIN_SET : GPIO_PIN_RESET;
 }
+#elif GRAY_BUS_MODE == GRAY_BUS_ADC
+HAL_StatusTypeDef HAL_RCCEx_PeriphCLKConfig(RCC_PeriphCLKInitTypeDef *periph_clk)
+{
+    assert(periph_clk && periph_clk->PeriphClockSelection == RCC_PERIPHCLK_ADC);
+    assert(periph_clk->AdcClockSelection == RCC_ADCPCLK2_DIV6);
+    adc_clk_configured = true;
+    return HAL_OK;
+}
+HAL_StatusTypeDef HAL_ADC_Init(ADC_HandleTypeDef *hadc)
+{
+    assert(hadc && hadc->Instance == ADC1);
+    adc_inited = true;
+    return HAL_OK;
+}
+HAL_StatusTypeDef HAL_ADCEx_Calibration_Start(ADC_HandleTypeDef *hadc)
+{
+    assert(hadc && hadc->Instance == ADC1);
+    adc_calibrated = true;
+    return HAL_OK;
+}
+HAL_StatusTypeDef HAL_ADC_ConfigChannel(ADC_HandleTypeDef *hadc, ADC_ChannelConfTypeDef *cfg)
+{
+    assert(hadc && cfg && cfg->Channel == GRAY_MUX_ADC_CHANNEL);
+    adc_channel_configured = true;
+    return HAL_OK;
+}
+HAL_StatusTypeDef HAL_ADC_Start(ADC_HandleTypeDef *hadc)
+{
+    assert(hadc && hadc->Instance == ADC1);
+    return adc_fail_next ? HAL_ERROR : HAL_OK;
+}
+HAL_StatusTypeDef HAL_ADC_PollForConversion(ADC_HandleTypeDef *hadc, uint32_t timeout)
+{
+    assert(hadc && timeout >= 1U);
+    return adc_fail_next ? HAL_ERROR : HAL_OK;
+}
+uint32_t HAL_ADC_GetValue(ADC_HandleTypeDef *hadc)
+{
+    assert(hadc && hadc->Instance == ADC1);
+    uint8_t ch = (uint8_t)((fake_gpio_a.output >> 1U) & 0x0FU);
+    return sim_adc_channels[ch];
+}
+#endif
 
 static uint16_t reverse16(uint16_t v)
 {
@@ -56,24 +116,26 @@ static uint16_t reverse16(uint16_t v)
 
 int main(void)
 {
-    assert(GRAY_BUS_MODE == GRAY_BUS_GPIO);
     assert(GRAY_CHANNEL_COUNT == 16U);
-    assert(GRAY_MUX_SIG_PORT == GPIOA);
-    assert(GRAY_MUX_SIG_PIN == GPIO_PIN_10);
-    assert(GRAY_MUX_AS_PULL == GPIO_NOPULL);
-
     memset(&fake_gpio_a, 0xFF, sizeof(fake_gpio_a));
     assert(gray_driver_init());
     assert(seen_sel_init && seen_sig_init);
     assert(init_sel_preloaded_low);
     assert(init_sel_mode == GPIO_MODE_OUTPUT_PP);
     assert(init_sel_pull == GPIO_NOPULL);
-    assert(init_sig_mode == GPIO_MODE_INPUT);
-    assert(init_sig_pull == GRAY_MUX_AS_PULL);
     assert(gray_driver_healthy());
 
     uint16_t raw = 0U;
     assert(!gray_driver_read(0U, NULL));
+
+#if GRAY_BUS_MODE == GRAY_BUS_GPIO
+    assert(GRAY_MUX_SIG_PORT == GPIOA);
+    assert(GRAY_MUX_SIG_PIN == GPIO_PIN_10);
+    assert(GRAY_MUX_AS_PULL == GPIO_NOPULL);
+    assert(init_sig_mode == GPIO_MODE_INPUT);
+    assert(init_sig_pull == GRAY_MUX_AS_PULL);
+    assert(gray_driver_adc_values() == NULL);
+    assert(gray_driver_adc_threshold() == 0U);
 
     static const uint16_t patterns[] = {
         0x0000U, 0xFFFFU, 0x0180U, 0x03C0U, 0x0001U, 0x8000U, 0xA55AU, 0x5AA5U
@@ -98,6 +160,43 @@ int main(void)
     }
 
     printf("  [PASS] 16-ch 5-GPIO mux driver HAL tests (REVERSE=%d)\n", GRAY_CHANNEL_REVERSE);
+#elif GRAY_BUS_MODE == GRAY_BUS_ADC
+    assert(GRAY_MUX_ADC_PORT == GPIOA);
+    assert(GRAY_MUX_ADC_PIN == GPIO_PIN_0);
+    assert(init_sig_mode == GPIO_MODE_ANALOG);
+    assert(adc_clk_configured && adc_inited && adc_calibrated && adc_channel_configured);
+    assert(gray_driver_adc_values() != NULL);
+    assert(gray_driver_adc_threshold() == GRAY_ADC_THRESHOLD);
+
+    /* 模拟蓝底(3200) + 中间白线 ch7/ch8(900) */
+    for (unsigned ch = 0U; ch < 16U; ++ch) sim_adc_channels[ch] = 3200U;
+    sim_adc_channels[7] = 900U;
+    sim_adc_channels[8] = 900U;
+    assert(gray_driver_read(2U, &raw));
+    assert(raw == (GRAY_CHANNEL_REVERSE ? reverse16(0xFE7FU) : 0xFE7FU));
+    const uint16_t *vals = gray_driver_adc_values();
+    assert(vals[7] == 900U && vals[8] == 900U && vals[0] == 3200U);
+
+    /* 迟滞测试：ch7 升至阈值内 (GRAY_ADC_THRESHOLD)，应保持上一帧的 0（白）不变 */
+    sim_adc_channels[7] = GRAY_ADC_THRESHOLD;
+    assert(gray_driver_read(4U, &raw));
+    assert(raw == (GRAY_CHANNEL_REVERSE ? reverse16(0xFE7FU) : 0xFE7FU));
+
+    /* 超过上迟滞门槛才翻转为 1（黑/蓝底） */
+    sim_adc_channels[7] = (uint16_t)(GRAY_ADC_THRESHOLD + GRAY_ADC_HYSTERESIS);
+    assert(gray_driver_read(6U, &raw));
+    assert(raw == (GRAY_CHANNEL_REVERSE ? reverse16(0xFEFFU) : 0xFEFFU));
+
+    /* 故障注入：ADC 转换失败应返回 false 且 healthy=false */
+    adc_fail_next = true;
+    assert(!gray_driver_read(8U, &raw));
+    assert(!gray_driver_healthy());
+    adc_fail_next = false;
+    assert(gray_driver_read(10U, &raw));
+    assert(gray_driver_healthy());
+
+    printf("  [PASS] 16-ch ADC mux driver HAL tests (REVERSE=%d)\n", GRAY_CHANNEL_REVERSE);
+#endif
     return 0;
 }
 

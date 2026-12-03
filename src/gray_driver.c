@@ -1,7 +1,7 @@
 #include "gray_driver.h"
 #include "board_config.h"
 
-#if GRAY_BUS_MODE == GRAY_BUS_GPIO
+#if GRAY_BUS_MODE == GRAY_BUS_GPIO || GRAY_BUS_MODE == GRAY_BUS_ADC
 
 static void gray_mux_select_channel(uint8_t ch)
 {
@@ -41,6 +41,10 @@ static void gray_mux_settle_delay(void)
     }
 #endif
 }
+
+#endif /* GRAY_BUS_GPIO || GRAY_BUS_ADC */
+
+#if GRAY_BUS_MODE == GRAY_BUS_GPIO
 
 bool gray_driver_init(void)
 {
@@ -415,4 +419,165 @@ bool gray_driver_healthy(void)
     return s_gray_uart_ok;
 }
 
+#elif GRAY_BUS_MODE == GRAY_BUS_ADC
+
+static ADC_HandleTypeDef s_gray_adc;
+static bool s_gray_adc_ready = false;
+static bool s_gray_adc_ok = false;
+static uint16_t s_adc_raw[16];
+static uint16_t s_adc_prev_mask = 0xFFFFU;
+static bool s_adc_have_prev = false;
+
+bool gray_driver_init(void)
+{
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    __HAL_RCC_ADC1_CLK_ENABLE();
+
+    /* APB2 = 64 MHz，STM32F103 ADC 时钟上限 14 MHz，选 DIV6 = 10.67 MHz。 */
+    RCC_PeriphCLKInitTypeDef periph_clk = {0};
+    periph_clk.PeriphClockSelection = RCC_PERIPHCLK_ADC;
+    periph_clk.AdcClockSelection = RCC_ADCPCLK2_DIV6;
+    if (HAL_RCCEx_PeriphCLKConfig(&periph_clk) != HAL_OK) {
+        s_gray_adc_ready = false;
+        return false;
+    }
+
+    /* 预装选择线 S0~S3 为低电平后再切推挽输出，默认选中通道 0。 */
+    HAL_GPIO_WritePin(GRAY_MUX_SEL_PORT, GRAY_MUX_SEL_PINS, GPIO_PIN_RESET);
+
+    GPIO_InitTypeDef sel = {0};
+    sel.Pin = GRAY_MUX_SEL_PINS;
+    sel.Mode = GPIO_MODE_OUTPUT_PP;
+    sel.Pull = GPIO_NOPULL;
+    sel.Speed = GPIO_SPEED_FREQ_HIGH;
+    HAL_GPIO_Init(GRAY_MUX_SEL_PORT, &sel);
+
+    GPIO_InitTypeDef ain = {0};
+    ain.Pin = GRAY_MUX_ADC_PIN;
+    ain.Mode = GPIO_MODE_ANALOG;
+    ain.Pull = GPIO_NOPULL;
+    HAL_GPIO_Init(GRAY_MUX_ADC_PORT, &ain);
+
+    s_gray_adc.Instance = GRAY_MUX_ADC_INSTANCE;
+    s_gray_adc.Init.ScanConvMode = ADC_SCAN_DISABLE;
+    s_gray_adc.Init.ContinuousConvMode = DISABLE;
+    s_gray_adc.Init.DiscontinuousConvMode = DISABLE;
+    s_gray_adc.Init.ExternalTrigConv = ADC_SOFTWARE_START;
+    s_gray_adc.Init.DataAlign = ADC_DATAALIGN_RIGHT;
+    s_gray_adc.Init.NbrOfConversion = 1U;
+    if (HAL_ADC_Init(&s_gray_adc) != HAL_OK) {
+        s_gray_adc_ready = false;
+        return false;
+    }
+    if (HAL_ADCEx_Calibration_Start(&s_gray_adc) != HAL_OK) {
+        s_gray_adc_ready = false;
+        return false;
+    }
+
+    ADC_ChannelConfTypeDef ch_cfg = {0};
+    ch_cfg.Channel = GRAY_MUX_ADC_CHANNEL;
+    ch_cfg.Rank = ADC_REGULAR_RANK_1;
+    ch_cfg.SamplingTime = ADC_SAMPLETIME_13CYCLES_5;
+    if (HAL_ADC_ConfigChannel(&s_gray_adc, &ch_cfg) != HAL_OK) {
+        s_gray_adc_ready = false;
+        return false;
+    }
+#if defined(ADC_CR2_ADON) && defined(ADC_CR2_EXTTRIG)
+    /* 预使能 ADC1 并开启软件外部触发，运行期单通道只需直接写 SWSTART，避免每通道 HAL 开销。 */
+    GRAY_MUX_ADC_INSTANCE->CR2 |= (ADC_CR2_ADON | ADC_CR2_EXTTRIG);
 #endif
+
+    for (uint8_t i = 0U; i < 16U; ++i) s_adc_raw[i] = 0U;
+    s_adc_prev_mask = (uint16_t)GRAY_MASK_ALL;
+    s_adc_have_prev = false;
+    s_gray_adc_ready = true;
+    s_gray_adc_ok = true;
+    return true;
+}
+
+bool gray_driver_read(uint32_t now_ms, uint16_t *raw_mask)
+{
+    (void)now_ms;
+    if (!raw_mask || !s_gray_adc_ready) {
+        s_gray_adc_ok = false;
+        return false;
+    }
+    const uint16_t th = (uint16_t)GRAY_ADC_THRESHOLD;
+    const uint16_t hyst = (uint16_t)GRAY_ADC_HYSTERESIS;
+    const uint16_t hi_th = (th + hyst <= 4095U) ? (uint16_t)(th + hyst) : 4095U;
+    const uint16_t lo_th = (th > hyst) ? (uint16_t)(th - hyst) : 0U;
+
+    uint16_t mask = 0U;
+    for (uint8_t ch = 0U; ch < GRAY_CHANNEL_COUNT; ++ch) {
+        gray_mux_select_channel(ch);
+        gray_mux_settle_delay();
+#if defined(ADC_SR_EOC) && defined(ADC_CR2_SWSTART) && defined(ADC_CR2_ADON)
+        GRAY_MUX_ADC_INSTANCE->SR = ~(uint32_t)ADC_SR_EOC;
+        GRAY_MUX_ADC_INSTANCE->CR2 |= (ADC_CR2_SWSTART | ADC_CR2_ADON);
+        uint32_t spin = 0U;
+        while ((GRAY_MUX_ADC_INSTANCE->SR & ADC_SR_EOC) == 0U) {
+            if (++spin > 4000U) {
+                s_gray_adc_ok = false;
+                return false;
+            }
+        }
+        uint16_t val = (uint16_t)(GRAY_MUX_ADC_INSTANCE->DR & 0x0FFFU);
+#else
+        if (HAL_ADC_Start(&s_gray_adc) != HAL_OK ||
+            HAL_ADC_PollForConversion(&s_gray_adc, 1U) != HAL_OK) {
+            s_gray_adc_ok = false;
+            return false;
+        }
+        uint16_t val = (uint16_t)(HAL_ADC_GetValue(&s_gray_adc) & 0x0FFFU);
+#endif
+        uint8_t bit_idx = GRAY_CHANNEL_REVERSE
+            ? (uint8_t)(GRAY_CHANNEL_COUNT - 1U - ch)
+            : ch;
+        s_adc_raw[bit_idx] = val;
+
+        bool prev_bit = s_adc_have_prev && (((s_adc_prev_mask >> bit_idx) & 1U) != 0U);
+        bool bit_dark;
+#if GRAY_ADC_DARK_HIGH
+        if (val >= hi_th) bit_dark = true;
+        else if (val <= lo_th) bit_dark = false;
+        else bit_dark = s_adc_have_prev ? prev_bit : (val >= th);
+#else
+        if (val <= lo_th) bit_dark = true;
+        else if (val >= hi_th) bit_dark = false;
+        else bit_dark = s_adc_have_prev ? prev_bit : (val <= th);
+#endif
+        if (bit_dark) {
+            mask |= (uint16_t)(1U << bit_idx);
+        }
+    }
+    s_adc_prev_mask = mask;
+    s_adc_have_prev = true;
+    s_gray_adc_ok = true;
+    *raw_mask = mask;
+    return true;
+}
+
+bool gray_driver_healthy(void)
+{
+    return s_gray_adc_ok;
+}
+
+#endif
+
+const uint16_t *gray_driver_adc_values(void)
+{
+#if GRAY_BUS_MODE == GRAY_BUS_ADC
+    return s_adc_raw;
+#else
+    return (const uint16_t *)0;
+#endif
+}
+
+uint16_t gray_driver_adc_threshold(void)
+{
+#if GRAY_BUS_MODE == GRAY_BUS_ADC
+    return (uint16_t)GRAY_ADC_THRESHOLD;
+#else
+    return 0U;
+#endif
+}

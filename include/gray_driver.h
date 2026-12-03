@@ -14,7 +14,14 @@ bool gray_driver_init(void);
  * now_ms 供 UART 超时判定使用；返回 true 表示本周期拿到有效/新鲜读数。 */
 bool gray_driver_read(uint32_t now_ms, uint16_t *raw_mask);
 
-/* 最近一次总线通信是否健康（GPIO 模式恒为 true）。 */
+/* 最近一次总线通信是否健康（GPIO 模式恒为 true；ADC 模式反映转换是否成功）。 */
 bool gray_driver_healthy(void);
+
+/* ADC 模式返回最近一帧 16 路原始 12-bit 采样值数组（按左->右 0..15 排列，供 DAP 标定阈值）；
+ * 非 ADC 模式返回 NULL。 */
+const uint16_t *gray_driver_adc_values(void);
+
+/* 返回当前生效的 ADC 二值化阈值（非 ADC 模式返回 0）。 */
+uint16_t gray_driver_adc_threshold(void);
 
 #endif

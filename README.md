@@ -24,7 +24,7 @@ STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + **16 路多路复用数字
 ### B. 陀螺仪竖装轴向与 3D 防拿起核对（风扇停转、车轮架空）
 - [ ] **静止初始化**：小车平放赛道/桌面保持完全静止上电，观察 PC13 蓝灯常亮（代表 `imu.ready == true`；闪烁则查 `g_diagnostics.imu_init_failure_stage`）。
 - [ ] **核对偏航轴 `MPU6050_YAW_AXIS` 与符号 `MPU6050_YAW_SIGN`**（关键！）：
-  - MPU6050 芯片 Z 轴垂直于 PCB 平面；“反面朝前、正面朝后”竖装时，Z 轴沿车体前后，竖直偏航轴在 PCB 平面内（默认 `MPU6050_YAW_AXIS = MPU6050_AXIS_Y`，`MPU6050_FWD_AXIS = MPU6050_AXIS_Z`）。
+  - MPU6050 芯片 Z 轴垂直于 PCB 平面；“反面朝前、正面朝后”竖装时，Z 轴沿车体前后，竖直偏航轴在 PCB 平面内（实车重力基线沿 X 轴，默认 `MPU6050_YAW_AXIS = MPU6050_AXIS_X`，`MPU6050_FWD_AXIS = MPU6050_AXIS_Z`）。
   - 用 SWD/DAP 观察 `g_diagnostics.imu_gyro_raw[0..2]`（分别对应 X/Y/Z）与 `g_diagnostics.heading_rad`：
     - 水平**顺时针（向右）**转动小车 90°；
     - 确认 `imu_gyro_raw[MPU6050_YAW_AXIS]` 变化最明显且远大于其余两轴（若实际是 X 轴或 Z 轴响应最大，改 `motion_config.h` 中 `MPU6050_YAW_AXIS`）；

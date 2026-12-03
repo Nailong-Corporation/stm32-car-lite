@@ -44,6 +44,35 @@
 #ifndef GRAY_UART_STALE_TIMEOUT_MS
 #define GRAY_UART_STALE_TIMEOUT_MS 100U /* 超过此时间无完整新帧则判定通信超时 */
 #endif
+#elif GRAY_BUS_MODE == GRAY_BUS_ADC
+/* 16 路多路复用模拟量采集（方式一：PA0/ADC1_IN0=As 模拟输入，PA1..PA4=S0..S3 切道）。
+ * 警告：PA0 为 TTa 引脚（不耐 5V，上限 VDD+0.3V ≈ 3.6V），模块必须改接 3.3V 供电或外接分压！ */
+#define GRAY_MUX_ADC_PORT     GPIOA
+#define GRAY_MUX_ADC_PIN      GPIO_PIN_0 /* As -> PA0 (ADC1_IN0) */
+#define GRAY_MUX_ADC_INSTANCE ADC1
+#define GRAY_MUX_ADC_CHANNEL  ADC_CHANNEL_0
+#define GRAY_MUX_SEL_PORT     GPIOA
+#define GRAY_MUX_S0_PIN       GPIO_PIN_1 /* S0 (bit 0) */
+#define GRAY_MUX_S1_PIN       GPIO_PIN_2 /* S1 (bit 1) */
+#define GRAY_MUX_S2_PIN       GPIO_PIN_3 /* S2 (bit 2) */
+#define GRAY_MUX_S3_PIN       GPIO_PIN_4 /* S3 (bit 3) */
+#define GRAY_MUX_SEL_PINS (GRAY_MUX_S0_PIN | GRAY_MUX_S1_PIN | GRAY_MUX_S2_PIN | GRAY_MUX_S3_PIN)
+#ifndef GRAY_MUX_SETTLE_US
+#define GRAY_MUX_SETTLE_US 4U /* CD74HC4067 切道模拟建立时间（16 × ~6.5 us ≈ 105 us << 2000 us） */
+#endif
+/* 12-bit ADC 二值化阈值（0..4095），可通过 -DGRAY_ADC_THRESHOLD=... 覆盖或实测 DAP 后更新。 */
+#ifndef GRAY_ADC_THRESHOLD
+#define GRAY_ADC_THRESHOLD 2048U
+#endif
+/* 迟滞半带宽（LSB）：防止阈值边缘抖动（高过 th+hyst 置 1，低于 th-hyst 置 0）。 */
+#ifndef GRAY_ADC_HYSTERESIS
+#define GRAY_ADC_HYSTERESIS 80U
+#endif
+/* 模拟量极性：1 表示深色/蓝底 ADC 更高（>= 阈值判 raw=1，白线 < 阈值判 raw=0）；
+ * 0 表示白线 ADC 更高（<= 阈值判 raw=1，白线 > 阈值判 raw=0）。 */
+#ifndef GRAY_ADC_DARK_HIGH
+#define GRAY_ADC_DARK_HIGH 1
+#endif
 #endif
 #define MOTOR_DIRECTION_PORT GPIOB
 #define MOTOR_LEFT_IN1 GPIO_PIN_12

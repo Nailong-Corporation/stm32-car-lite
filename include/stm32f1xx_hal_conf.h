@@ -16,6 +16,9 @@
 #if GRAY_BUS_MODE == GRAY_BUS_UART
 #define HAL_UART_MODULE_ENABLED
 #endif
+#if GRAY_BUS_MODE == GRAY_BUS_ADC
+#define HAL_ADC_MODULE_ENABLED
+#endif
 #define HSE_VALUE 8000000U /* Unused: application selects HSI/2 * 16. */
 #define HSE_STARTUP_TIMEOUT 100U
 #define HSI_VALUE 8000000U
@@ -38,6 +41,9 @@
 #include "stm32f1xx_hal_iwdg.h"
 #ifdef HAL_UART_MODULE_ENABLED
 #include "stm32f1xx_hal_uart.h"
+#endif
+#ifdef HAL_ADC_MODULE_ENABLED
+#include "stm32f1xx_hal_adc.h"
 #endif
 #define assert_param(expr) ((void)0U)
 

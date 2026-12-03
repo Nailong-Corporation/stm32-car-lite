@@ -64,17 +64,18 @@ GRAY_BUS_MODE_NAMES = {
     0: "GPIO",
     1: "I2C",
     2: "UART",
+    3: "ADC",
 }
 
 # (字段名, struct 格式字符)
 DIAG_FIELDS: Sequence[Tuple[str, str]] = (
     ("control_count", "<I"),
     ("last_sample_ms", "<I"),
-    ("raw_mask", "<B"),
-    ("line_mask", "<B"),
-    ("selected_mask", "<B"),
-    ("prefilter_mask", "<B"),
-    ("seam_mask", "<B"),
+    ("raw_mask", "<H"),
+    ("line_mask", "<H"),
+    ("selected_mask", "<H"),
+    ("prefilter_mask", "<H"),
+    ("seam_mask", "<H"),
     ("observation", "<B"),
     ("state", "<B"),
     ("stop_reason", "<B"),
@@ -82,6 +83,12 @@ DIAG_FIELDS: Sequence[Tuple[str, str]] = (
     ("position", "<f"),
     ("gray_bus_mode", "<B"),
     ("gray_bus_healthy", "<B"),
+)
+
+OPTIONAL_DIAG_FIELDS: Sequence[Tuple[str, str]] = (
+    ("gray_channel_count", "<B"),
+    ("gray_adc_threshold", "<H"),
+    ("gray_adc_raw", "<16H"),
 )
 
 
@@ -119,6 +126,9 @@ class GraySnapshot:
     position: float
     gray_bus_mode: int
     gray_bus_healthy: bool
+    gray_channel_count: int = 8
+    gray_adc_threshold: int = 0
+    gray_adc_raw: Tuple[int, ...] = ()
 
 
 def resolve_field_layouts(elf_path: Path, gdb_bin: str = "arm-none-eabi-gdb") -> Dict[str, FieldLayout]:
@@ -126,8 +136,9 @@ def resolve_field_layouts(elf_path: Path, gdb_bin: str = "arm-none-eabi-gdb") ->
     if not elf_path.is_file():
         raise FileNotFoundError(f"缺少 ELF 文件: {elf_path}（请先运行 pio run）")
 
+    all_fields = list(DIAG_FIELDS) + list(OPTIONAL_DIAG_FIELDS)
     cmd = [gdb_bin, "-q", "-batch"]
-    for name, _ in DIAG_FIELDS:
+    for name, _ in all_fields:
         cmd.extend([
             "-ex",
             f'printf "FIELD {name} 0x%08x %u\\n", '
@@ -136,11 +147,11 @@ def resolve_field_layouts(elf_path: Path, gdb_bin: str = "arm-none-eabi-gdb") ->
     cmd.append(str(elf_path))
 
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if proc.returncode != 0:
+    if proc.returncode != 0 and not proc.stdout:
         detail = (proc.stderr or proc.stdout).strip()
         raise RuntimeError(f"GDB 解析 ELF 符号失败: {detail}")
 
-    fmt_map = dict(DIAG_FIELDS)
+    fmt_map = dict(all_fields)
     layouts: Dict[str, FieldLayout] = {}
     pattern = re.compile(r"^FIELD\s+(\w+)\s+(0x[0-9a-fA-F]+)\s+(\d+)$")
     for line in proc.stdout.splitlines():
@@ -151,10 +162,12 @@ def resolve_field_layouts(elf_path: Path, gdb_bin: str = "arm-none-eabi-gdb") ->
         addr = int(addr_str, 16)
         size = int(size_str, 10)
         fmt = fmt_map[name]
-        # 枚举在 ARM GCC 下默认可能是 1/2/4 字节，按实际 sizeof 调整无符号整数字节格式
-        if fmt == "<B" and size == 2:
+        # 枚举与掩码在不同版本固件下可能是 1/2/4 字节，按实际 sizeof 调整无符号整数字节格式
+        if fmt in ("<B", "<H") and size == 1:
+            fmt = "<B"
+        elif fmt in ("<B", "<H") and size == 2:
             fmt = "<H"
-        elif fmt == "<B" and size == 4:
+        elif fmt in ("<B", "<H") and size == 4:
             fmt = "<I"
         elif size != struct.calcsize(fmt):
             raise RuntimeError(
@@ -253,20 +266,29 @@ def decode_snapshot(
         for chunk, data in zip(chunks, raw_blocks):
             if chunk.addr <= field.addr and field.addr + field.size <= chunk.addr + len(data):
                 offset = field.addr - chunk.addr
-                values[field.name] = struct.unpack_from(field.fmt, data, offset)[0]
+                unpacked = struct.unpack_from(field.fmt, data, offset)
+                values[field.name] = unpacked if len(unpacked) > 1 else unpacked[0]
                 found = True
                 break
         if not found:
             raise RuntimeError(f"字段 {field.name} 不在已读取内存块范围内")
 
+    ch_count = int(values.get("gray_channel_count", 0))
+    if ch_count not in (8, 16):
+        ch_count = 16 if layouts["raw_mask"].size >= 2 else 8
+    mask_limit = (1 << ch_count) - 1
+
+    adc_raw_obj = values.get("gray_adc_raw")
+    adc_raw = tuple(int(v) & 0x0FFF for v in adc_raw_obj) if isinstance(adc_raw_obj, tuple) else ()
+
     return GraySnapshot(
         control_count=int(values["control_count"]),
         last_sample_ms=int(values["last_sample_ms"]),
-        raw_mask=int(values["raw_mask"]) & 0xFF,
-        line_mask=int(values["line_mask"]) & 0xFF,
-        selected_mask=int(values["selected_mask"]) & 0xFF,
-        prefilter_mask=int(values["prefilter_mask"]) & 0xFF,
-        seam_mask=int(values["seam_mask"]) & 0xFF,
+        raw_mask=int(values["raw_mask"]) & mask_limit,
+        line_mask=int(values["line_mask"]) & mask_limit,
+        selected_mask=int(values["selected_mask"]) & mask_limit,
+        prefilter_mask=int(values["prefilter_mask"]) & mask_limit,
+        seam_mask=int(values["seam_mask"]) & mask_limit,
         observation=int(values["observation"]),
         state=int(values["state"]),
         stop_reason=int(values["stop_reason"]),
@@ -274,12 +296,15 @@ def decode_snapshot(
         position=float(values["position"]),
         gray_bus_mode=int(values["gray_bus_mode"]),
         gray_bus_healthy=bool(values["gray_bus_healthy"]),
+        gray_channel_count=ch_count,
+        gray_adc_threshold=int(values.get("gray_adc_threshold", 0)),
+        gray_adc_raw=adc_raw,
     )
 
 
-def format_bits_s0_to_s7(mask: int) -> str:
-    """按 S0(左) -> S7(右) 顺序格式化 8 位二进制字符串。"""
-    return "".join("1" if (mask >> i) & 1 else "0" for i in range(8))
+def format_bits(mask: int, ch_count: int = 8) -> str:
+    """按 ch0(左) -> ch_{N-1}(右) 顺序格式化二进制字符串。"""
+    return "".join("1" if (mask >> i) & 1 else "0" for i in range(ch_count))
 
 
 def render_sensor_row(
@@ -288,20 +313,24 @@ def render_sensor_row(
     use_color: bool,
     on_color: str = "\033[1;92m",
     off_color: str = "\033[2;37m",
+    ch_count: int = 8,
 ) -> str:
     reset = "\033[0m" if use_color else ""
     c_on = on_color if use_color else ""
     c_off = off_color if use_color else ""
     cells = []
-    for i in range(8):
+    compact = ch_count > 8
+    for i in range(ch_count):
         bit = (mask >> i) & 1
-        if bit:
-            cells.append(f"{c_on} ██ {reset}")
+        if compact:
+            cells.append(f"{c_on}██{reset}" if bit else f"{c_off}··{reset}")
         else:
-            cells.append(f"{c_off} ·· {reset}")
-    bits_str = format_bits_s0_to_s7(mask)
-    popcount = bin(mask & 0xFF).count("1")
-    return f"{label:<13} |{'|'.join(cells)}|  0x{mask:02X}  [{bits_str}] ({popcount})"
+            cells.append(f"{c_on} ██ {reset}" if bit else f"{c_off} ·· {reset}")
+    bits_str = format_bits(mask, ch_count)
+    mask_limit = (1 << ch_count) - 1
+    popcount = bin(mask & mask_limit).count("1")
+    hex_digits = 4 if ch_count > 8 else 2
+    return f"{label:<13} |{'|'.join(cells)}|  0x{mask:0{hex_digits}X}  [{bits_str}] ({popcount})"
 
 
 def render_position_bar(position: float, observation: int, use_color: bool) -> str:
@@ -348,12 +377,18 @@ def render_dashboard(
     health_text = f"{green}OK{reset}" if snap.gray_bus_healthy else f"{red}ERR{reset}"
     stall_warn = f"  {red}[CONTROL STALLED / HALTED?]{reset}" if stalled else ""
 
-    header_ch = "|".join(f" S{i} " for i in range(8))
-    weight_ch = "|".join(f"{w:+3d} " for w in SENSOR_WEIGHTS)
-    sep = "-" * 78
+    ch_count = snap.gray_channel_count
+    if ch_count > 8:
+        header_ch = "|".join(f"{i:02d}" for i in range(ch_count))
+        bits_label = f"[00..{ch_count - 1:02d}]"
+        sep = "-" * 96
+    else:
+        header_ch = "|".join(f" S{i} " for i in range(ch_count))
+        bits_label = "[S0....S7]"
+        sep = "-" * 78
 
     lines = [
-        f"{bold}STM32 灰度传感器 DAP 实时监视器（只读 / 非侵入）{reset}   {dim}Ctrl-C 退出{reset}",
+        f"{bold}STM32 灰度传感器 DAP 实时监视器（只读 / 非侵入，{ch_count} 路）{reset}   {dim}Ctrl-C 退出{reset}",
         f"{dim}ELF: {elf_path}{reset}",
         sep,
         (
@@ -369,16 +404,36 @@ def render_dashboard(
             f"连续有效: {snap.valid_line_samples}"
         ),
         sep,
-        f"通道 (左->右) |{header_ch}|  HEX   [S0....S7] (路数)",
-        f"权重          |{weight_ch}|",
-        render_sensor_row("line_mask", snap.line_mask, use_color, on_color=green),
-        render_sensor_row("raw_mask", snap.raw_mask, use_color, on_color=yellow),
-        render_sensor_row("selected", snap.selected_mask, use_color, on_color=cyan),
+        f"通道 (左->右) |{header_ch}|  HEX     {bits_label} (路数)",
     ]
+    if ch_count == 8:
+        weight_ch = "|".join(f"{w:+3d} " for w in SENSOR_WEIGHTS)
+        lines.append(f"权重          |{weight_ch}|")
+    lines.extend([
+        render_sensor_row("line_mask", snap.line_mask, use_color, on_color=green, ch_count=ch_count),
+        render_sensor_row("raw_mask", snap.raw_mask, use_color, on_color=yellow, ch_count=ch_count),
+        render_sensor_row("selected", snap.selected_mask, use_color, on_color=cyan, ch_count=ch_count),
+    ])
 
     if snap.prefilter_mask != snap.line_mask or snap.seam_mask != 0:
-        lines.append(render_sensor_row("prefilter", snap.prefilter_mask, use_color, on_color=dim))
-        lines.append(render_sensor_row("seam_mask", snap.seam_mask, use_color, on_color=red))
+        lines.append(render_sensor_row("prefilter", snap.prefilter_mask, use_color, on_color=dim, ch_count=ch_count))
+        lines.append(render_sensor_row("seam_mask", snap.seam_mask, use_color, on_color=red, ch_count=ch_count))
+
+    if snap.gray_bus_mode == 3 and snap.gray_adc_raw:
+        vals = snap.gray_adc_raw[:ch_count]
+        adc_min = min(vals)
+        adc_max = max(vals)
+        mid = (adc_min + adc_max) // 2
+        row0 = " ".join(f"{i:02d}:{vals[i]:4d}" for i in range(0, min(8, len(vals))))
+        row1 = " ".join(f"{i:02d}:{vals[i]:4d}" for i in range(8, len(vals)))
+        lines.append(sep)
+        lines.append(
+            f"ADC 原始值    阈值={snap.gray_adc_threshold}  "
+            f"min={adc_min}  max={adc_max}  建议中值={mid}"
+        )
+        lines.append(f"  00..07: {row0}")
+        if row1:
+            lines.append(f"  08..15: {row1}")
 
     lines.extend([
         sep,
@@ -395,11 +450,13 @@ def render_stream_line(snap: GraySnapshot) -> str:
     obs_name = GRAY_KIND_NAMES.get(snap.observation, str(snap.observation))
     state_name = LINE_STATE_NAMES.get(snap.state, str(snap.state))
     bus_name = GRAY_BUS_MODE_NAMES.get(snap.gray_bus_mode, str(snap.gray_bus_mode))
+    ch_count = snap.gray_channel_count
+    hex_digits = 4 if ch_count > 8 else 2
     return (
         f"cnt={snap.control_count:<8d} t={snap.last_sample_ms:>8d}ms "
-        f"line=0x{snap.line_mask:02X}[{format_bits_s0_to_s7(snap.line_mask)}] "
-        f"raw=0x{snap.raw_mask:02X}[{format_bits_s0_to_s7(snap.raw_mask)}] "
-        f"sel=0x{snap.selected_mask:02X} "
+        f"line=0x{snap.line_mask:0{hex_digits}X}[{format_bits(snap.line_mask, ch_count)}] "
+        f"raw=0x{snap.raw_mask:0{hex_digits}X}[{format_bits(snap.raw_mask, ch_count)}] "
+        f"sel=0x{snap.selected_mask:0{hex_digits}X} "
         f"obs={obs_name:<9s} pos={snap.position:+6.2f} "
         f"bus={bus_name}/{'OK' if snap.gray_bus_healthy else 'ERR'} "
         f"state={state_name}"

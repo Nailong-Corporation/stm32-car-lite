@@ -219,6 +219,7 @@ int main(void)
     start_delay_init(&start_delay);
     g_diagnostics.gray_bus_mode = (uint8_t)GRAY_BUS_MODE;
     g_diagnostics.gray_channel_count = (uint8_t)GRAY_CHANNEL_COUNT;
+    g_diagnostics.gray_adc_threshold = gray_driver_adc_threshold();
     g_diagnostics.esc_enabled = ESC_ENABLED != 0;
     (void)button_press(init_ms);
     for (;;) {
@@ -285,6 +286,14 @@ int main(void)
             static bool prev_gray_ok = true;
             bool gray_ok = gray_driver_read(now_ms, &raw_mask);
             g_diagnostics.gray_bus_healthy = gray_ok;
+            {
+                const uint16_t *adc_vals = gray_driver_adc_values();
+                if (adc_vals) {
+                    for (uint8_t i = 0U; i < 16U; ++i) {
+                        g_diagnostics.gray_adc_raw[i] = adc_vals[i];
+                    }
+                }
+            }
             line_follow_set_gray_health(&follow, gray_ok);
             GrayObservation observation = {0};
             if (gray_ok) {

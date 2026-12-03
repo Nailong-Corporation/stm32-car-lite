@@ -81,11 +81,13 @@ typedef struct {
     uint32_t imu_ok_count, imu_stale_count, imu_fault_count, imu_retry_count;
     /* stm32-car-lite 新增硬件诊断：三轴原始陀螺（便于 10 秒核对竖装轴向）、灰度总线与负压风扇状态。 */
     int16_t imu_gyro_raw[3]; /* [0]=X, [1]=Y, [2]=Z */
-    uint8_t gray_bus_mode;   /* 0=GPIO, 1=I2C, 2=UART */
-    uint8_t gray_channel_count; /* 16 (GPIO mux) or 8 (I2C/UART) */
+    uint8_t gray_bus_mode;   /* 0=GPIO, 1=I2C, 2=UART, 3=ADC */
+    uint8_t gray_channel_count; /* 16 (GPIO/ADC mux) or 8 (I2C/UART) */
     bool gray_bus_healthy;
     uint8_t gray_fault_streak;
     uint32_t gray_fault_count;
+    uint16_t gray_adc_raw[16]; /* ADC 模式下最近一帧 16 路原始 12-bit 采样值（左->右 0..15） */
+    uint16_t gray_adc_threshold; /* 当前生效的 ADC 二值化阈值 */
     uint8_t route_arc_disabled_reason;
     bool esc_enabled, esc_precharging;
     float esc_throttle;
