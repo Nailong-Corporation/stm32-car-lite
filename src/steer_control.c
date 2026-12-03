@@ -13,7 +13,7 @@ static float clamp_sym(float value, float limit)
 float steer_line_preview_curvature(float position)
 {
     if (!isfinite(position)) return 0.0f;
-    float y = fabsf(position) * 0.5f * GRAY_SENSOR_PITCH_CM;
+    float y = (fabsf(position) / 7.0f) * GRAY_SENSOR_HALF_SPAN_CM;
     float L = GRAY_FORWARD_OFFSET_CM;
     return (2.0f * y) / (L * L + y * y);
 }
@@ -62,20 +62,21 @@ float steer_friction_outer_wheel_cap(float yaw_rate_rad_s, float lat_accel_cm_s2
     return fminf(WHEEL_TARGET_MAX_CM_S, lat_accel_cm_s2 / w + 0.5f * WHEEL_TRACK_CM * w);
 }
 
-int8_t steer_corner_cue_direction(uint8_t line_mask, uint8_t white_count)
+int8_t steer_corner_cue_direction(uint16_t line_mask, uint8_t white_count)
 {
-    if ((line_mask & 0x18U) == 0U || white_count < 3U) return 0;
+    if ((line_mask & GRAY_CENTER_MASK) == 0U || white_count < GRAY_CORNER_CUE_MIN_BITS) return 0;
     int lo = -1, hi = -1;
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < (int)GRAY_CHANNEL_COUNT; ++i) {
         if ((line_mask >> i) & 1U) {
             if (lo < 0) lo = i;
             hi = i;
         }
     }
-    float right_ext = (float)hi - 3.5f;
-    float left_ext = 3.5f - (float)lo;
-    if (right_ext - left_ext >= 2.0f) return 1;
-    if (left_ext - right_ext >= 2.0f) return -1;
+    float center = 0.5f * (float)(GRAY_CHANNEL_COUNT - 1U);
+    float right_ext = (float)hi - center;
+    float left_ext = center - (float)lo;
+    if (right_ext - left_ext >= GRAY_CORNER_CUE_ASYM_CH) return 1;
+    if (left_ext - right_ext >= GRAY_CORNER_CUE_ASYM_CH) return -1;
     return 0;
 }
 

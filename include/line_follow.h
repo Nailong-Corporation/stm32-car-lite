@@ -66,7 +66,7 @@ typedef struct {
     bool handoff_early;
     float segment_start_progress_cm;
     bool turn_exit_branch;
-    uint8_t exit_line_mask;
+    uint16_t exit_line_mask;
     float braking_accel_cm_s2, braking_required_cm_s2;
     uint32_t braking_reverse_ms;
     bool braking_imu_used, braking_reverse_active;
@@ -80,10 +80,10 @@ typedef struct {
     bool line_confirmed_exit;
     uint32_t capture_ms;
     float capture_turn_rad, capture_left_target_cm_s, capture_right_target_cm_s;
-    uint8_t capture_mask;
+    uint16_t capture_mask;
     uint32_t clearing_ms, handoff_ms;
     float clearing_turn_rad, minimum_turn_rad, handoff_turn_rad;
-    uint8_t clearing_mask, handoff_mask;
+    uint16_t clearing_mask, handoff_mask;
 } TurnExitDiagnostics;
 /* 最近的转弯采样，停车后保留；20 ms 间隔，循环覆盖（轻量化精简至 32 帧省 RAM）。 */
 #define TURN_TRACE_CAPACITY 32U
@@ -91,7 +91,8 @@ typedef struct {
     uint32_t ms;
     float distance_cm, turn_rad, position;
     float left_target, right_target, left_speed, right_speed;
-    uint8_t mask, kind, route_state, capturing;
+    uint16_t mask;
+    uint8_t kind, route_state, capturing;
 } TurnTraceSample;
 typedef struct {
     TurnTraceSample samples[TURN_TRACE_CAPACITY];
@@ -106,7 +107,8 @@ typedef struct {
     uint32_t route_index;
     uint16_t junctions_seen;
     EncoderCounts counts;
-    uint8_t raw_mask, line_mask, prefilter_mask, observation;
+    uint16_t raw_mask, line_mask, prefilter_mask;
+    uint8_t observation;
     uint8_t route_before, route_after, evidence, sides, rejection, heading_source;
     uint8_t candidate_samples, stop_reason;
 } NavigationTraceSample;

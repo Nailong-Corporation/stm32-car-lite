@@ -10,6 +10,7 @@ for mode in 1 2; do
             -fsanitize=address,undefined -fno-omit-frame-pointer \
             -I"$project_dir/include" \
             -DSTEER_INNER_MODE="$mode" \
+            -DGRAY_CHANNEL_COUNT=8U \
             -DGRAY_INVERT_ENABLED="$invert" \
             -DMPU6050_ENABLED=1 \
             -DPOSE_NAV_ENABLED=0 \

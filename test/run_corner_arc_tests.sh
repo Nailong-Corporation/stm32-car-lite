@@ -9,9 +9,9 @@ for invert in 0 1; do
         for pose in 0 1; do
             "${CC:-cc}" -std=c11 -Wall -Wextra -Wno-missing-field-initializers \
                 -Werror -pedantic -g -fsanitize=address,undefined -fno-omit-frame-pointer \
-                -DGRAY_INVERT_ENABLED="$invert" -DMPU6050_ENABLED="$imu" \
+                -DGRAY_CHANNEL_COUNT=8U -DGRAY_INVERT_ENABLED="$invert" -DMPU6050_ENABLED="$imu" \
                 -DPOSE_NAV_ENABLED="$pose" -DODOMETRY_HEADING_SCALE=0.748f \
-                -DPRESET_ROUTE_ENABLED=1 -DCONTROL_MAX_INTERVAL_MS=15U \
+                -DPRESET_ROUTE_ENABLED=1 -DCONTROL_MAX_INTERVAL_MS=15U -DWHEEL_TRACK_CM=14.0f \
                 -DGRAY_FORWARD_OFFSET_CM=24.0f -DCORNER_ARC_RADIUS_CM=13.0f \
                 -DBRAKING_SAFE_DECEL_CM_S2=115.0f -DVEHICLE_MAX_SPEED_CM_S=190.0f \
                 -DPOST_TURN_SLOW_ACCEL_CM_S2=50.0f -DPOST_TURN_UNALIGNED_SPEED_CM_S=55.0f \

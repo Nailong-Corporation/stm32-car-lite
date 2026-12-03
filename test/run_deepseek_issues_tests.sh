@@ -9,7 +9,7 @@ for invert in 0 1; do
     for esc in 0 1; do
         "${CC:-cc}" -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g \
             -fsanitize=address,undefined -fno-omit-frame-pointer \
-            -DGRAY_INVERT_ENABLED="$invert" -DPRESET_ROUTE_ENABLED=0 -DESC_ENABLED="$esc" \
+            -DGRAY_CHANNEL_COUNT=8U -DGRAY_INVERT_ENABLED="$invert" -DPRESET_ROUTE_ENABLED=0 -DESC_ENABLED="$esc" \
             -DMPU6050_ENABLED=1 -DPOSE_NAV_ENABLED=1 \
             -I"$project_dir/include" \
             "$project_dir/test/test_deepseek_issues.c" \
@@ -26,7 +26,7 @@ for invert in 0 1; do
     # 2. Route navigation build (PRESET_ROUTE_ENABLED=1, POSE_NAV_ENABLED=1)
     "${CC:-cc}" -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g \
         -fsanitize=address,undefined -fno-omit-frame-pointer \
-        -DGRAY_INVERT_ENABLED="$invert" -DPRESET_ROUTE_ENABLED=1 \
+        -DGRAY_CHANNEL_COUNT=8U -DGRAY_INVERT_ENABLED="$invert" -DPRESET_ROUTE_ENABLED=1 \
         -DMPU6050_ENABLED=1 -DPOSE_NAV_ENABLED=1 \
         -I"$project_dir/include" \
         "$project_dir/test/test_deepseek_issues.c" \

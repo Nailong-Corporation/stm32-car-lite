@@ -6,11 +6,23 @@
 
 /* 灰度传感器引脚映射由 gray_bus_config.h 的 GRAY_BUS_MODE 单选开关决定。 */
 
-/* S0..S7 viewed from behind the car looking in its forward direction. */
+/* S0..S_{N-1} viewed from behind the car looking in its forward direction. */
 #if GRAY_BUS_MODE == GRAY_BUS_GPIO
-#define GRAY_A_PINS (GPIO_PIN_0 | GPIO_PIN_1 | GPIO_PIN_2 | GPIO_PIN_3 | GPIO_PIN_4 | GPIO_PIN_5)
-#define GRAY_B_PINS (GPIO_PIN_0 | GPIO_PIN_1)
-#define GRAY_INPUT_PULL GPIO_PULLUP
+/* 16 路多路复用数字采集（方式二：5 个 GPIO，S0~S3 接 PA1..PA4，As 接 5V 耐压 FT 引脚 PA10）。 */
+#define GRAY_MUX_SIG_PORT GPIOA
+#define GRAY_MUX_SIG_PIN  GPIO_PIN_10 /* As (数字量输入；PA10 为 5V 耐压 FT 引脚，必须保持 GPIO_NOPULL 适配 5V 模块) */
+#ifndef GRAY_MUX_AS_PULL
+#define GRAY_MUX_AS_PULL  GPIO_NOPULL /* 浮空输入：既避免偏置光敏 threshold，也是 FT 引脚接入 5V 信号的硬要求 */
+#endif
+#define GRAY_MUX_SEL_PORT GPIOA
+#define GRAY_MUX_S0_PIN   GPIO_PIN_1 /* S0 (bit 0) */
+#define GRAY_MUX_S1_PIN   GPIO_PIN_2 /* S1 (bit 1) */
+#define GRAY_MUX_S2_PIN   GPIO_PIN_3 /* S2 (bit 2) */
+#define GRAY_MUX_S3_PIN   GPIO_PIN_4 /* S3 (bit 3) */
+#define GRAY_MUX_SEL_PINS (GRAY_MUX_S0_PIN | GRAY_MUX_S1_PIN | GRAY_MUX_S2_PIN | GRAY_MUX_S3_PIN)
+#ifndef GRAY_MUX_SETTLE_US
+#define GRAY_MUX_SETTLE_US 4U /* CD74HC4067 切道后 RC 建立时间（16×4 = 64 us << 2000 us 控制周期） */
+#endif
 #elif GRAY_BUS_MODE == GRAY_BUS_I2C
 #define GRAY_I2C_PORT GPIOA
 #define GRAY_I2C_SCL_PIN GPIO_PIN_4

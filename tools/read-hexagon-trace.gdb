@@ -44,7 +44,7 @@ set $start = (follow.navigation_trace.next + $cap - $cnt) % $cap
 set $i = 0
 while $i < $cnt
   set $s = follow.navigation_trace.samples[($start+$i)%$cap]
-  printf "%3u t=%u d=%.1f h=%.2f v=%.1f/%.1f idx=%u js=%u raw=%02x line=%02x pre=%02x obs=%u rb=%u ra=%u ev=%u sd=%u rj=%u hs=%u cs=%u sr=%u\n", $i, $s.ms, $s.distance_cm, $s.heading_rad, $s.left_speed_cm_s, $s.right_speed_cm_s, $s.route_index, $s.junctions_seen, $s.raw_mask, $s.line_mask, $s.prefilter_mask, $s.observation, $s.route_before, $s.route_after, $s.evidence, $s.sides, $s.rejection, $s.heading_source, $s.candidate_samples, $s.stop_reason
+  printf "%3u t=%u d=%.1f h=%.2f v=%.1f/%.1f idx=%u js=%u raw=%04x line=%04x pre=%04x obs=%u rb=%u ra=%u ev=%u sd=%u rj=%u hs=%u cs=%u sr=%u\n", $i, $s.ms, $s.distance_cm, $s.heading_rad, $s.left_speed_cm_s, $s.right_speed_cm_s, $s.route_index, $s.junctions_seen, $s.raw_mask, $s.line_mask, $s.prefilter_mask, $s.observation, $s.route_before, $s.route_after, $s.evidence, $s.sides, $s.rejection, $s.heading_source, $s.candidate_samples, $s.stop_reason
   set $i = $i + 1
 end
 

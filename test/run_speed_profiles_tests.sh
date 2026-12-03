@@ -10,6 +10,7 @@ for profile in 1 2 3; do
             -fsanitize=address,undefined -fno-omit-frame-pointer \
             -I"$project_dir/include" \
             -DPRESET_ROUTE_ENABLED=0 \
+            -DGRAY_CHANNEL_COUNT=8U \
             -DSPEED_PROFILE="$profile" \
             -DESC_ENABLED="$esc" \
             "$project_dir/test/test_speed_profiles.c" \

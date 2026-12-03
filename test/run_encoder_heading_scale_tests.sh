@@ -9,6 +9,7 @@ trap 'rm -f "$test_binary"' EXIT HUP INT TERM
 # MPU6050_ENABLED=1: the test feeds a synthetic IMU heading for the reference path.
 "${CC:-cc}" -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g \
     -DPOSE_NAV_ENABLED=1 -DMPU6050_ENABLED=1 -DPRESET_ROUTE_ENABLED=1 \
+    -DGRAY_CHANNEL_COUNT=8U \
     -DCONTROL_MAX_INTERVAL_MS=15U -DGRAY_FORWARD_OFFSET_CM=24.0f -DBRAKING_SAFE_DECEL_CM_S2=115.0f \
     -fsanitize=address,undefined -fno-omit-frame-pointer \
     -I"$project_dir/include" "$project_dir/test/test_encoder_heading_scale.c" \

@@ -218,6 +218,7 @@ int main(void)
     StartDelay start_delay;
     start_delay_init(&start_delay);
     g_diagnostics.gray_bus_mode = (uint8_t)GRAY_BUS_MODE;
+    g_diagnostics.gray_channel_count = (uint8_t)GRAY_CHANNEL_COUNT;
     g_diagnostics.esc_enabled = ESC_ENABLED != 0;
     (void)button_press(init_ms);
     for (;;) {
@@ -280,7 +281,7 @@ int main(void)
 #if ENCODER_CONTROL_ENABLED
             if (!encoder_read(&counts)) Error_Handler();
 #endif
-            uint8_t raw_mask = 0xFFU;
+            uint16_t raw_mask = (uint16_t)GRAY_MASK_ALL;
             static bool prev_gray_ok = true;
             bool gray_ok = gray_driver_read(now_ms, &raw_mask);
             g_diagnostics.gray_bus_healthy = gray_ok;

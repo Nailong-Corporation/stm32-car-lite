@@ -1341,8 +1341,9 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                 f->pure_corner_dir = -1;
                 f->pure_corner_armed_ms = now_ms;
                 f->pure_corner_armed_cm = f->odometry.distance_cm;
-            } else if (stable && fabsf(obs.position) <= 1.5f && obs.white_count <= 2U &&
-                       fabsf(f->odometry.distance_cm - f->pure_corner_armed_cm) > 3.0f) {
+            } else if (stable && fabsf(obs.position) <= 1.5f &&
+                       obs.white_count <= GRAY_CENTER_CLEAR_MAX_WIDTH &&
+                       fabsf(f->odometry.distance_cm - f->pure_corner_armed_cm) > PURE_CORNER_CLEAR_CM) {
                 f->pure_corner_dir = 0;
             }
         }

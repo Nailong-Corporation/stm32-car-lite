@@ -1,0 +1,338 @@
+#include <assert.h>
+#include <math.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#ifdef TEST_GRAY_DRIVER_ONLY
+
+#include "board_config.h"
+#include "gray_driver.h"
+
+GPIO_TypeDef fake_gpio_a, fake_gpio_b, fake_gpio_c;
+static uint16_t sim_channels_mask;
+static uint32_t init_sel_mode, init_sel_pull, init_sig_mode, init_sig_pull;
+static bool init_sel_preloaded_low, seen_sel_init, seen_sig_init;
+
+void HAL_GPIO_WritePin(GPIO_TypeDef *port, uint16_t pins, GPIO_PinState state)
+{
+    if (state == GPIO_PIN_SET) port->output |= pins;
+    else port->output &= (uint16_t)~pins;
+}
+
+void HAL_GPIO_Init(GPIO_TypeDef *port, GPIO_InitTypeDef *pins)
+{
+    if (port != GRAY_MUX_SEL_PORT) return;
+    if ((pins->Pin & GRAY_MUX_SEL_PINS) == GRAY_MUX_SEL_PINS) {
+        seen_sel_init = true;
+        init_sel_mode = pins->Mode;
+        init_sel_pull = pins->Pull;
+        init_sel_preloaded_low = (port->output & GRAY_MUX_SEL_PINS) == 0U;
+    }
+    if ((pins->Pin & GRAY_MUX_SIG_PIN) == GRAY_MUX_SIG_PIN) {
+        seen_sig_init = true;
+        init_sig_mode = pins->Mode;
+        init_sig_pull = pins->Pull;
+    }
+}
+
+GPIO_PinState HAL_GPIO_ReadPin(GPIO_TypeDef *port, uint16_t pin)
+{
+    assert(port == GRAY_MUX_SIG_PORT && pin == GRAY_MUX_SIG_PIN);
+    /* PA1..PA4 -> S0..S3 */
+    uint8_t ch = (uint8_t)((port->output >> 1U) & 0x0FU);
+    return ((sim_channels_mask >> ch) & 1U) ? GPIO_PIN_SET : GPIO_PIN_RESET;
+}
+
+static uint16_t reverse16(uint16_t v)
+{
+    uint16_t out = 0U;
+    for (unsigned i = 0U; i < 16U; ++i) {
+        if (v & (1U << i)) out |= (uint16_t)(1U << (15U - i));
+    }
+    return out;
+}
+
+int main(void)
+{
+    assert(GRAY_BUS_MODE == GRAY_BUS_GPIO);
+    assert(GRAY_CHANNEL_COUNT == 16U);
+    assert(GRAY_MUX_SIG_PORT == GPIOA);
+    assert(GRAY_MUX_SIG_PIN == GPIO_PIN_10);
+    assert(GRAY_MUX_AS_PULL == GPIO_NOPULL);
+
+    memset(&fake_gpio_a, 0xFF, sizeof(fake_gpio_a));
+    assert(gray_driver_init());
+    assert(seen_sel_init && seen_sig_init);
+    assert(init_sel_preloaded_low);
+    assert(init_sel_mode == GPIO_MODE_OUTPUT_PP);
+    assert(init_sel_pull == GPIO_NOPULL);
+    assert(init_sig_mode == GPIO_MODE_INPUT);
+    assert(init_sig_pull == GRAY_MUX_AS_PULL);
+    assert(gray_driver_healthy());
+
+    uint16_t raw = 0U;
+    assert(!gray_driver_read(0U, NULL));
+
+    static const uint16_t patterns[] = {
+        0x0000U, 0xFFFFU, 0x0180U, 0x03C0U, 0x0001U, 0x8000U, 0xA55AU, 0x5AA5U
+    };
+    for (unsigned i = 0U; i < sizeof(patterns) / sizeof(patterns[0]); ++i) {
+        sim_channels_mask = patterns[i];
+        assert(gray_driver_read(i * 2U, &raw));
+        uint16_t expected = GRAY_CHANNEL_REVERSE ? reverse16(patterns[i]) : patterns[i];
+        assert(raw == expected);
+    }
+
+    for (unsigned ch = 0U; ch < 16U; ++ch) {
+        uint16_t one = (uint16_t)(1U << ch);
+        sim_channels_mask = one;
+        assert(gray_driver_read(100U + ch, &raw));
+        assert(raw == (GRAY_CHANNEL_REVERSE ? reverse16(one) : one));
+
+        uint16_t zero = (uint16_t)(~one);
+        sim_channels_mask = zero;
+        assert(gray_driver_read(200U + ch, &raw));
+        assert(raw == (GRAY_CHANNEL_REVERSE ? reverse16(zero) : zero));
+    }
+
+    printf("  [PASS] 16-ch 5-GPIO mux driver HAL tests (REVERSE=%d)\n", GRAY_CHANNEL_REVERSE);
+    return 0;
+}
+
+#else /* !TEST_GRAY_DRIVER_ONLY */
+
+#include "gray_test_input.h"
+#include "control_config.h"
+#include "gray_sensor.h"
+#include "line_follow.h"
+#include "motion_config.h"
+#include "route.h"
+#include "steer_control.h"
+
+static bool nearf(float a, float b, float tol)
+{
+    return isfinite(a) && isfinite(b) && fabsf(a - b) <= tol;
+}
+
+static uint16_t mirror16(uint16_t m)
+{
+    uint16_t out = 0U;
+    for (unsigned i = 0U; i < 16U; ++i) {
+        if (m & (1U << i)) out |= (uint16_t)(1U << (15U - i));
+    }
+    return out;
+}
+
+static void test_sensor_16ch(void)
+{
+    assert(GRAY_CHANNEL_COUNT == 16U);
+    assert(GRAY_MASK_ALL == 0xFFFFU);
+    assert(nearf(GRAY_SENSOR_HALF_SPAN_CM, 7.5f * GRAY_SENSOR_PITCH_CM, 0.001f));
+
+    GrayObservation none = gray_classify(0x0000U, false, 0.0f);
+    assert(none.kind == GRAY_NONE && none.white_count == 0U && none.region_count == 0U);
+
+    GrayObservation full = gray_classify(0xFFFFU, false, 0.0f);
+    assert(full.kind == GRAY_AMBIGUOUS && full.white_count == 16U && full.region_count == 1U);
+
+    GrayObservation left_edge = gray_classify(0x0001U, false, 0.0f);
+    assert(left_edge.kind == GRAY_VALID && nearf(left_edge.position, -7.0f, 0.001f));
+
+    GrayObservation right_edge = gray_classify(0x8000U, false, 0.0f);
+    assert(right_edge.kind == GRAY_VALID && nearf(right_edge.position, 7.0f, 0.001f));
+
+    GrayObservation center2 = gray_classify(0x0180U, false, 0.0f);
+    assert(center2.kind == GRAY_VALID && nearf(center2.position, 0.0f, 0.001f));
+
+    GrayObservation center4 = gray_classify(0x03C0U, false, 0.0f);
+    assert(center4.kind == GRAY_VALID && nearf(center4.position, 0.0f, 0.001f));
+
+    /* 8 disjoint regions (0xAAAA) must not overflow region scratch buffers and must be AMBIGUOUS. */
+    GrayObservation zebra8 = gray_classify(0xAAAAU, true, 0.0f);
+    assert(zebra8.kind == GRAY_AMBIGUOUS && zebra8.region_count == 8U && zebra8.white_count == 8U);
+
+    /* Region width boundary: 12 bits valid, 13 bits ambiguous in encoder mode. */
+    GrayObservation w12 = gray_classify(0x0FFFU, false, 0.0f);
+    assert(w12.kind == GRAY_VALID && w12.white_count == 12U);
+    GrayObservation w13 = gray_classify(0x1FFFU, false, 0.0f);
+    assert(w13.kind == GRAY_AMBIGUOUS && w13.white_count == 13U);
+
+    /* Two-region continuity selection (0xC003: left cluster ~ -6.53, right cluster ~ +6.53). */
+    assert(gray_classify(0xC003U, false, 0.0f).kind == GRAY_AMBIGUOUS);
+    GrayObservation sel_l = gray_classify(0xC003U, true, -6.5f);
+    assert(sel_l.kind == GRAY_VALID && sel_l.selected_mask == 0x0003U && sel_l.position < -6.0f);
+    GrayObservation sel_r = gray_classify(0xC003U, true, 6.5f);
+    assert(sel_r.kind == GRAY_VALID && sel_r.selected_mask == 0xC000U && sel_r.position > 6.0f);
+
+    /* Mirror symmetry across representative 16-bit masks. */
+    static const uint16_t sym_cases[] = {
+        0x0001U, 0x0003U, 0x000EU, 0x0180U, 0x03C0U, 0x00F0U, 0x0FF0U, 0x300CU, 0xC003U
+    };
+    for (unsigned i = 0U; i < sizeof(sym_cases) / sizeof(sym_cases[0]); ++i) {
+        GrayObservation a = gray_classify(sym_cases[i], false, 0.0f);
+        GrayObservation b = gray_classify(mirror16(sym_cases[i]), false, 0.0f);
+        assert(a.kind == b.kind && a.region_count == b.region_count && a.white_count == b.white_count);
+        if (a.kind == GRAY_VALID) assert(nearf(a.position, -b.position, 0.001f));
+    }
+
+    /* 3-sample 2-of-3 majority filter & floor seam filter. */
+    GraySensor gs;
+    gray_sensor_init(&gs);
+    GrayObservation o1 = gray_sensor_update(&gs, raw_for_line(0x0180U), false, 0.0f);
+    assert(o1.kind == GRAY_VALID && o1.line_mask == 0x0180U);
+    gray_sensor_update(&gs, raw_for_line(0x0180U), false, 0.0f);
+    GrayObservation glitch = gray_sensor_update(&gs, raw_for_line(0x0000U), false, 0.0f);
+    assert(glitch.kind == GRAY_VALID && glitch.line_mask == 0x0180U);
+
+    gray_sensor_init(&gs);
+    GrayObservation seam_test = gray_sensor_update(&gs, raw_for_line(0x8181U), false, 0.0f);
+#if FLOOR_SEAM_FILTER_ENABLED
+    assert(seam_test.kind == GRAY_VALID && seam_test.line_mask == 0x0180U);
+    assert(seam_test.seam_mask == 0x8001U);
+#else
+    assert(seam_test.kind == GRAY_AMBIGUOUS && seam_test.line_mask == 0x8181U);
+    assert(seam_test.seam_mask == 0x0000U);
+#endif
+
+    /* Fork selection: two regions & wide transition region. */
+    float fpos = 0.0f;
+    assert(gray_select_fork_position(0x300CU, -1, &fpos) && fpos < -4.0f);
+    assert(gray_select_fork_position(0x300CU, 1, &fpos) && fpos > 4.0f);
+    assert(gray_select_fork_position(0x0FF0U, -1, &fpos) && fpos < -2.0f);
+    assert(gray_select_fork_position(0x0FF0U, 1, &fpos) && fpos > 2.0f);
+
+    /* Steering curvature & corner cue direction on 16-ch. */
+    float k_expected = (2.0f * GRAY_SENSOR_HALF_SPAN_CM) /
+                       (GRAY_FORWARD_OFFSET_CM * GRAY_FORWARD_OFFSET_CM +
+                        GRAY_SENSOR_HALF_SPAN_CM * GRAY_SENSOR_HALF_SPAN_CM);
+    assert(nearf(steer_line_preview_curvature(7.0f), k_expected, 1e-5f));
+    assert(steer_corner_cue_direction(0x0180U, 2U) == 0);
+    assert(steer_corner_cue_direction(0x03C0U, 4U) == 0);
+    assert(steer_corner_cue_direction(0xFFFFU, 16U) == 0);
+    assert(steer_corner_cue_direction(0xFC00U, 6U) == 0); /* no center region */
+    assert(steer_corner_cue_direction(0xFF80U, 9U) == 1); /* center + strong right extension */
+    assert(steer_corner_cue_direction(0x01FFU, 9U) == -1); /* center + strong left extension */
+
+    printf("  [PASS] 16-ch sensor/filter/fork/cue (invert=%d seam=%d)\n",
+           GRAY_INVERT_ENABLED, FLOOR_SEAM_FILTER_ENABLED);
+}
+
+static void test_closed_loop_16ch(void)
+{
+    OdometryCalibration cal = {
+        LEFT_WHEEL_DIAMETER_CM, RIGHT_WHEEL_DIAMETER_CM,
+        LEFT_COUNTS_PER_WHEEL_REV, RIGHT_COUNTS_PER_WHEEL_REV,
+        WHEEL_TRACK_CM, 1, 1, true
+    };
+    float cm_per_cnt = 3.14159265f * LEFT_WHEEL_DIAMETER_CM / LEFT_COUNTS_PER_WHEEL_REV;
+    float dt = 0.002f;
+
+#if !PRESET_ROUTE_ENABLED
+    /* Pure line follow: 4-bit straight clears pure_corner_dir; 0xFF80 -> 0x0000 recovers right turn;
+     * 0xFFFF / 0x5555 triggers 20 ms historical heading hold. */
+    LineFollow f;
+    line_follow_init(&f, cal, NULL, 0U, NULL, NULL);
+    GraySensor gs;
+    gray_sensor_init(&gs);
+    float l_cm = 0.0f, r_cm = 0.0f, h = 0.0f;
+    bool saw_corner_search = false, recovered = false, saw_gap_hold = false;
+
+    for (int step = 0; step < 1200; ++step) {
+        uint32_t now_ms = (uint32_t)(step * 2);
+        float vl = (f.state == LINE_IDLE) ? 0.0f : f.left_target_cm_s;
+        float vr = (f.state == LINE_IDLE) ? 0.0f : f.right_target_cm_s;
+        l_cm += vl * dt;
+        r_cm += vr * dt;
+        h += (vl - vr) * dt / WHEEL_TRACK_CM * ODOMETRY_HEADING_SCALE;
+        EncoderCounts ec = {
+            (uint16_t)((int32_t)(l_cm / cm_per_cnt)),
+            (uint16_t)((int32_t)(r_cm / cm_per_cnt))
+        };
+        uint16_t line = 0x03C0U; /* 4-bit centered line */
+        if (step >= 80 && step < 92) line = 0xFF80U; /* right L-corner cue */
+        else if (step >= 92 && !recovered) {
+            if (h > 1.35f) line = 0x0180U;
+            else line = 0x0000U;
+        } else if (step >= 450 && step < 470) {
+            line = (step & 1) ? 0xFFFFU : 0x5555U; /* cross / zebra interference */
+        }
+        GrayObservation obs = gray_sensor_update(&gs, raw_for_line(line),
+            line_follow_have_recent_position(&f, now_ms), f.reliable_position);
+        line_follow_update_heading_sample(&f, obs, ec, now_ms, dt, step == 2,
+                                          HEADING_SAMPLE_OK, h);
+        if (step == 60) assert(f.pure_corner_dir == 0);
+        if (f.pure_corner_searching) saw_corner_search = true;
+        if (saw_corner_search && f.state == LINE_TRACKING && step >= 95) recovered = true;
+        if (step >= 453 && step < 470 && f.state == LINE_GAP_HOLD) saw_gap_hold = true;
+        assert(f.state != LINE_STOPPED);
+    }
+    assert(saw_corner_search && recovered && saw_gap_hold);
+    printf("  [PASS] 16-ch pure line follow (corner search + 20ms gap hold, invert=%d)\n",
+           GRAY_INVERT_ENABLED);
+#else
+    /* Preset route:
+     * - Step 0: 16-ch right branch 0xFF80 triggers 90-deg corner arc
+     * - Step 1: 16-ch full-bar 0xFFFF triggers bar_hold + 90-deg pivot left
+     * - Step 2: 16-ch 0xFFFF triggers STOP completion. */
+    static const RouteStep steps[] = {
+        { 50.0f, 1, RIGHT, 140.0f, 70.0f, 0.0f, true,  5.5f },
+        { 50.0f, 1, LEFT,  140.0f, 70.0f, 0.0f, false, 5.5f },
+        { 40.0f, 1, STOP,  120.0f, 60.0f, 0.0f, false, 0.0f }
+    };
+    LineFollow f;
+    line_follow_init(&f, cal, steps, 3U, NULL, NULL);
+    GraySensor gs;
+    gray_sensor_init(&gs);
+    float l_cm = 0.0f, r_cm = 0.0f, h = 0.0f;
+    bool arc_seen = false, bar_hold_seen = false;
+
+    for (int step = 0; step < 3500; ++step) {
+        uint32_t now_ms = (uint32_t)(step * 2);
+        float vl = (f.state == LINE_IDLE || f.state == LINE_STOPPED) ? 0.0f : f.left_target_cm_s;
+        float vr = (f.state == LINE_IDLE || f.state == LINE_STOPPED) ? 0.0f : f.right_target_cm_s;
+        l_cm += vl * dt;
+        r_cm += vr * dt;
+        h += (vl - vr) * dt / WHEEL_TRACK_CM * ODOMETRY_HEADING_SCALE;
+        EncoderCounts ec = {
+            (uint16_t)((int32_t)(l_cm / cm_per_cnt)),
+            (uint16_t)((int32_t)(r_cm / cm_per_cnt))
+        };
+        float d_avg = 0.5f * (l_cm + r_cm);
+        uint16_t line = 0x0180U;
+        if (f.route.index == 0U && d_avg + GRAY_FORWARD_OFFSET_CM >= 48.0f &&
+            d_avg + GRAY_FORWARD_OFFSET_CM <= 55.0f && f.route.state != ROUTE_EXECUTING) {
+            line = 0xFF80U;
+        } else if (f.route.index == 1U &&
+                   (d_avg - f.route.origin_cm) + GRAY_FORWARD_OFFSET_CM >= 48.0f &&
+                   (d_avg - f.route.origin_cm) + GRAY_FORWARD_OFFSET_CM <= 55.0f &&
+                   f.route.state != ROUTE_EXECUTING) {
+            line = 0xFFFFU;
+        } else if (f.route.index == 2U && (d_avg - f.route.origin_cm) + GRAY_FORWARD_OFFSET_CM >= 38.0f) {
+            line = 0xFFFFU;
+        }
+        GrayObservation obs = gray_sensor_update(&gs, raw_for_line(line),
+            line_follow_have_recent_position(&f, now_ms), f.reliable_position);
+        line_follow_update_heading_sample(&f, obs, ec, now_ms, dt, step == 2,
+                                          HEADING_SAMPLE_OK, h);
+        if (f.route.state == ROUTE_EXECUTING && f.route.arc_active) arc_seen = true;
+        if (f.route.bar_hold_state != ROUTE_BAR_HOLD_NONE) bar_hold_seen = true;
+        if (f.stop_reason == LINE_STOP_ROUTE_COMPLETE) break;
+        assert(f.state != LINE_STOPPED);
+    }
+    assert(arc_seen && bar_hold_seen);
+    assert(f.stop_reason == LINE_STOP_ROUTE_COMPLETE);
+    printf("  [PASS] 16-ch preset route (corner arc + full-bar 0xFFFF + STOP, invert=%d)\n",
+           GRAY_INVERT_ENABLED);
+#endif
+}
+
+int main(void)
+{
+    test_sensor_16ch();
+    test_closed_loop_16ch();
+    return 0;
+}
+
+#endif /* TEST_GRAY_DRIVER_ONLY */

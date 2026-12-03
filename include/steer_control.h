@@ -33,9 +33,9 @@ float steer_friction_circle_speed(float radius_cm, float lat_accel_cm_s2);
 float steer_friction_outer_wheel_cap(float yaw_rate_rad_s, float lat_accel_cm_s2);
 
 /**
- * @brief 单区域宽图形急弯方向线索（含中心两路且向单侧显著延伸）：+1 右，-1 左，0 无。
+ * @brief 单区域宽图形急弯方向线索（含中心区且向单侧显著延伸）：+1 右，-1 左，0 无。
  */
-int8_t steer_corner_cue_direction(uint8_t line_mask, uint8_t white_count);
+int8_t steer_corner_cue_direction(uint16_t line_mask, uint8_t white_count);
 
 typedef struct {
     float z1;       /* 扩张状态观测器估计偏航角速度 (rad/s) */

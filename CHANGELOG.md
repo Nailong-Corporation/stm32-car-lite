@@ -6,6 +6,29 @@
 
 ---
 
+## 2026-12-02
+
+### 升级 16 路 5-GPIO 多路复用数字灰度（方式二），同步新底盘尺寸（12 cm 宽 / 17 cm 前伸 / 12 cm 轮距）与仿真器
+- **固件改动**：
+  1. **16 路方式二 5-GPIO 采集驱动（[`include/gray_bus_config.h`](include/gray_bus_config.h)、[`include/board_config.h`](include/board_config.h)、[`include/gray_driver.h`](include/gray_driver.h)、[`src/gray_driver.c`](src/gray_driver.c)）**：
+     - 默认 `GRAY_BUS_MODE = GRAY_BUS_GPIO (0)`、`GRAY_CHANNEL_COUNT = 16U`（兼容 8 路 `GRAY_BUS_I2C=1` / `GRAY_BUS_UART=2`），新增 `GRAY_CHANNEL_REVERSE`（默认 `0`）。
+     - 按传感器左→右引脚顺序 `As, S0~S3` 接入 STM32 `PA10(5V耐压FT输入, GPIO_NOPULL), PA1..PA4(推挽输出, S0..S3)`，适配丝印 5 V 供电灰度模块（`PA0` 非 5 V 耐压），每通道建立延时 `GRAY_MUX_SETTLE_US = 4U`（全帧约 `64 µs`），`PA0/PA5/PB0/PB1` 空闲。
+  2. **全链路 16 位掩码与通道派生阈值（[`include/gray_sensor.h`](include/gray_sensor.h)、[`src/gray_sensor.c`](src/gray_sensor.c)、[`include/steer_control.h`](include/steer_control.h)、[`src/steer_control.c`](src/steer_control.c)、[`include/route.h`](include/route.h)、[`src/route.c`](src/route.c)、[`include/line_follow.h`](include/line_follow.h)、[`src/line_follow.c`](src/line_follow.c)、[`include/main.h`](include/main.h)、[`src/main.c`](src/main.c)、[`tools/read-hexagon-trace.gdb`](tools/read-hexagon-trace.gdb)）**：
+     - 全部掩码字段扩宽为 `uint16_t`，`ControlDiagnostics` 新增 `gray_channel_count`，区域数组扩至 `GRAY_CHANNEL_COUNT / 2`（防 `0xAAAA` 多区域越界）；16 路权重归一化至 `[-7.0, +7.0]` 复用现有串级 PD。
+     - 修复 16 路 135° 锐角线索清除过早问题：16 路 `GRAY_CORNER_CUE_ASYM_CH = 2.5f`，新增 `PURE_CORNER_CLEAR_CM = 5.0f`。
+  3. **几何尺寸更新（[`include/motion_config.h`](include/motion_config.h)）**：
+     - `WHEEL_TRACK_CM = 12.0f`、`GRAY_FORWARD_OFFSET_CM = 17.0f`、16 路 `GRAY_SENSOR_PITCH_CM = 12.0f / 15.0f (0.8f)`（总长 `12 cm`，半跨 `6.0 cm`，`ROUTE_GATE_LOOKAHEAD_CM = 23.0 cm`）。
+  4. **测试**：新增 [`test/test_gray_16ch.c`](test/test_gray_16ch.c) 与 [`test/run_gray_16ch_tests.sh`](test/run_gray_16ch_tests.sh)（HAL 复用驱动模拟 + 16 路全矩阵闭环测试）并接入 [`test/run_host_tests.sh`](test/run_host_tests.sh)；旧 8 路夹具统一传 `-DGRAY_CHANNEL_COUNT=8U`。
+- **仿真器同步（`/Users/zhendong/Documents/stm32car_simulator`）**：
+  - 同步 `config.ts`、`gray_sensor.ts`、`steer_control.ts`、`route.ts`、`line_follow.ts`、`physics.ts`、`car_renderer.ts`、`index.html`、`src/main.ts`、`src/style.css`、`src/track/map_data.ts`（`near_edge` 偏移调至 `4.2 cm` 适配 `12 cm` 宽 16 路杆）及测试套件。
+- **验证**：
+  - **主机回归**：`sh test/run_host_tests.sh` 全套 PASS（退出码 `0`）。
+  - **ARM 交叉编译**：默认 `pio run`（16 路 GPIO、`PRESET=0`）RAM `7440 B (36.3%)`、Flash `33408 B (51.0%)`；`-DPRESET_ROUTE_ENABLED=1` RAM `7336 B (35.8%)`、Flash `50576 B (77.2%)`；`-DGRAY_BUS_MODE=1` RAM `7440 B (36.3%)`、Flash `33496 B (51.1%)`；`-DGRAY_BUS_MODE=2` RAM `7740 B (37.8%)`、Flash `34272 B (52.3%)`；`arm-none-eabi-nm` 核对 `SysTick_Handler (0x080079e0 T)` 与 `HardFault_Handler (0x080079f2 T)` 独立于 `Default_Handler (0x08008218 T)`。
+  - **仿真器测试与构建**：`npm test` 全部 5 项测试（含 `corner135_R` 与全要素跑圈）PASS，`npm run build` (`tsc && vite build`) PASS。
+  - **硬件状态**：未烧录、未下发指令、未实车验证。
+
+---
+
 ## 2026-12-01
 
 ### 联合仿真器修复转弯控制算法，新增可调物理抓地模型与三档可移植速度配置（稳定版 / 快速版 / 极速版）

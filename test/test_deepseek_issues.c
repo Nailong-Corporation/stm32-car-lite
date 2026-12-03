@@ -474,7 +474,9 @@ static void test_issue7_production_90_arc_braking_coast(void)
         { 100.0f, 1U, RIGHT, 120, 50.0f, 0.0f, true, 5.5f },
         { 80.0f, 1U, STOP, 120, 50.0f, 0.0f, false, 0.0f },
     };
-    /* Case A: coast 1.5 cm <= enter_tol -> stays arc, zero initial angle jump */
+    const float k_dist = GRAY_FORWARD_OFFSET_CM - CORNER_ARC_CONFIRM_LAG_CM;
+    const float e_dist = fmaxf(0.0f, k_dist - CORNER_ARC_RADIUS_CM);
+    /* Case A: coast 1.5 cm past E (<= enter_tol) -> stays arc, zero initial angle jump */
     {
         RoutePlanner p;
         route_init(&p, steps, 2U, NULL, NULL);
@@ -492,7 +494,7 @@ static void test_issue7_production_90_arc_braking_coast(void)
         }
         CHECK(p.state == ROUTE_BRAKING);
         float d_confirm = p.arc_confirm_cm;
-        d = d_confirm + 1.5f; now += 20U;
+        d = d_confirm + e_dist + 1.5f; now += 20U;
         route_set_speed(&p, 48.0f, 48.0f);
         route_update_pose(&p, gray_classify(0x18U, true, 0.0f), d, 0.0f, now, d, 0.0f);
         CHECK(p.state == ROUTE_EXECUTING);
@@ -502,7 +504,7 @@ static void test_issue7_production_90_arc_braking_coast(void)
         CHECK(p.arc_active);
         CHECK(p.arc_progress_rad < 0.05f); /* No 39 deg jump! */
     }
-    /* Case B: coast 8.0 cm (> enter_tol, < corner K=11.5) -> downgrades to pivot */
+    /* Case B: coast 8.0 cm past E (> enter_tol, < K) -> downgrades to pivot */
     {
         RoutePlanner p;
         route_init(&p, steps, 2U, NULL, NULL);
@@ -519,14 +521,14 @@ static void test_issue7_production_90_arc_braking_coast(void)
             route_update_pose(&p, gray_classify(0xF8U, true, 0.0f), d, 0.0f, now, d, 0.0f);
         }
         CHECK(p.state == ROUTE_BRAKING);
-        d = p.arc_confirm_cm + 8.0f; now += 100U;
+        d = p.arc_confirm_cm + e_dist + 8.0f; now += 100U;
         route_set_speed(&p, 48.0f, 48.0f);
         route_update_pose(&p, gray_classify(0x18U, true, 0.0f), d, 0.0f, now, d, 0.0f);
         CHECK(p.state == ROUTE_EXECUTING);
         CHECK(!route_uses_corner_arc(&p));
         CHECK(p.arc_disabled_reason == CORNER_ARC_DISABLED_BRAKE_OVERRUN);
     }
-    /* Case C: coast 16.0 cm (past corner K) -> ROUTE_FAILURE_ENTRY_SPEED */
+    /* Case C: coast past corner K + enter_tol -> ROUTE_FAILURE_ENTRY_SPEED */
     {
         RoutePlanner p;
         route_init(&p, steps, 2U, NULL, NULL);
@@ -543,7 +545,7 @@ static void test_issue7_production_90_arc_braking_coast(void)
             route_update_pose(&p, gray_classify(0xF8U, true, 0.0f), d, 0.0f, now, d, 0.0f);
         }
         CHECK(p.state == ROUTE_BRAKING);
-        d = p.arc_confirm_cm + 16.0f; now += 200U;
+        d = p.arc_confirm_cm + k_dist + CORNER_ARC_ENTER_TOL_CM + 2.5f; now += 200U;
         route_set_speed(&p, 48.0f, 48.0f);
         route_update_pose(&p, gray_classify(0x18U, true, 0.0f), d, 0.0f, now, d, 0.0f);
         CHECK(p.state == ROUTE_FAILED && p.failure == ROUTE_FAILURE_ENTRY_SPEED);

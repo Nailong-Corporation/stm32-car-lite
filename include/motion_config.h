@@ -1,6 +1,8 @@
 #ifndef MOTION_CONFIG_H
 #define MOTION_CONFIG_H
 
+#include "gray_bus_config.h"
+
 /* ==================== 一、控制模式选择 ====================
  * 0：白线位置 PID 直接调节 PWM，电机速度保持开环，不使用编码器和厘米路径。
  * 1：启用编码器及位置/速度双环，需完成尺寸标定；路径由下面的独立开关选择。
@@ -261,18 +263,22 @@
 #define RIGHT_COUNTS_PER_WHEEL_REV  10000.0f /* 右轮输出轴每整圈计数（须手转 10 圈实测校准） */
 #endif
 #ifndef WHEEL_TRACK_CM
-#define WHEEL_TRACK_CM              14.0f    /* 两轮中心间距（cm），按新车实测修改 */
+#define WHEEL_TRACK_CM              12.0f    /* 两轮中心间距（12 cm） */
 #endif
-/* 轻量化前伸优化：从 24 cm 缩短至 12.5 cm（推荐 11~14 cm 黄金区间）：
- *   1) 与 R=11.5 cm 高速圆弧切点完美对齐，确认路口即刻丝滑切入圆弧；
- *   2) 30 cm 短段留出 ~13.6 cm 直线余量，彻底解决短连接被探头跨过问题；
- *   3) 相对 24 cm 前伸件转动惯量 mL² 暴降 ~72%，出弯偏角 10° 仍不丢线。 */
+/* 16 路灰度传感器中心距驱动轮轴（枢轴）中心 17 cm。 */
 #ifndef GRAY_FORWARD_OFFSET_CM
-#define GRAY_FORWARD_OFFSET_CM       12.5f
+#define GRAY_FORWARD_OFFSET_CM       17.0f
 #endif
-/* 8 路杆的半跨：权重 -7～+7 共 3.5 个单位，通道间距 1.1 cm，最外通道距杆中心 3.85 cm。 */
+/* 灰度传感器物理间距与半跨（最外通道到杆中心距）：
+ * 16 路总长 12 cm（15 间隔 × 0.8 cm = 12.0 cm），半跨 GRAY_SENSOR_HALF_SPAN_CM = 6.0 cm。 */
+#ifndef GRAY_SENSOR_PITCH_CM
+#if GRAY_CHANNEL_COUNT == 16U
+#define GRAY_SENSOR_PITCH_CM         (12.0f / 15.0f) /* 0.8f */
+#else
 #define GRAY_SENSOR_PITCH_CM         1.1f
-#define GRAY_SENSOR_HALF_SPAN_CM     (3.5f * GRAY_SENSOR_PITCH_CM)
+#endif
+#endif
+#define GRAY_SENSOR_HALF_SPAN_CM     (0.5f * (float)(GRAY_CHANNEL_COUNT - 1U) * GRAY_SENSOR_PITCH_CM)
 #define CORNER_RADIUS_CM             GRAY_FORWARD_OFFSET_CM
 #define CORNER_MAX_HALF_RATIO         0.8f /* 圆弧航向修正有界，保证两轮目标均为正。 */
 #define CORNER_HEADING_KP            8.0f /* 编码器轨迹航向误差到轮速半差。 */
@@ -410,6 +416,9 @@
 #endif
 #ifndef PURE_CORNER_MEMORY_CM
 #define PURE_CORNER_MEMORY_CM         10.0f   /* 纯巡线急弯单边出线记忆距离窗（cm）。 */
+#endif
+#ifndef PURE_CORNER_CLEAR_CM
+#define PURE_CORNER_CLEAR_CM          5.0f    /* 回到稳态居中直道后清除急弯记忆的距离阈值（cm）。 */
 #endif
 #ifndef PURE_CORNER_SEARCH_RADIUS_CM
 #define PURE_CORNER_SEARCH_RADIUS_CM  9.5f    /* 纯巡线急弯转弯搜索半径（cm，保内轮正转扫线）。 */
@@ -632,7 +641,13 @@
 #define JUNCTION_EARLY_CONFIRM_CM       0.05f
 #define JUNCTION_EDGE_CONFIRM_SAMPLES    4U /* 弱证据：边缘L形或分离分支，不与强候选共用三帧门槛。 */
 #define JUNCTION_EDGE_CONFIRM_CM        0.15f
+#ifndef JUNCTION_EDGE_MAX_WIDTH
+#if GRAY_CHANNEL_COUNT == 16U
+#define JUNCTION_EDGE_MAX_WIDTH           6U
+#else
 #define JUNCTION_EDGE_MAX_WIDTH           3U
+#endif
+#endif
 #define JUNCTION_SMOOTH_POSITION_STEP    2.0f /* 重叠单线逐步横移，不能单凭移到边缘计数。 */
 #define JUNCTION_CONFIRM_TIMEOUT_MS    100U
 #define JUNCTION_CENTER_MEMORY_MS      250U
@@ -781,7 +796,13 @@
 #define JUNCTION_ENTRY_BRAKE_MAX_CM 24.0f     /* 入口滑行降速距离。 */
 #define JUNCTION_COUNT_CLEAR_MS 50U
 #define JUNCTION_COUNT_CLEAR_CM 2.0f /* 离口重新武装距离：防同一路口尾缘重复计数；路口间距须大于此值。 */
+#ifndef JUNCTION_STRAIGHT_EXIT_MAX_WIDTH
+#if GRAY_CHANNEL_COUNT == 16U
+#define JUNCTION_STRAIGHT_EXIT_MAX_WIDTH 6U /* 16 路直行/分叉出口：窄线居中且至多 6 路，侧边/宽图形不解锁。 */
+#else
 #define JUNCTION_STRAIGHT_EXIT_MAX_WIDTH 3U /* 直行/分叉出口：窄线居中且至多3路，侧边/宽图形不解锁。 */
+#endif
+#endif
 #define JUNCTION_ADJACENT_EXIT_MS 20U /* 已确认转弯出口后，短中心走廊与新分离分支联合交接。 */
 #define JUNCTION_ADJACENT_EXIT_CM 0.30f
 #ifndef FORK_PASS_MIN_CM

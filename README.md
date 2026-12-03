@@ -1,6 +1,6 @@
 # STM32 轻量化负压巡线小车（stm32-car-lite）
 
-STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + 八路数字灰度（GPIO / 软件 I²C / 硬件 UART 编译期三选一）+ 1000 线 1:10 编码器（25 mm 轮）+ MPU6050（支持任意 3D 竖装轴映射），C / STM32Cube HAL，HSI/2 × PLL16 = 64 MHz，唯一 PlatformIO 环境 `genericSTM32F103C8`。
+STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + **16 路多路复用数字灰度（默认方式二 5-GPIO：`PA10=As (5V 耐压 FT), PA1..PA4=S0..S3`；编译期兼容 8 路软件 I²C / 硬件 UART）** + 1000 线 1:10 编码器（25 mm 轮）+ MPU6050（支持任意 3D 竖装轴映射），C / STM32Cube HAL，HSI/2 × PLL16 = 64 MHz，唯一 PlatformIO 环境 `genericSTM32F103C8`。
 
 导航核心硬约束保持不变：
 
@@ -13,13 +13,13 @@ STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + 八路数字灰度（GPIO 
 请按顺序逐项打钩确认，**未完成前一项不要直接上高速度**：
 
 ### A. 上电前机械与接线检查
-- [ ] **整车重心与探头前伸距**：灰度杆中心到驱动轮轴中心建议 **`12.5 cm`**（推荐区间 `11 ~ 14 cm`，已配置于 `GRAY_FORWARD_OFFSET_CM`）；负压吸盘中心尽量紧贴驱动轮轴中心（或略靠前 1~2 cm），把下压力集中压在两只 `25 mm` 驱动轮上。
+- [ ] **整车重心、轮距与探头前伸距**：16 路灰度杆总长 **`12 cm`**（间距 `0.8 cm`，半跨 `6.0 cm`），中心到驱动轮轴（枢轴）中心已配置为 **`17.0 cm`**（`GRAY_FORWARD_OFFSET_CM`），两轮中心间距已配置为 **`12.0 cm`**（`WHEEL_TRACK_CM`）；负压吸盘中心尽量紧贴驱动轮轴中心（或略靠前 1~2 cm），把下压力集中压在两只 `25 mm` 驱动轮上。
 - [ ] **裙边离地间隙**：25 mm 轮胎底盘很低，确认裙边不顶起驱动轮（建议柔性裙边或留 0.5~1 mm 缝隙）。
-- [ ] **供电与防反接**：确认电调独立从电池/大电流降压取电，避免负压满载瞬态压降把 STM32 3.3 V 拉复位；PB11 建议接 `10 kΩ` 下拉电阻。
+- [ ] **供电与防反接**：确认电调独立从电池/大电流降压取电，避免负压满载瞬态压降把 STM32 3.3 V 拉复位；PB11 建议接 `10 kΩ` 下拉电阻。**16 路灰度模块按丝印接 5 V 供电时，`As` 已改接 5 V 耐压 `FT` 引脚 `PA10`（`GPIO_NOPULL` 浮空输入）；严禁接回到不耐 5 V 的 `PA0` 等 `TTa` 引脚**。
 - [ ] **灰度总线模式核对**：确认 `include/gray_bus_config.h` 中 `GRAY_BUS_MODE` 与实物接线一致：
-  - `GRAY_BUS_GPIO (0)`（默认）：`PA0..PA5` (S0..S5) + `PB0, PB1` (S6, S7)
-  - `GRAY_BUS_I2C  (1)`：`PA4` (SCL) + `PA5` (SDA)（独立软件 I²C，与 MPU6050 `I2C1 PB8/PB9` 物理隔离）
-  - `GRAY_BUS_UART (2)`：`PA2` (USART2_TX) + `PA3` (USART2_RX)（原生硬件串口，波特率默认 `115200`）
+  - `GRAY_BUS_GPIO (0)`（默认，16 路方式二 5-GPIO）：模块从左到右 **`As -> PA10`**（5 V 耐压 `FT` 数字输入）、**`S0..S3 -> PA1..PA4`**（通道 `0..15` 选择；`PA0/PA5/PB0/PB1` 空闲）
+  - `GRAY_BUS_I2C  (1)`（可选，8 路）：`PA4` (SCL) + `PA5` (SDA)（独立软件 I²C，与 MPU6050 `I2C1 PB8/PB9` 物理隔离）
+  - `GRAY_BUS_UART (2)`（可选，8 路）：`PA2` (USART2_TX) + `PA3` (USART2_RX)（原生硬件串口，波特率默认 `115200`）
 
 ### B. 陀螺仪竖装轴向与 3D 防拿起核对（风扇停转、车轮架空）
 - [ ] **静止初始化**：小车平放赛道/桌面保持完全静止上电，观察 PC13 蓝灯常亮（代表 `imu.ready == true`；闪烁则查 `g_diagnostics.imu_init_failure_stage`）。
@@ -37,7 +37,7 @@ STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + 八路数字灰度（GPIO 
   - 分别手转左、右输出轮整 10 圈，读 `g_diagnostics.left_encoder` / `right_encoder` 累计增量 ÷ 10，填入 `LEFT_COUNTS_PER_WHEEL_REV` / `RIGHT_COUNTS_PER_WHEEL_REV`（电机轴 1000 PPR × 1:10 减速默认 `10000`；若装在输出轮轴约 `1000`）。
   - 往前推车确认 `distance_cm` 为**正增长**，若某轮为负则翻转 `ENCODER_LEFT_SIGN` / `ENCODER_RIGHT_SIGN`。
 - [ ] **1 米直线实推复核**：把车在白线上沿直尺直线推进 `100.0 cm`，核对 `g_diagnostics.distance_cm` 误差 `< 1.0 cm`，必要时微调 `LEFT/RIGHT_WHEEL_DIAMETER_CM`（默认 `2.5 cm`）或 `ODOMETRY_DISTANCE_SCALE`。
-- [ ] **实测轮距 `WHEEL_TRACK_CM`**：用游标卡尺量两只 25 mm 轮胎接地中心距（cm），更新 `include/motion_config.h` 中的 `WHEEL_TRACK_CM`（当前默认 `14.0f`）。
+- [ ] **实测轮距 `WHEEL_TRACK_CM`**：用游标卡尺量两只 25 mm 轮胎接地中心距（cm），更新 `include/motion_config.h` 中的 `WHEEL_TRACK_CM`（当前默认 `12.0f`）。
 
 ### D. 无刷负压风扇 ESC 解锁与联锁验证（务必注意扇叶安全！）
 - [ ] **默认关闭与上电零油门解锁**：默认 `ESC_ENABLED = 0`（无负压风扇；装机需在 `include/motion_config.h` 中改为 `1`）。上电瞬间 PB11 输出 `1000 µs`，确认电调发出正常解锁提示音且**风扇不转**（严禁未按 START 误转）。
@@ -46,7 +46,7 @@ STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + 八路数字灰度（GPIO 
 - [ ] **可选 400 Hz 提速**：确认所用微电调支持 400 Hz PWM 后，将 `board_config.h` 中 `ESC_PWM_HZ` 从 `50U` 改为 `400U` 获得更快动态负压响应。
 
 ### E. 灰度巡线、500 Hz 串级 LADRC/PD、满速前馈与高速圆弧逐级标定
-- [ ] **灰度三模通断验证**：默认 `GRAY_INVERT_ENABLED = 0`（巡黑线，`1` 巡白线），目标线扫过 S0→S7，确认 `g_diagnostics.line_mask` 依次 `0x01 → 0x80`，`position` 由 `-7 → +7`，且 `gray_bus_healthy == true`（总线掉线将屏蔽旧帧并阻止 `START`）。
+- [ ] **16 路灰度扫线通断验证**：默认 `GRAY_INVERT_ENABLED = 0`（巡黑线，`1` 巡白线），目标线从左到右扫过通道 0→15，确认 `g_diagnostics.line_mask` 依次 **`0x0001 → 0x8000`**，`position` 由 **`-7 → +7`**，且 `gray_bus_healthy == true`、`gray_channel_count == 16`；若左右反向可置 `GRAY_CHANNEL_REVERSE = 1` 软件镜像无需改线。
 - [ ] **确认 500 Hz 控制链路耗时与内环整定**：架空或低速（默认无风扇 `LINE_FOLLOW_SPEED_CM_S = 60 cm/s`，开风扇默认 `120 cm/s`）确认 `g_diagnostics.task_duration_us < 1700 µs`（低于 `2000 µs` 预算）、`task_timing_fault_us == 0`；默认 `STEER_INNER_MODE = 1`（500 Hz 一阶 LADRC：`LADRC_B0=6.0`、`LADRC_WC_RAD_S=28`、`LADRC_WO_RAD_S=90`、`LADRC_Z2_LEAK_PER_S=23.5`），按先调内环 `LADRC_B0 / WC / WO`（手拨车尾脉冲回正稳态不抖），再调外环二次项 `OUTER_KP1_RAD_S / OUTER_KP2_RAD_S / OUTER_EDGE_KP2_RAD_S`（直道丝滑、急弯暴力拉回且不甩尾）的顺序整定；若须切换高速 PID 内环，设 `STEER_INNER_MODE = 2`。
 - [ ] **标定满 PWM 极速 `VEHICLE_MAX_SPEED_CM_S`**：直道测试测得稳态 `speed / (pwm/255)` 外推满速写入 `VEHICLE_MAX_SPEED_CM_S`（初值 `240 cm/s`），确保 `SPEED_FEEDFORWARD` 准确（且路径表 `cruise_speed` 受其上限校验）。
 - [ ] **标定轻量化+负压减速度 `BRAKING_SAFE_DECEL_CM_S2`**（如启用路径模式）：跑直道弯前减速后读取 `g_diagnostics.braking_accel_min_cm_s2`，取 `0.8 × |min|` 填入 `BRAKING_SAFE_DECEL_CM_S2`（起调值 `350 cm/s²`）。如需进一步极限刹停，先架空核对反刹方向与电流后再置 `MOTOR_REVERSE_BRAKE_ENABLED=1` 与 `BRAKING_REVERSE_HARDWARE_CONFIRMED=1`。
@@ -71,9 +71,10 @@ STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + 八路数字灰度（GPIO 
   - **`SPEED_PROFILE=3`（极速版 `EXTREME`）**：按 `3.5 N / 0.9×μ_s` 满负压（`ESC=1.00`）优化速度，无负压 `90/65 cm/s`、开负压 `165/140 cm/s`。
 - **灰度总线运行时健康门控**：[`src/main.c`](src/main.c) 与 [`src/line_follow.c`](src/line_follow.c) 协同处理 `gray_driver_read()` 失败，不再静默喂给控制器缓存旧掩码：异常帧立即置 `GRAY_NONE`、禁止带总线故障 `START`，连续 `3` 帧且超过 `200 ms`（或超失线距离）直接触发保护停机（诊断 `gray_bus_healthy / gray_fault_streak / gray_fault_count`）。
 - **陀螺仪满量程 `±2000 °/s` 软硬件对齐**：MPU6050 硬件配为 `±2000 °/s`（`0x18U`）+ DLPF `98 Hz (0x02U)`，软件合法角速度天花板 `MPU6050_MAX_YAW_RATE_RAD_S = 34.0 rad/s (~1948 °/s)`，消除急弯高角速度伪故障降级；[`platformio.ini`](platformio.ini) 禁用 `-flto` 避免 `SysTick_Handler` 被覆盖。
-- **彻底清除电子元器件特例与旧赛道预设**：默认 `PRESET_ROUTE_ENABLED=0`（纯高速巡线，Flash `34144 B / 52.1%`，RAM `7324 B / 35.8%`），开启路径表 `PRESET_ROUTE_ENABLED=1` 时 Flash `51132 B / 78.0%`、RAM `7220 B / 35.3%`；新增 `ROUTE_REPEAT_COUNT = 1U` 默认单圈于 `STOP` 停机、`15°–60°` 小角度 `CUSTOM_TURN` 无岔路 `bend_gate` 过弯、取消 `<= 70 cm` 短段 `60 cm/s` 强制截断、按转角检验滚动圆弧出弯腿长、切点枢轴平滑平方根收敛、`HEXAGON` 统一使用 `ODOMETRY_HEADING_SCALE`。
-- **无刷负压风扇与灰度三模总线**：[`src/esc.c`](src/esc.c)（`PB11 / TIM2_CH4`，`ESC_ENABLED` 默认 `0`，置 `1` 启用）上电 `1000 µs` 解锁、START `0.25 s` 预增压、直道/过弯大偏角/制动动态调压；[`include/gray_bus_config.h`](include/gray_bus_config.h) 按 `GRAY_BUS_MODE` 三选一仅编译所选接口。
-- **探头与机械初值**：探头前伸 `GRAY_FORWARD_OFFSET_CM = 12.5 cm`、局部 INS 滚动圆弧半径 `CORNER_ARC_RADIUS_CM = 11.5 cm`、25 mm 轮 + 1000 线 × 1:10 编码器（`PULSE_DIR` 默认 `10000` 计数/圈）、[`src/mpu6050.c`](src/mpu6050.c) / [`src/tilt_guard.c`](src/tilt_guard.c) 支持任意 3D 竖装轴映射与 3D 重力防拿起保护。
+- **16 路 5-GPIO 多路复用与尺寸同步（2026-12-02）**：[`include/gray_bus_config.h`](include/gray_bus_config.h)、[`include/board_config.h`](include/board_config.h) 与 [`src/gray_driver.c`](src/gray_driver.c) 将默认 `GRAY_BUS_MODE` 切回 `GRAY_BUS_GPIO (0)` 并升级为 16 路方式二 5-GPIO 采集（`PA10=As [5V 耐压 FT]`, `PA1..PA4=S0..S3`，切道建立 `4 µs`，全帧约 `64 µs`），全链路掩码扩宽至 `uint16_t`；同步更新 [`include/motion_config.h`](include/motion_config.h) 几何尺寸：16 路传感器宽 **`12.0 cm`**（间距 `0.8 cm`、半跨 `6.0 cm`）、前伸距 `GRAY_FORWARD_OFFSET_CM = 17.0 cm`、轮距 `WHEEL_TRACK_CM = 12.0 cm`，并优化 16 路 135° 锐角线索门槛（`GRAY_CORNER_CUE_ASYM_CH = 2.5f`、`PURE_CORNER_CLEAR_CM = 5.0f`）。
+- **彻底清除电子元器件特例与旧赛道预设**：默认 `PRESET_ROUTE_ENABLED=0`（纯高速巡线，Flash `33408 B / 51.0%`，RAM `7440 B / 36.3%`），开启路径表 `PRESET_ROUTE_ENABLED=1` 时 Flash `50576 B / 77.2%`、RAM `7336 B / 35.8%`；新增 `ROUTE_REPEAT_COUNT = 1U` 默认单圈于 `STOP` 停机、`15°–60°` 小角度 `CUSTOM_TURN` 无岔路 `bend_gate` 过弯、取消 `<= 70 cm` 短段 `60 cm/s` 强制截断、按转角检验滚动圆弧出弯腿长、切点枢轴平滑平方根收敛、`HEXAGON` 统一使用 `ODOMETRY_HEADING_SCALE`。
+- **无刷负压风扇与灰度多模总线**：[`src/esc.c`](src/esc.c)（`PB11 / TIM2_CH4`，`ESC_ENABLED` 默认 `0`，置 `1` 启用）上电 `1000 µs` 解锁、START `0.25 s` 预增压、直道/过弯大偏角/制动动态调压；[`include/gray_bus_config.h`](include/gray_bus_config.h) 按 `GRAY_BUS_MODE` 三选一仅编译所选接口。
+- **探头与机械初值**：探头前伸 `GRAY_FORWARD_OFFSET_CM = 17.0 cm`、16 路跨度 `12.0 cm`（半跨 `6.0 cm`）、轮距 `WHEEL_TRACK_CM = 12.0 cm`、局部 INS 滚动圆弧半径 `CORNER_ARC_RADIUS_CM = 11.5 cm`、25 mm 轮 + 1000 线 × 1:10 编码器（`PULSE_DIR` 默认 `10000` 计数/圈）、[`src/mpu6050.c`](src/mpu6050.c) / [`src/tilt_guard.c`](src/tilt_guard.c) 支持任意 3D 竖装轴映射与 3D 重力防拿起保护。
 
 历史版本记录与原始证据见 [`CHANGELOG.md`](CHANGELOG.md) 与 [`docs/evidence/`](docs/evidence/README.md)。当前生效的工程规则见 [`AGENTS.md`](AGENTS.md)。
 
@@ -94,13 +95,13 @@ git diff --check                                       # 空白检查
 ```
 
 - 主机套件使用 C11/C99、`-Werror`、ASan/UBSan，覆盖两极性、三种控制模式、三档速度配置与物理抓地限速、500 Hz 串级 LADRC/PID 抗干扰、20 ms 历史航向保持、HAL 假件、真实 IMU 驱动与故障注入；**当前已端到端全绿通过**。
-- 实测编译与验证结果（2026-12-01）：
-  - `pio run`（`SPEED_PROFILE=1/2/3`，默认 `PRESET_ROUTE_ENABLED=0`, `STEER_INNER_MODE=1` LADRC）：三档全部 SUCCESS，Flash **`34144 B (52.1%)`** / RAM **`7324 B (35.8%)`**；
-  - `-DESC_ENABLED=1`：SUCCESS，Flash **`34748 B (53.0%)`** / RAM **`7324 B (35.8%)`**；
-  - `-DPRESET_ROUTE_ENABLED=1`：SUCCESS，Flash **`51132 B (78.0%)`** / RAM **`7220 B (35.3%)`**；
-  - `-DSTEER_INNER_MODE=2`（PID 内环）：SUCCESS，Flash **`33756 B (51.5%)`** / RAM **`7324 B (35.8%)`**；
-  - 项目源码零警告，`arm-none-eabi-nm` 已核对 `SysTick_Handler (0x08007cd8 T)` 与 `HardFault_Handler (0x08007cea T)` 独立于 `Default_Handler (0x08008510 T)`；
-  - `sh test/run_host_tests.sh` 端到端全绿 PASS（依次通过 [`run_steer_control_tests.sh`](test/run_steer_control_tests.sh)、[`run_speed_profiles_tests.sh`](test/run_speed_profiles_tests.sh)、[`run_lite_tests.sh`](test/run_lite_tests.sh)、[`run_timing_guard_tests.sh`](test/run_timing_guard_tests.sh)、[`run_control_schedule_tests.sh`](test/run_control_schedule_tests.sh)、[`run_start_delay_tests.sh`](test/run_start_delay_tests.sh)、[`run_status_led_tests.sh`](test/run_status_led_tests.sh)、[`run_imu_sample_stability_tests.sh`](test/run_imu_sample_stability_tests.sh)、[`run_deepseek_issues_tests.sh`](test/run_deepseek_issues_tests.sh)、[`run_corner_arc_tests.sh`](test/run_corner_arc_tests.sh)、[`run_pre_turn_decel_smoothness_tests.sh`](test/run_pre_turn_decel_smoothness_tests.sh)、[`run_straight_gray_steer_tests.sh`](test/run_straight_gray_steer_tests.sh)、[`run_encoder_heading_scale_tests.sh`](test/run_encoder_heading_scale_tests.sh)、[`run_pose_turn_distance_tests.sh`](test/run_pose_turn_distance_tests.sh)、[`run_pose_node_authorization_tests.sh`](test/run_pose_node_authorization_tests.sh)、[`run_route_capacity_tests.sh`](test/run_route_capacity_tests.sh)、[`run_smooth_center_branch_tests.sh`](test/run_smooth_center_branch_tests.sh)、[`test_hexagon.c`](test/test_hexagon.c)、[`test_configured_start.c`](test/test_configured_start.c)、[`test_start_pose_realign.c`](test/test_start_pose_realign.c)、[`test_mpu6050.c`](test/test_mpu6050.c)、[`test_heading_scale.c`](test/test_heading_scale.c)、[`test_tilt_guard.c`](test/test_tilt_guard.c)、[`test_imu_heading.c`](test/test_imu_heading.c) 及全矩阵 `test_logic`/`test_encoder_hal`/`test_motor_hal`/`test_line_only`/`test_open_loop`/`test_loss_stop`/`test_floor_seam`）。
+- 实测编译与验证结果（2026-12-02）：
+  - `pio run`（默认 `GRAY_BUS_MODE=0` 16 路 5-GPIO、`PRESET_ROUTE_ENABLED=0`, `SPEED_PROFILE=1` STABLE, `STEER_INNER_MODE=1` LADRC）：SUCCESS，Flash **`33400 B (51.0%)`** / RAM **`7440 B (36.3%)`**；
+  - `-DPRESET_ROUTE_ENABLED=1`（16 路 GPIO + 路径规划）：SUCCESS，Flash **`50576 B (77.2%)`** / RAM **`7336 B (35.8%)`**；
+  - `-DGRAY_BUS_MODE=1`（8 路软件 I²C）：SUCCESS，Flash **`33496 B (51.1%)`** / RAM **`7440 B (36.3%)`**；
+  - `-DGRAY_BUS_MODE=2`（8 路硬件 UART）：SUCCESS，Flash **`34272 B (52.3%)`** / RAM **`7740 B (37.8%)`**；
+  - 项目源码零警告，`arm-none-eabi-nm` 已核对 `SysTick_Handler (0x080079d8 T)` 与 `HardFault_Handler (0x080079ea T)` 独立于 `Default_Handler (0x08008210 T)`；
+  - `sh test/run_host_tests.sh` 端到端全绿 PASS（含新增 [`run_gray_16ch_tests.sh`](test/run_gray_16ch_tests.sh) 16 路 HAL 复用驱动与闭环套件 + 全套 8 路矩阵）。
 - 仅 `ROUTE_NEW_ALGO_TESTS=1`（`run_turn_speed_unlock_tests.sh`）、`ROUTE_GENERATOR_CHECK=1`、`ROUTE_OLD_ENCODER_TESTS=1`、`test/run_pending_rewrite_tests.sh` 须显式环境变量开启，不在默认回归内。
 - CI（`.github/workflows/ci.yml`）只做 `pio run` + size + 上传固件，**不跑主机回归**。
 
@@ -121,8 +122,8 @@ git diff --check                                       # 空白检查
 
 晶振未知，因此不依赖外部 HSE；[ST 数据手册](https://www.st.com/resource/en/datasheet/stm32f103c8.pdf)
 给出 HSI 作 PLL 输入时最高 64 MHz。
-轻量化机械与标定初值（`include/motion_config.h`）：轮径 **2.5 cm (25 mm)**、轮距 `14.0 cm`（按实车更新）、
-轮轴到灰度杆 **`12.5 cm`**、圆弧半径 **`11.5 cm`**、1000 线 × 1:10 减速 `PULSE_DIR` 模式 **`10000` 计数/圈**（待 10 圈实测校准）、
+轻量化机械与标定初值（`include/motion_config.h`）：轮径 **2.5 cm (25 mm)**、轮距 **`12.0 cm`**、
+轮轴到 16 路灰度杆中心 **`17.0 cm`**、16 路总宽 **`12.0 cm`**（间距 `0.8 cm`，半跨 `6.0 cm`）、圆弧半径 **`11.5 cm`**、1000 线 × 1:10 减速 `PULSE_DIR` 模式 **`10000` 计数/圈**（待 10 圈实测校准）、
 `ODOMETRY_DISTANCE_SCALE=1.0`、`ODOMETRY_HEADING_SCALE=0.748`。
 
 ---
@@ -130,13 +131,18 @@ git diff --check                                       # 空白检查
 ## 4. 接线方案
 
 分配定义见 [`include/board_config.h`](include/board_config.h) 与 [`include/gray_bus_config.h`](include/gray_bus_config.h)。
-S0→S7 从车体前进方向看由左到右。
+传感器从左到右接口引脚依次为 **`As, S0, S1, S2, S3`**（另加电源 `VCC` 与 `GND`），通道 0→15 从车体前进方向看由左到右。
 
 | 功能 | STM32 引脚 | 模块 / 说明 |
 |---|---|---|
-| 灰度（`GRAY_BUS_GPIO=0`，默认） | PA0–PA5 (S0–S5)、PB0–PB1 (S6–S7) | 8 路数字灰度输出（板载 MCU 自动校准） |
-| 灰度（`GRAY_BUS_I2C=1`，可选） | **PA4 (SCL)、PA5 (SDA)** | 复用空闲灰度口走独立软件 I²C，与 MPU6050 I²C1 物理隔离 |
-| 灰度（`GRAY_BUS_UART=2`，可选） | **PA2 (USART2_TX)、PA3 (USART2_RX)** | 复用空闲灰度口走原生硬件 USART2（默认 115200 bps，非阻塞读） |
+| 灰度电源（`GRAY_BUS_GPIO=0`，默认） | **5 V / GND** | 按模块丝印接 **5 V** 供电；`As` 必须接 5 V 耐压 `FT` 引脚 `PA10` |
+| 灰度输出 `As`（最左信号） | **PA10** | 5 V 耐压 `FT` 数字量输入（`GPIO_NOPULL` 浮空输入） |
+| 灰度通道选择 `S0` | **PA1** | 推挽输出（通道位 0） |
+| 灰度通道选择 `S1` | **PA2** | 推挽输出（通道位 1） |
+| 灰度通道选择 `S2` | **PA3** | 推挽输出（通道位 2） |
+| 灰度通道选择 `S3`（最右选择） | **PA4** | 推挽输出（通道位 3）；`PA0/PA5/PB0/PB1` 空闲 |
+| 灰度（`GRAY_BUS_I2C=1`，可选 8 路） | **PA4 (SCL)、PA5 (SDA)** | 独立软件 I²C，与 MPU6050 I²C1 物理隔离 |
+| 灰度（`GRAY_BUS_UART=2`，可选 8 路） | **PA2 (USART2_TX)、PA3 (USART2_RX)** | 原生硬件 USART2（默认 115200 bps，非阻塞读） |
 | 左轮 PWM | PA6 / TIM3_CH1 | TB6612FNG PWMA |
 | 右轮 PWM | PA7 / TIM3_CH2 | TB6612FNG PWMB |
 | 左轮方向 | PB12、PB13 | AIN1、AIN2；AO1/AO2 接左电机 |
@@ -151,10 +157,10 @@ S0→S7 从车体前进方向看由左到右。
 | SWD | PA13、PA14 | 保留 SWDIO / SWCLK，另接调试器 GND |
 | 负压无刷电调 PWM | **PB11 / TIM2_CH4** | 1103 8500KV 微型无刷电调信号（`TIM2_PARTIAL_2`，建议外接 10 kΩ 下拉） |
 
-- PA9 已给编码器，PA9/PA10 不再是可用的完整 USART1 接线对。
+- `PA9` 已给左编码器、`PA10` 已给 5 V 耐压灰度 `As` 输入，`PA9/PA10` 不再作为 USART1 接线。
 - 引脚极性：[`include/board_config.h`](include/board_config.h) 定义 `MOTOR_LEFT_FORWARD_IN1_HIGH=0`、`MOTOR_RIGHT_FORWARD_IN1_HIGH=1`；
   [`include/motion_config.h`](include/motion_config.h) 定义编码器 `ENCODER_LEFT_SIGN=1`、`ENCODER_RIGHT_SIGN=-1`（两者必须同时成立，否则速度环判反向/堵转）。
-- 灰度输入为上拉、无断线检测；模块型号/电平未知时**不要把 5 V 信号直接接入灰度引脚**。
+- 5 V 灰度模块电平说明：`PA10` 为 STM32F103 5 V 耐压 `FT` 引脚，必须保持 `GPIO_NOPULL`（不可启用内部上拉）；`S0..S3`（`PA1..PA4`）为 STM32 3.3 V 推挽输出，直接驱动 5 V 多路开关高阻地址脚。绝大多数模块可正常识别 3.3 V 高电平，但严格按 74HC4067 最坏情况 $V_{IH} = 0.7 V_{CC} = 3.5\text{ V}$ 计算时余量较窄——若实测发现高编号通道切换异常或串扰，可验证模块在 3.3 V 供电是否稳定或为 `S0..S3` 增加 3.3V→5V 电平转换；另外若日后改用方式一 ADC 采集（占用非 5 V 耐压的 `PA0`），必须在 `As → PA0` 间加电阻分压（如 `10 kΩ + 15 kΩ` 将 5 V 降至 3.0 V）。
 - WHEELTEC 1000PPR 编码器 GH1.25-6PIN 线序（从左到右 1→6）：
   **1 电机+**、**2 编码器电源正极（3.3–5 V，推荐接 3.3 V）**、**3 脉冲计速脚 A（接 PA8 / PB6）**、**4 方向引脚 DIR（接 PA9 / PB7）**、**5 编码器电源负极 GND**、**6 电机-**。
   注意 1/6 脚电机极性与旧霍尔编码器相反，插拔插头后**先架空手转**核对 `left_encoder/right_encoder` 计数及电机转向。
@@ -200,9 +206,11 @@ S0→S7 从车体前进方向看由左到右。
 原始 `raw[i]` 白色 = 0、黑色 = 1（深蓝底预期为 1，须用真实材料确认）。极性只在传感器层转换，
 之后统一以 **1 表示目标线**；`white_count` 字段名保留，含义是“目标线路数”。
 
-| 通道 | S0 | S1 | S2 | S3 | S4 | S5 | S6 | S7 |
-|---|---|---|---|---|---|---|---|---|
-| 权重 | -7 | -5 | -3 | -1 | +1 | +3 | +5 | +7 |
+| 通道（16 路，归一化位置） | bit 0 (最左) | … | bit 7/8 (中心) | … | bit 15 (最右) |
+|---|---|---|---|---|---|
+| 权重 | `-7.0` | `[-91/15 .. -7/15]` / `[+7/15 .. +91/15]` | `-7/15, +7/15`（均值 `0`） | … | `+7.0` |
+
+（兼容 8 路 I²C/UART 模式时：`S0..S7` 权重为 `[-7, -5, -3, -1, +1, +3, +5, +7]`。）
 
 ```text
 position = Σ(w[i] × line[i]) / 选定区域目标线路数
@@ -216,7 +224,7 @@ right_pwm = base_pwm - correction_pwm
 ```
 
 正误差 = 目标线在右侧 → 正修正使左轮更快 → 向右转。两轮“正指令均向前”仍须架空确认。
-单区域宽度上限：编码器模式 6 路、PWM 模式 7 路，超宽按歧义。**只有可靠单一区域**才进**外环二次项非线性 PD**（无积分项 `I=0`，默认参数下 `|e| > 3` 平滑接入边缘增强曲率 `OUTER_EDGE_KP2_RAD_S = 0.270f`）输出期望角速度 $\omega_{\text{ref}}$ 给 **500 Hz 内环 LADRC / 高速 PID**；全白（`0x00`）/ 全黑（`0xFF`）/ 多区域斑马线立即冻结外环并切换**进入干扰前 20 ms 历史陀螺航向保持**（`LINE_GAP_HOLD`）笔直冲过，直至连续 `LINE_CONFIRM_SAMPLES=3` 帧稳定恢复窄线；纯巡线模式（`PRESET_ROUTE_ENABLED=0`）下若入白前记住了单边急弯，自动按动态收紧半径（`R = 9.5 → 6.0 cm`）与摩擦圆外轮限速有界圆弧搜线找回新直道。3 帧逐路 2-of-3 多数滤波后再做分类（500 Hz 下约 `4 ms` / 2 帧延迟）；若灰度总线读取失败，控制器立即屏蔽旧缓存掩码。
+单区域宽度上限：16 路下编码器模式 `12` 路、PWM 模式 `14` 路（8 路兼容模式下分别为 `6` 路 / `7` 路），超宽按歧义。**只有可靠单一区域**才进**外环二次项非线性 PD**（无积分项 `I=0`，默认参数下 `|e| > 3` 平滑接入边缘增强曲率 `OUTER_EDGE_KP2_RAD_S = 0.270f`）输出期望角速度 $\omega_{\text{ref}}$ 给 **500 Hz 内环 LADRC / 高速 PID**；全白（`0x0000`）/ 全黑（`0xFFFF`）/ 多区域斑马线立即冻结外环并切换**进入干扰前 20 ms 历史陀螺航向保持**（`LINE_GAP_HOLD`）笔直冲过，直至连续 `LINE_CONFIRM_SAMPLES=3` 帧稳定恢复窄线；纯巡线模式（`PRESET_ROUTE_ENABLED=0`）下若入白前记住了单边急弯，自动按动态收紧半径（`R = 9.5 → 6.0 cm`）与摩擦圆外轮限速有界圆弧搜线找回新直道。3 帧逐路 2-of-3 多数滤波后再做分类（500 Hz 下约 `4 ms` / 2 帧延迟）；若灰度总线读取失败，控制器立即屏蔽旧缓存掩码。
 
 `LOST_LINE_STOP_ENABLED=0` 只影响非路径实验；`PRESET_ROUTE_ENABLED=1` 时路径模式强制有界停车。
 
@@ -227,7 +235,7 @@ right_pwm = base_pwm - correction_pwm
 ### 7.1 授权链路
 
 - 门禁：`d + ROUTE_GATE_LOOKAHEAD_CM − origin ≥ segment_length_cm`，
-  `ROUTE_GATE_LOOKAHEAD_CM = GRAY_FORWARD_OFFSET_CM(12.5) + GRAY_SENSOR_HALF_SPAN_CM(3.85) = 16.35 cm`（按探头最外通道计，不是轮轴里程）。
+  `ROUTE_GATE_LOOKAHEAD_CM = GRAY_FORWARD_OFFSET_CM(17.0) + GRAY_SENSOR_HALF_SPAN_CM(6.0) = 23.0 cm`（按 16 路探头最外通道计，不是轮轴里程；8 路模式为 `17.0 + 3.85 = 20.85 cm`）。
 - 门禁未达的节点**只计数、直行通过**；`segment_length_cm == 0` 的行按 `junction_count` 授权且禁止位姿交棒；
   `junction_count == 0` 只看距离；两者同时 0 → 表非法。`15°–60°` 小角度 `CUSTOM_TURN` 在段距门禁后支持 `bend_gate` / `bend_deflected` 无岔路纯弯触发。
 - 距离达到即置 `search_pending`，速度封到入口上限直到路口出现（不停车，但可能长距离低速爬行）。
@@ -367,7 +375,7 @@ SysTick 只做 1 ms 计数 + 置标志，判定与相位在控制循环 `status_
 
 ```mermaid
 flowchart LR
-    GRAY[8路灰度: 总线健康门控/极性/3帧多数滤波] --> OUTER[外环: C1边缘增强二次项PD I=0 -> omega_ref]
+    GRAY[16路灰度 5-GPIO复用: 总线健康门控/极性/3帧多数滤波] --> OUTER[外环: C1边缘增强二次项PD I=0 -> omega_ref]
     GRAY --> HOLD[全白/全黑/斑马线: 冻结PD + 锁前20ms历史陀螺航向 / 纯巡线锐角搜索]
     GRAY --> EVID[可选路径: 中心历史/分支/小角bend_gate]
     IMU[MPU6050 ±2000dps: 15B Burst] --> RATE[零滞后陀螺角速度 gyro_z_rate]
@@ -407,7 +415,7 @@ stateDiagram-v2
     IDLE --> TRACKING: 人工 START(校验灰度总线) + 5s延时 + 可选ESC预增压 + 连续有效线
     TRACKING --> GAP_HOLD: 全白0x00 / 全黑0xFF / 多区域斑马线 (锁20ms前历史航向或锐角搜线)
     GAP_HOLD --> TRACKING: 连续3帧可靠窄线恢复
-    GAP_HOLD --> STOPPED: LOST_LINE_STOP_ENABLED=1且超400ms/15cm(或纯巡线搜线超800ms/26cm)
+    GAP_HOLD --> STOPPED: LOST_LINE_STOP_ENABLED=1且超400ms/15cm(或纯巡线搜线超1200ms/40cm)
     TRACKING --> ROUTE_MANEUVER: PRESET_ROUTE_ENABLED=1 门禁+节点确认(制动/圆弧/枢轴/离口)
     ROUTE_MANEUVER --> TRACKING: 过弯离口稳定解锁
     ROUTE_MANEUVER --> STOPPED: 终点STOP完成或动作超时故障

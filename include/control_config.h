@@ -50,11 +50,22 @@
 #ifndef GRAY_BUS_FAULT_TIMEOUT_MS
 #define GRAY_BUS_FAULT_TIMEOUT_MS     200U /* 灰度总线持续失效超时锁存 LINE_STOP_FAULT */
 #endif
+#include "gray_bus_config.h"
 #include "motion_config.h"
+#ifndef SENSOR_MAX_REGION_WIDTH
+#if GRAY_CHANNEL_COUNT == 16U
+#if ENCODER_CONTROL_ENABLED
+#define SENSOR_MAX_REGION_WIDTH     12U /* 16 路连续 1～12 路有效；13～16 路按超宽歧义处理。 */
+#else
+#define SENSOR_MAX_REGION_WIDTH     14U /* 16 路连续 1～14 路有效；15～16 路按超宽歧义处理。 */
+#endif
+#else
 #if ENCODER_CONTROL_ENABLED
 #define SENSOR_MAX_REGION_WIDTH     6U /* 连续 1～6 路有效；7～8 路按超宽歧义处理。 */
 #else
 #define SENSOR_MAX_REGION_WIDTH     7U /* 连续 1～7 路有效；8 路全目标缺少位置依据，保持歧义。 */
+#endif
+#endif
 #endif
 #define SENSOR_CONTINUITY_DISTANCE  3.0f
 #define SENSOR_CONTINUITY_MARGIN    1.0f

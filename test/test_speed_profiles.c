@@ -31,11 +31,13 @@ static void test_friction_helpers(void)
     float k2n = steer_line_preview_curvature(-2.0f);
     float k6 = steer_line_preview_curvature(6.0f);
     CHECK(nearf(k2, k2n, 1.0e-6f));
-    CHECK(k2 > 0.01f && k6 > k2);
+    float y2 = (2.0f / 7.0f) * GRAY_SENSOR_HALF_SPAN_CM;
+    float expected_k2 = (2.0f * y2) / (GRAY_FORWARD_OFFSET_CM * GRAY_FORWARD_OFFSET_CM + y2 * y2);
+    CHECK(nearf(k2, expected_k2, 1.0e-5f) && k2 > 0.0f && k6 > k2);
 
     /* Curve speed limit: obeys v <= sqrt(a_lat / kappa), never raises base_speed */
     float base = 180.0f;
-    float a_lat = 1000.0f;
+    float a_lat = 600.0f;
     CHECK(steer_curve_speed_limit(0.0f, 0.0f, 100.0f, a_lat, base) == base);
     float cap_preview = steer_curve_speed_limit(7.0f, 0.0f, 100.0f, a_lat, base);
     CHECK(cap_preview < base && cap_preview >= CURVE_GOVERNOR_MIN_SPEED_CM_S);

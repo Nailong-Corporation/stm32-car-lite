@@ -10,7 +10,7 @@
 
 ## 0. 工作边界与报告口径
 
-- 本项目（`stm32-car-lite`）：STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇（`PB11/TIM2_CH4`）+ 八路数字灰度（`GRAY_BUS_MODE` 编译期三选一：GPIO / 软件 I²C `PA4/PA5` / 硬件 USART2 `PA2/PA3`）+ 1000 线 1:10 编码器（25 mm 轮）+ MPU6050（支持任意 3D 竖装轴映射），C / STM32Cube HAL，
+- 本项目（`stm32-car-lite`）：STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇（`PB11/TIM2_CH4`）+ **16 路多路复用数字灰度**（`GRAY_BUS_MODE` 编译期三选一：默认方式二 5-GPIO `PA10=As(5V耐压FT), PA1..PA4=S0..S3` / 8 路软件 I²C `PA4/PA5` / 8 路硬件 USART2 `PA2/PA3`）+ 1000 线 1:10 编码器（25 mm 轮）+ MPU6050（支持任意 3D 竖装轴映射），C / STM32Cube HAL，
   HSI/2 × PLL16 = 64 MHz，唯一 PlatformIO 环境 `genericSTM32F103C8`。
 - **默认只做软件与主机验证**：可以读代码、改固件/测试/文档、跑 `sh test/run_host_tests.sh` 与 `pio run`。
 - **不要擅自烧录、复位、写内存、发 START 或驱动电机**。需要现场信息时，先只读（DAP halt → 读 → resume → detach），
@@ -26,7 +26,7 @@
 2. `include/control_config.h` 的 `GRAY_INVERT_ENABLED`：**当前 = 0（巡黑线，`line[i]=raw[i]`）**；
    `1` 为巡白线（`line[i]=1-raw[i]`）。之后统一以 **1 表示目标线**。`white_count` 字段名保留，含义是“目标线路数”。
    - **灰度总线运行时保护**（`src/main.c` / `src/line_follow.c`）：`gray_driver_read()` 失败不再回放缓存旧掩码；`line_follow_set_gray_health(false)` 在当周期立即屏蔽为 `GRAY_NONE`，禁止带总线故障 `START`，连续 `GRAY_BUS_FAULT_CONFIRM_FRAMES = 3` 帧且持续超过 `GRAY_BUS_FAULT_TIMEOUT_MS = 200 ms` 或超失线距离即故障停机（`gray_fault_streak` / `gray_fault_count` 可诊断）。
-3. S0 → S7 是从车体前进方向看的左 → 右；权重 `[-7,-5,-3,-1,+1,+3,+5,+7]`。
+3. 通道 0 → `GRAY_CHANNEL_COUNT - 1`（默认 16 路）是从车体前进方向看的左 → 右（可用 `GRAY_CHANNEL_REVERSE=1` 软件镜像）；16 路归一化权重在 `[-7.0, +7.0]`（`(2*i - 15) * (7.0f / 15.0f)`），8 路权重为 `[-7,-5,-3,-1,+1,+3,+5,+7]`。
 4. `error = position - 0`，正值表示目标线在右侧：`left = base + corr`、`right = base - corr`，
    正修正 → 向右转。编码器模式混合 cm/s，PWM 模式混合 PWM。
    - **串级转向架构**（`include/steer_control.h` / `src/steer_control.c`）：
@@ -35,9 +35,9 @@
        - `STEER_INNER_LADRC (1)`（默认首选）：一阶线性自抗扰控制器（二阶离散 LESO 实时估计包括减速带、单轮打滑、侧风、负压波动与左右电机差异在内的“总扰动” $z_2$ 并前馈抵消），参数 `LADRC_B0 = 6.0f`、`LADRC_WC_RAD_S = 28.0f`、`LADRC_WO_RAD_S = 90.0f`、`LADRC_Z2_LIMIT = 240.0f`、`LADRC_Z2_LEAK_PER_S = 23.5f`；带饱和反馈抗积分漂移。
        - `STEER_INNER_PID (2)`（备选）：高速位置式 PID（`YAW_RATE_PID_KP = 3.2f`、`KI = 20.0f`、`KD = 0.015f`、`INTEGRAL_LIMIT = 2.5f`、`DERIVATIVE_TAU_S = 0.004f`）。
        - IMU 不可用/降级时内环无缝回退到 `STEER_YAW_FF_CM_S_PER_RAD_S * omega_ref - ENCODER_YAW_DAMPING_CM_S_PER_RAD_S * yaw_rate`。
-5. 只有“可靠单一区域”才进外环非线性 PD；全白（`0x00` 断线/虚线）、全黑（`0xFF` 十字）、多区域（斑马线 `0x66`/`0x55` 等）或超宽都不能当成居中——外环立即冻结并切入 `LINE_GAP_HOLD`，通过 16 槽环形缓冲锁存**进入干扰前 `HEADING_HOLD_LOOKBACK_MS = 20 ms` 的历史干净陀螺航向**，由内环锁死车身笔直冲过干扰区直至重新扫到可靠窄线。纯巡线模式（`PRESET_ROUTE_ENABLED=0`）下：
+5. 只有“可靠单一区域”（16 路单区宽上限：编码器 `12` 路 / PWM `14` 路；8 路：`6`/`7` 路）才进外环非线性 PD；全白（`0x0000` 断线/虚线）、全黑（`GRAY_MASK_ALL`/`0xFFFF` 十字）、多区域（斑马线等）或超宽都不能当成居中——外环立即冻结并切入 `LINE_GAP_HOLD`，通过 16 槽环形缓冲锁存**进入干扰前 `HEADING_HOLD_LOOKBACK_MS = 20 ms` 的历史干净陀螺航向**，由内环锁死车身笔直冲过干扰区直至重新扫到可靠窄线。纯巡线模式（`PRESET_ROUTE_ENABLED=0`）下：
    - 外环在 `|position| > 1.0 && fwd > 20 cm/s` 时叠加纯追踪前瞻曲率前馈（`steer_line_preview_curvature`），并通过 `steer_curve_speed_limit()` 按摩擦圆横向加速度上限 `PROFILE_LAT_ACCEL_CM_S2` 对前瞻曲率与实测曲率动态限速；速度环同步施加 `PROFILE_TRACTION_ACCEL_CM_S2` 纵向牵引加速限幅防打滑。
-   - 若进入完全失线前 `PURE_CORNER_MEMORY_MS = 120 ms / PURE_CORNER_MEMORY_CM = 10 cm` 内记住有效单边急弯（`|pos| >= 3.5` 或 `steer_corner_cue_direction` 单侧偏置线索），则触发 `pure_corner_searching` 沿动态收紧半径（`steer_corner_search_radius`：`9.5 cm` 在转角 `1.0~1.6 rad` 线性收紧至 `PURE_CORNER_PIVOT_RADIUS_CM = 6.0 cm`）与摩擦圆外轮限速有界搜线（边界 `40 cm / 1200 ms / 3.3 rad`，支持 120°~135° 锐角折弯并屏蔽反侧假边线），重扫到同侧 `GRAY_VALID` 时保持搜索窗直到稳定帧退出异常态后再回归常规巡线。
+   - 若进入完全失线前 `PURE_CORNER_MEMORY_MS = 120 ms / PURE_CORNER_MEMORY_CM = 10 cm` 内记住有效单边急弯（`|pos| >= 3.5` 或 `steer_corner_cue_direction` 单侧偏置线索；回到居中窄线 `> PURE_CORNER_CLEAR_CM(5.0)` 清除），则触发 `pure_corner_searching` 沿动态收紧半径（`steer_corner_search_radius`：`9.5 cm` 在转角 `1.0~1.6 rad` 线性收紧至 `PURE_CORNER_PIVOT_RADIUS_CM = 6.0 cm`）与摩擦圆外轮限速有界搜线（边界 `40 cm / 1200 ms / 3.3 rad`，支持 120°~135° 锐角折弯并屏蔽反侧假边线），重扫到同侧 `GRAY_VALID` 时保持搜索窗直到稳定帧退出异常态后再回归常规巡线。
 6. 里程/航向是**赛道绝对量**：`world = start + R(start_heading)·(odom.x, odom.y)`，`ROUTE_START_HEADING_RAD` 定义起点朝向。
    不要按起点航向再旋转一次。
 
@@ -46,8 +46,8 @@
 **正段距必须先达到，再由随后确认的灰度节点授权动作。** 计数先满不能放行，位姿到达计算角点也不能授权。
 
 - 门禁值：`d + ROUTE_GATE_LOOKAHEAD_CM − origin ≥ segment_length_cm`，
-  `ROUTE_GATE_LOOKAHEAD_CM = GRAY_FORWARD_OFFSET_CM(12.5) + GRAY_SENSOR_HALF_SPAN_CM(3.85) = 16.35 cm`
-  （按**探头最外通道**计）。
+  `ROUTE_GATE_LOOKAHEAD_CM = GRAY_FORWARD_OFFSET_CM(17.0) + GRAY_SENSOR_HALF_SPAN_CM(6.0) = 23.0 cm`
+  （16 路按**探头最外通道**计；8 路兼容模式 `GRAY_SENSOR_HALF_SPAN_CM = 3.85 cm`）。
 - 节点证据：最近连续中心线 → 候选分型 → 多帧/位移 → 去重（见 §4）。门禁未达的节点只计数、直行通过。
 - `segment_length_cm == 0` 的行按 `junction_count` 授权（旧表兼容），且禁止位姿交棒。
 - `junction_count == 0` 忽略计数、只看距离；两者同时 0 → 表非法。
@@ -215,7 +215,7 @@
 | 同上 | `CORNER_ARC_RADIUS_CM` | 所有开启圆弧的弯共用同一滚动半径 |
 | 同上 | `ROUTE_MAX_STEPS` | 超限直接判表非法 |
 | `route_table.c` | `junction_count` / `segment_length_cm` / `turn_approach_cm` | 转早/转晚；段距为 0 退化成“只按计数” |
-| `motion_config.h` | `WHEEL_TRACK_CM`(14)、`COUNTS_PER_WHEEL_REV`(10000)、`ODOMETRY_DISTANCE_SCALE`(1.0)、`ODOMETRY_HEADING_SCALE`(0.748) | 里程/速度/转角/枢轴中心全偏 |
+| `motion_config.h` | `WHEEL_TRACK_CM`(12)、`GRAY_FORWARD_OFFSET_CM`(17)、`COUNTS_PER_WHEEL_REV`(10000)、`ODOMETRY_DISTANCE_SCALE`(1.0)、`ODOMETRY_HEADING_SCALE`(0.748) | 里程/速度/转角/枢轴中心全偏 |
 
 ## 13. 诊断与停车
 
@@ -244,15 +244,15 @@ PLATFORMIO_BUILD_FLAGS="-DSTEER_INNER_MODE=2" pio run
 git diff --check                      # 空白检查
 ```
 
-- **主机聚合套件与交叉编译已全绿通过（2026-12-01）**：`sh test/run_host_tests.sh` 依次全部 PASS：
-  1. `run_deepseek_issues_tests.sh`（覆盖 45° 无分叉纯弯、纯巡线锐角失线恢复、边缘非线性曲率、`segment_length<=70` 不截断、按角度圆弧腿长检验、制动超限重锚/降级枢轴、非 90° 单调 `arc_progress_rad`、平滑枢轴收敛、`HEXAGON` 统一缩放、500 Hz 零滞后阻尼、灰度总线故障保护、`STOP` 单圈停机）；
+- **主机聚合套件与交叉编译已全绿通过（2026-12-02）**：`sh test/run_host_tests.sh` 依次全部 PASS：
+  1. `run_gray_16ch_tests.sh`（16 路 5-GPIO 多路复用驱动 HAL 模拟 + 16 路归一化权重/滤波/分叉/曲率前馈/锐角线索/闭环巡线与圆弧路径测试，`REVERSE=0/1`、`invert=0/1`、`seam=0/1`、`route=0/1`）及 `run_deepseek_issues_tests.sh`（覆盖 45° 无分叉纯弯、纯巡线锐角失线恢复、边缘非线性曲率、`segment_length<=70` 不截断、按角度圆弧腿长检验、制动超限重锚/降级枢轴、非 90° 单调 `arc_progress_rad`、平滑枢轴收敛、`HEXAGON` 统一缩放、500 Hz 零滞后阻尼、灰度总线故障保护、`STOP` 单圈停机）；
   2. `run_steer_control_tests.sh`（500 Hz 一阶 LADRC vs 高速 PID 抗 1 ms 减速带与持续打滑、二次项非线性 PD 无积分饱和、`0x00`/`0xFF`/`0x66`/`0x55` 20 ms 历史航向保持、`±2000 °/s` 高角速度不误降级）、`run_speed_profiles_tests.sh`（`SPEED_PROFILE=1/2/3 × ESC_ENABLED=0/1` 摩擦圆限速、牵引加速限幅与锐角折弯渐进收紧搜线）与 `run_lite_tests.sh`；
   3. `run_timing_guard_tests.sh`、`run_control_schedule_tests.sh`、`run_status_led_tests.sh`、`run_imu_sample_stability_tests.sh`；
   4. 通用导航/运动套件：`run_corner_arc_tests.sh`、`run_pre_turn_decel_smoothness_tests.sh`、`run_straight_gray_steer_tests.sh`、`run_encoder_heading_scale_tests.sh`、`run_pose_turn_distance_tests.sh`、`run_pose_node_authorization_tests.sh`、`run_route_capacity_tests.sh`、`run_smooth_center_branch_tests.sh`；
   5. 通用 INS 环岛 `test_hexagon.c`（`invert=0/1 × imu=0/1`）；
   6. 启动/MPU6050/TiltGuard/IMU 降级矩阵（`test_configured_start.c`、`test_start_pose_realign.c`、`test_mpu6050.c`、`test_heading_scale.c`、`test_tilt_guard.c`、`test_imu_heading.c`）；
   7. 两极性与多模式全矩阵（`test_logic.c`、`test_encoder_hal.c`、`test_motor_hal.c`、`test_line_only.c`、`test_open_loop.c`、`test_loss_stop.c`、`test_floor_seam.c`）。
-- 全配置交叉构建全部 `[SUCCESS]`：`SPEED_PROFILE=1/2/3`（默认 `PRESET_ROUTE_ENABLED=0, STEER_INNER_MODE=1`）均为 RAM `7324 B / 35.8%`、Flash `34144 B / 52.1%`；`-DESC_ENABLED=1` 为 RAM `7324 B / 35.8%`、Flash `34748 B / 53.0%`；`-DPRESET_ROUTE_ENABLED=1` 为 RAM `7220 B / 35.3%`、Flash `51132 B / 78.0%`；`-DSTEER_INNER_MODE=2` 为 RAM `7324 B / 35.8%`、Flash `33756 B / 51.5%`；`arm-none-eabi-nm` 已核对 `SysTick_Handler (0x08007cd8 T)` 与 `HardFault_Handler (0x08007cea T)` 独立于 `Default_Handler (0x08008510 T)`。
+- 交叉构建全部 `[SUCCESS]`：默认 `pio run`（`GRAY_BUS_MODE=0` 16 路 GPIO、`PRESET_ROUTE_ENABLED=0, SPEED_PROFILE=1, STEER_INNER_MODE=1`）RAM `7440 B / 36.3%`、Flash `33408 B / 51.0%`；`-DPRESET_ROUTE_ENABLED=1` 为 RAM `7336 B / 35.8%`、Flash `50576 B / 77.2%`；`-DGRAY_BUS_MODE=1` 为 RAM `7440 B / 36.3%`、Flash `33496 B / 51.1%`；`-DGRAY_BUS_MODE=2` 为 RAM `7740 B / 37.8%`、Flash `34272 B / 52.3%`；`arm-none-eabi-nm` 已核对 `SysTick_Handler (0x080079e0 T)` 与 `HardFault_Handler (0x080079f2 T)` 独立于 `Default_Handler (0x08008218 T)`。
 - 仅 `ROUTE_NEW_ALGO_TESTS=1`（`run_turn_speed_unlock_tests.sh`）、`ROUTE_GENERATOR_CHECK=1`、`ROUTE_OLD_ENCODER_TESTS=1`、`test/run_pending_rewrite_tests.sh` 等未随 `run_host_tests.sh` 默认触发。
 - 仿真器（工作区外 `/Users/zhendong/Documents/stm32car_simulator`）**不在本仓库**：
   同名常量需手工同步；`ROUTE_GATE_LOOKAHEAD_CM` 等与固件 1:1 的差异要单独记录。

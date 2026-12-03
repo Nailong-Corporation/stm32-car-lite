@@ -186,7 +186,8 @@ typedef struct {
     JunctionEvidence candidate_kind, last_confirmed_kind;
     JunctionReject candidate_reject;
     uint8_t candidate_sides; /* bit 0 left, bit 1 right; intersect across frames. */
-    uint8_t previous_line_mask, smooth_edge_sides;
+    uint16_t previous_line_mask;
+    uint8_t smooth_edge_sides;
     bool previous_line_valid;
     float previous_line_position;
     uint32_t candidate_restarts, smooth_edge_rejections;

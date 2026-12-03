@@ -12,6 +12,12 @@
 
 static float fast_hypot(float x, float y) { return sqrtf(x * x + y * y); }
 static float fast_tanf(float x) { return sinf(x) / cosf(x); }
+static unsigned popcount16(uint16_t mask)
+{
+    unsigned count = 0U;
+    for (uint16_t m = mask; m != 0U; m &= (uint16_t)(m - 1U)) ++count;
+    return count;
+}
 
 static void fail(RoutePlanner *p, RouteFailure reason)
 {
@@ -193,16 +199,16 @@ static void update_bar_hold(RoutePlanner *p, GrayObservation o, float d, float h
                 p->bar_hold_state = ROUTE_BAR_HOLD_NONE;
         }
         if (p->bar_hold_state == ROUTE_BAR_HOLD_SIDE && !p->bar_hold_complete &&
-            p->state == ROUTE_CANDIDATE && o.line_mask == 0xFFU &&
+            p->state == ROUTE_CANDIDATE && o.line_mask == GRAY_MASK_ALL &&
             (uint32_t)(now - p->last_sample_ms) <= CONTROL_MAX_INTERVAL_MS)
             p->bar_hold_state = ROUTE_BAR_HOLD_NONE;
         else
             return;
     }
     if (!eligible || !phase || p->state == ROUTE_BRAKING || p->state == ROUTE_EXECUTING) return;
-    bool full_bar = o.line_mask == 0xFFU;
+    bool full_bar = o.line_mask == GRAY_MASK_ALL;
     bool pass_branch = !p->post_turn_slow && !route_target_ready(p, d, true) &&
-                       o.white_count >= 4U && route_gray_shows_branch(o);
+                       o.white_count >= GRAY_PASS_BRANCH_MIN_WIDTH && route_gray_shows_branch(o);
     if (!full_bar && !pass_branch) return;
     p->bar_hold_index = p->index;
     p->bar_hold_origin_cm = d;
@@ -217,24 +223,28 @@ static void update_bar_hold(RoutePlanner *p, GrayObservation o, float d, float h
 
 static uint8_t branch_sides(GrayObservation o)
 {
-    unsigned left = o.line_mask & 0x07U;
-    unsigned right = (o.line_mask >> 5U) & 0x07U;
-    return (uint8_t)((left && (left & (left - 1U)) ? 1U : 0U) |
-                     (right && (right & (right - 1U)) ? 2U : 0U));
+    unsigned left = popcount16((uint16_t)(o.line_mask & GRAY_LEFT_OUTER_MASK));
+    unsigned right = popcount16((uint16_t)(o.line_mask & GRAY_RIGHT_OUTER_MASK));
+    return (uint8_t)((left >= GRAY_BRANCH_MIN_OUTER_BITS ? 1U : 0U) |
+                     (right >= GRAY_BRANCH_MIN_OUTER_BITS ? 2U : 0U));
 }
 
 static JunctionEvidence junction_shape(GrayObservation o, uint8_t *sides)
 {
     *sides = 0;
-    if (o.region_count == 2U && o.white_count >= 3U && (o.line_mask & 0x18U) != 0U) {
-        *sides = (uint8_t)(((o.line_mask & 0x07U) ? 1U : 0U) | ((o.line_mask & 0xE0U) ? 2U : 0U));
+    if (o.region_count == 2U && o.white_count >= GRAY_JUNCTION_MIN_BITS &&
+        (o.line_mask & GRAY_CENTER_MASK) != 0U) {
+        *sides = (uint8_t)(((o.line_mask & GRAY_LEFT_OUTER_MASK) ? 1U : 0U) |
+                           ((o.line_mask & GRAY_RIGHT_OUTER_MASK) ? 2U : 0U));
         if (!*sides) *sides = 3U;
         return JUNCTION_EVIDENCE_SEPARATED;
     }
     if (o.region_count != 1U) return JUNCTION_EVIDENCE_NONE;
     *sides = branch_sides(o);
-    if (o.white_count >= 4U && (o.line_mask & 0x18U) == 0x18U && !*sides) *sides = 3U;
-    if (*sides && (o.line_mask & 0x18U) && o.white_count >= 3U)
+    if (o.white_count >= GRAY_JUNCTION_WIDE_MIN_BITS &&
+        (o.line_mask & GRAY_CENTER_INNER_MASK) == GRAY_CENTER_INNER_MASK && !*sides)
+        *sides = 3U;
+    if (*sides && (o.line_mask & GRAY_CENTER_MASK) && o.white_count >= GRAY_JUNCTION_MIN_BITS)
         return JUNCTION_EVIDENCE_CENTER_BRANCH;
     *sides = 0;
     return JUNCTION_EVIDENCE_NONE;
@@ -992,11 +1002,12 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
                              d >= p->approach_center_cm &&
                              d - p->approach_center_cm <= JUNCTION_CENTER_MEMORY_CM;
         bool history = (p->state == ROUTE_CANDIDATE && d >= p->entry_cm) || recent_center ||
-                       o.line_mask == 0xFFU ||
+                       o.line_mask == GRAY_MASK_ALL ||
                        (route_target_ready(p, d, true) && o.region_count == 1U &&
-                        o.white_count >= 5U && (o.line_mask & 0x18U) != 0U);
+                        o.white_count >= GRAY_HISTORY_WIDE_MIN_BITS &&
+                        (o.line_mask & GRAY_CENTER_MASK) != 0U);
         if (((p->index > 0U && p->steps[p->index - 1U].action == HEXAGON) || s.action == HEXAGON) &&
-            route_target_ready(p, d, true) && o.white_count >= 4U) {
+            route_target_ready(p, d, true) && o.white_count >= GRAY_PASS_BRANCH_MIN_WIDTH) {
             history = true;
             p->smooth_edge_sides = 0;
         }
@@ -1009,8 +1020,10 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
                          route_target_ready(p, d, true);
         bool bend_deflected = bend_gate && o.kind == GRAY_VALID && o.region_count == 1U &&
                               o.white_count >= 1U &&
-                              ((s.angle_deg > 0.0f && o.position >= 3.0f && (o.line_mask & 0x07U) == 0U) ||
-                               (s.angle_deg < 0.0f && o.position <= -3.0f && (o.line_mask & 0xE0U) == 0U));
+                              ((s.angle_deg > 0.0f && o.position >= 3.0f &&
+                                (o.line_mask & GRAY_LEFT_OUTER_MASK) == 0U) ||
+                               (s.angle_deg < 0.0f && o.position <= -3.0f &&
+                                (o.line_mask & GRAY_RIGHT_OUTER_MASK) == 0U));
         if (bend_deflected && d - p->origin_cm >= s.segment_length_cm - GRAY_FORWARD_OFFSET_CM)
             history = true;
         if (fork_ready && kind == JUNCTION_EVIDENCE_NONE) {
@@ -1018,11 +1031,11 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
                 /* 对称 Y 型分叉（如 0x66 / 0x42）：仅在分叉门禁到达后接受无中心路双区域证据。 */
                 kind = JUNCTION_EVIDENCE_SEPARATED;
                 sides = 3U;
-            } else if (o.region_count == 1U && o.white_count >= 3U) {
-                /* 斜向分叉合流加宽带（>=3 路）：在分叉门禁到达后即可作为候选触发。 */
+            } else if (o.region_count == 1U && o.white_count >= GRAY_FORK_WIDE_MIN_BITS) {
+                /* 斜向分叉合流加宽带：在分叉门禁到达后即可作为候选触发。 */
                 kind = JUNCTION_EVIDENCE_CENTER_BRANCH;
-                sides = (uint8_t)((o.line_mask & 0x0FU) ? 1U : 0U) |
-                        (uint8_t)((o.line_mask & 0xF0U) ? 2U : 0U);
+                sides = (uint8_t)((o.line_mask & GRAY_LEFT_HALF_MASK) ? 1U : 0U) |
+                        (uint8_t)((o.line_mask & GRAY_RIGHT_HALF_MASK) ? 2U : 0U);
                 if (!sides) sides = 3U;
             }
         } else if (bend_deflected && kind == JUNCTION_EVIDENCE_NONE) {
