@@ -6,6 +6,86 @@
 
 ---
 
+## 2026-12-02
+
+### 升级 16 路 5-GPIO 多路复用数字灰度（方式二），同步新底盘尺寸（12 cm 宽 / 17 cm 前伸 / 12 cm 轮距）与仿真器
+- **固件改动**：
+  1. **16 路方式二 5-GPIO 采集驱动（[`include/gray_bus_config.h`](include/gray_bus_config.h)、[`include/board_config.h`](include/board_config.h)、[`include/gray_driver.h`](include/gray_driver.h)、[`src/gray_driver.c`](src/gray_driver.c)）**：
+     - 默认 `GRAY_BUS_MODE = GRAY_BUS_GPIO (0)`、`GRAY_CHANNEL_COUNT = 16U`（兼容 8 路 `GRAY_BUS_I2C=1` / `GRAY_BUS_UART=2`），新增 `GRAY_CHANNEL_REVERSE`（默认 `0`）。
+     - 按传感器左→右引脚顺序 `As, S0~S3` 接入 STM32 `PA10(5V耐压FT输入, GPIO_NOPULL), PA1..PA4(推挽输出, S0..S3)`，适配丝印 5 V 供电灰度模块（`PA0` 非 5 V 耐压），每通道建立延时 `GRAY_MUX_SETTLE_US = 4U`（全帧约 `64 µs`），`PA0/PA5/PB0/PB1` 空闲。
+  2. **全链路 16 位掩码与通道派生阈值（[`include/gray_sensor.h`](include/gray_sensor.h)、[`src/gray_sensor.c`](src/gray_sensor.c)、[`include/steer_control.h`](include/steer_control.h)、[`src/steer_control.c`](src/steer_control.c)、[`include/route.h`](include/route.h)、[`src/route.c`](src/route.c)、[`include/line_follow.h`](include/line_follow.h)、[`src/line_follow.c`](src/line_follow.c)、[`include/main.h`](include/main.h)、[`src/main.c`](src/main.c)、[`tools/read-hexagon-trace.gdb`](tools/read-hexagon-trace.gdb)）**：
+     - 全部掩码字段扩宽为 `uint16_t`，`ControlDiagnostics` 新增 `gray_channel_count`，区域数组扩至 `GRAY_CHANNEL_COUNT / 2`（防 `0xAAAA` 多区域越界）；16 路权重归一化至 `[-7.0, +7.0]` 复用现有串级 PD。
+     - 修复 16 路 135° 锐角线索清除过早问题：16 路 `GRAY_CORNER_CUE_ASYM_CH = 2.5f`，新增 `PURE_CORNER_CLEAR_CM = 5.0f`。
+  3. **几何尺寸更新（[`include/motion_config.h`](include/motion_config.h)）**：
+     - `WHEEL_TRACK_CM = 12.0f`、`GRAY_FORWARD_OFFSET_CM = 17.0f`、16 路 `GRAY_SENSOR_PITCH_CM = 12.0f / 15.0f (0.8f)`（总长 `12 cm`，半跨 `6.0 cm`，`ROUTE_GATE_LOOKAHEAD_CM = 23.0 cm`）。
+  4. **测试**：新增 [`test/test_gray_16ch.c`](test/test_gray_16ch.c) 与 [`test/run_gray_16ch_tests.sh`](test/run_gray_16ch_tests.sh)（HAL 复用驱动模拟 + 16 路全矩阵闭环测试）并接入 [`test/run_host_tests.sh`](test/run_host_tests.sh)；旧 8 路夹具统一传 `-DGRAY_CHANNEL_COUNT=8U`。
+- **仿真器同步（`/Users/zhendong/Documents/stm32car_simulator`）**：
+  - 同步 `config.ts`、`gray_sensor.ts`、`steer_control.ts`、`route.ts`、`line_follow.ts`、`physics.ts`、`car_renderer.ts`、`index.html`、`src/main.ts`、`src/style.css`、`src/track/map_data.ts`（`near_edge` 偏移调至 `4.2 cm` 适配 `12 cm` 宽 16 路杆）及测试套件。
+- **验证**：
+  - **主机回归**：`sh test/run_host_tests.sh` 全套 PASS（退出码 `0`）。
+  - **ARM 交叉编译**：默认 `pio run`（16 路 GPIO、`PRESET=0`）RAM `7440 B (36.3%)`、Flash `33408 B (51.0%)`；`-DPRESET_ROUTE_ENABLED=1` RAM `7336 B (35.8%)`、Flash `50576 B (77.2%)`；`-DGRAY_BUS_MODE=1` RAM `7440 B (36.3%)`、Flash `33496 B (51.1%)`；`-DGRAY_BUS_MODE=2` RAM `7740 B (37.8%)`、Flash `34272 B (52.3%)`；`arm-none-eabi-nm` 核对 `SysTick_Handler (0x080079e0 T)` 与 `HardFault_Handler (0x080079f2 T)` 独立于 `Default_Handler (0x08008218 T)`。
+  - **仿真器测试与构建**：`npm test` 全部 5 项测试（含 `corner135_R` 与全要素跑圈）PASS，`npm run build` (`tsc && vite build`) PASS。
+  - **硬件状态**：未烧录、未下发指令、未实车验证。
+
+---
+
+## 2026-12-01
+
+### 联合仿真器修复转弯控制算法，新增可调物理抓地模型与三档可移植速度配置（稳定版 / 快速版 / 极速版）
+- **背景**：正式赛道尚未公布，需要在不写死赛道几何的前提下，结合 200 g 车重、1~5 N 负压、`μ_s=0.75 / μ_k=0.55` 及参数波动的真实动力学仿真，修复各类弯道（含大曲率、S 弯、直角与 120°~135° 锐角折弯）转向与抓地极限问题，并提供稳定/快速/极速三档可移植配置。
+- **固件改动**：
+  1. **赛道无关物理抓地模型与三档速度配置（[`include/motion_config.h`](include/motion_config.h)）**：
+     - 新增可 `-D` 覆盖的物理参数宏：`VEHICLE_MASS_KG = 0.2f`、`DOWNFORCE_MIN_N = 1.0f`、`DOWNFORCE_MAX_N = 5.0f`、`TIRE_MU_STATIC = 0.75f`、`TIRE_MU_KINETIC = 0.55f`、`TRACTION_REAR_LOAD_SHARE = 0.75f`、`CURVE_GOVERNOR_MIN_SPEED_CM_S = 30.0f`、`CURVE_GOVERNOR_SPEED_FLOOR_CM_S = 20.0f`。
+     - 新增 `SPEED_PROFILE` 编译期三选一（默认 `SPEED_PROFILE_STABLE = 1`），派生横向摩擦圆加速度 `PROFILE_LAT_ACCEL_CM_S2`、纵向牵引加速度 `PROFILE_TRACTION_ACCEL_CM_S2` 与纯巡线油门 `PROFILE_ESC_CRUISE_THROTTLE`：
+       - `1` 稳定版 (`STABLE`)：`ESC=0` `60/45 cm/s`、`ESC=1` `120/100 cm/s`，假设负压 `1.0 N`、`μ_lat = 0.8·μ_k`、`μ_trac = 0.85·μ_s`、`ESC = 0.85`；
+       - `2` 快速版 (`FAST`)：`ESC=0` `75/55 cm/s`、`ESC=1` `150/120 cm/s`，假设负压 `2.0 N`、`μ_lat = μ_k`、`μ_trac = 0.5·(μ_k+μ_s)`、`ESC = 0.90`；
+       - `3` 极速版 (`EXTREME`)：`ESC=0` `90/65 cm/s`、`ESC=1` `165/140 cm/s`，假设负压 `3.5 N`、`μ_lat = 0.9·μ_s`、`μ_trac = μ_s`、`ESC = 1.00`。
+     - 锐角折弯搜线边界扩展至 `PURE_CORNER_SEARCH_MAX_CM = 40.0f`、`PURE_CORNER_SEARCH_TIMEOUT_MS = 1200U`、`PURE_CORNER_SEARCH_MAX_TURN_RAD = 3.3f`，并新增 `PURE_CORNER_TIGHTEN_START/END_RAD = 1.0f/1.6f`、`PURE_CORNER_PIVOT_RADIUS_CM = 6.0f`、`PURE_CORNER_MIN_SPEED_CM_S = 25.0f`。
+  2. **转向纯几何前瞻与摩擦圆限速（[`include/steer_control.h`](include/steer_control.h)、[`src/steer_control.c`](src/steer_control.c)）**：
+     - 新增 `steer_line_preview_curvature()`、`steer_curve_speed_limit()`、`steer_corner_search_radius()`、`steer_friction_circle_speed()`、`steer_friction_outer_wheel_cap()` 与 `steer_corner_cue_direction()`。
+  3. **纯巡线转向/搜线与牵引限幅集成（[`include/line_follow.h`](include/line_follow.h)、[`src/line_follow.c`](src/line_follow.c)、[`include/speed_control.h`](include/speed_control.h)、[`src/speed_control.c`](src/speed_control.c)）**：
+     - 纯巡线 `compute_tracking_steering()` 在 `|position| > 1.0 && fwd > 20 cm/s` 时平滑叠加 `0.85 × blend × sign × fwd × κ_preview` 纯追踪曲率前馈；
+     - 巡线与急弯搜线集成摩擦圆速度上限、反侧假边线屏蔽（`opposite_search_edge`）、半径 `9.5 → 6.0 cm` 渐进收紧及入弯初速过渡；
+     - `SpeedControl` 新增 `traction_accel_cm_s2` 加速斜率限幅防止起步/出弯猛踩空转；纯巡线 ESC 巡航油门切至 `PROFILE_ESC_CRUISE_THROTTLE`。
+  4. **测试**：新增 [`test/test_speed_profiles.c`](test/test_speed_profiles.c) 与 [`test/run_speed_profiles_tests.sh`](test/run_speed_profiles_tests.sh)（覆盖 `SPEED_PROFILE=1/2/3 × ESC_ENABLED=0/1` 6 组矩阵），接入 [`test/run_host_tests.sh`](test/run_host_tests.sh)。
+- **仿真器同步改动（`/Users/zhendong/Documents/stm32car_simulator`）**：
+  - 同步固件三档配置、前瞻曲率前馈、摩擦圆限速、牵引加速限幅与锐角渐进收紧搜线算法；新增可调库仑摩擦/负压/车重及参数波动动力学模型（`src/sim/vehicle_dynamics.ts`）、多弯型测试画廊（`src/track/curve_gallery.ts`）及鲁棒性测试脚本（`tests/robustness.mjs`）；清理临时调试脚本 `tests/dbg/dbg_gallery.mjs`、`tests/dbg/dbg_physics_route.mjs`。
+- **验证**：
+  - **主机回归**：`sh test/run_host_tests.sh` **端到端全绿 PASS（退出码 `0`）**，其中 `run_speed_profiles_tests.sh` 6 组矩阵（`profile=1/2/3 × esc=0/1`）全部 PASS。
+  - **ARM 交叉编译**：全部 6 组配置 **`[SUCCESS]`**，项目源码零警告：`SPEED_PROFILE=1/2/3`（默认 `PRESET_ROUTE_ENABLED=0, STEER_INNER_MODE=1`）均为 RAM `7324 B (35.8%)`、Flash `34144 B (52.1%)`；`-DESC_ENABLED=1` 为 RAM `7324 B (35.8%)`、Flash `34748 B (53.0%)`；`-DPRESET_ROUTE_ENABLED=1` 为 RAM `7220 B (35.3%)`、Flash `51132 B (78.0%)`；`-DSTEER_INNER_MODE=2` 为 RAM `7324 B (35.8%)`、Flash `33756 B (51.5%)`；`arm-none-eabi-nm` 核对 `SysTick_Handler (0x08007cd8 T)` 与 `HardFault_Handler (0x08007cea T)` 独立于 `Default_Handler (0x08008510 T)`。
+  - **仿真器测试**：`npm test`（`node tests/run.mjs`）**全项 PASS**；`FW_DIR=... npm run parity` C-vs-TS 逐帧一致性 **PASS**（scheme 0: 16985 帧 / 88 事件 / 最大目标误差 `0.000057 cm/s`；scheme 1: 19038 帧 / 133 事件 / 最大目标误差 `0.562973 cm/s`）；`node tests/robustness.mjs` 含参数波动弯道画廊回归 **PASS**（稳定版 `114/114 = 100.0%`、总均时 `81.22 s`；快速版 `90/114 = 78.9%`、`55.06 s`；极速版 `72/114 = 63.2%`、`39.07 s`）；`npx tsc --noEmit` 零错误。
+  - **硬件状态**：未烧录、未下发指令、未实车验证。
+
+---
+
+## 2026-11-30
+
+### 逐一修复并优化 DeepSeek 提交的全部 15 个 issue（`#1`–`#15`）
+- **改动汇总**：
+  1. **#1（小角度纯弯无分支触发）**：[`include/route.h`](include/route.h)、[`src/route.c`](src/route.c) 为 `15°–60°` 小角度 `CUSTOM_TURN` 增加 `bend_gate` / `bend_deflected` 授权路径，段距门禁后无岔路分支亦可随持续弯道偏转触发，不再在 `search_pending` 卡死低速爬行。
+  2. **#2（默认纯巡线急弯脱线保护）**：[`include/motion_config.h`](include/motion_config.h)、[`include/line_follow.h`](include/line_follow.h)、[`src/line_follow.c`](src/line_follow.c) 为 `PRESET_ROUTE_ENABLED=0` 增加 `PURE_CORNER_MEMORY_*`（`120 ms / 10 cm`）单边急弯记忆与 `PURE_CORNER_SEARCH_*`（`9.5 cm` 半径、`26 cm / 800 ms / 1.95 rad`）有界搜线，并加入 `PURE_CURVE_SLOWDOWN_MAX = 0.35f` 弯道适度减速；重获 `GRAY_VALID` 后保留搜线状态直至稳定退出异常保持。
+  3. **#3（外环急弯曲率不足）**：[`include/motion_config.h`](include/motion_config.h)、[`src/steer_control.c`](src/steer_control.c) 维持直道基础增益 `OUTER_KP1_RAD_S = 0.040f` / `OUTER_KP2_RAD_S = 0.032f` 不变，在默认主参数且 `|e| > 3.0f` 进入外侧通道时平滑 `C¹` 接入 `OUTER_EDGE_KP2_RAD_S = 0.270f`，并提升速度放缩上限 `OUTER_CURVE_SPEED_MAX_SCALE = 2.2f`，兼顾直道稳态抑制与小半径过弯能力。
+  4. **#4（`<= 70 cm` 短段强制 `60 cm/s` 钳位）**：[`src/route.c`](src/route.c) 移除 `route_cruise_speed()` 中按 `ROUTE_LONG_SEGMENT_CM` 截断为 `ROUTE_SHORT_SPEED_CM_S` 的逻辑，正段距直接按路径表 `cruise_speed` 执行。
+  5. **#5（滚动圆弧统一按 90° 校验腿长且静默失效）**：[`include/route.h`](include/route.h)、[`src/route.c`](src/route.c)、[`include/main.h`](include/main.h)、[`src/main.c`](src/main.c) 重写 `corner_arc_check()` 按实际转角校验出弯直道 `>= 2*R*tan(|target|/2) + 4 cm`，并新增 `CornerArcDisabledReason` 显式输出到 `g_diagnostics.route_arc_disabled_reason`。
+  6. **#6（`VEHICLE_MAX_SPEED_CM_S` 注释漂移与路径表上界缺失）**：[`include/motion_config.h`](include/motion_config.h) 对齐 `240.0f` 注释；[`src/route.c`](src/route.c) 在 `route_init()` 中校验 `cruise_speed <= fminf(VEHICLE_MAX_SPEED_CM_S, WHEEL_TARGET_MAX_CM_S)`。
+  7. **#7（`ROUTE_BRAKING` 滑过 `E` 沿用旧确认锚点）**：[`src/route.c`](src/route.c) 在 `begin_action()` 显式处理超 `E` 滑行：越过 `<= enter_tol` 时在当前轮轴重锚定 `arc_entry_override` 启动圆弧，`enter_tol < overrun <= K + enter_tol` 降级切点枢轴 (`arc_brake_fallback_pivot`)，超出 `K + enter_tol` 报 `ROUTE_FAILURE_ENTRY_SPEED`。
+  8. **#8（非 90° 圆弧 `arc_progress_rad` 跨 `E` 回跳）**：[`include/route.h`](include/route.h)、[`src/route.c`](src/route.c) 引入 `arc_entry_lead_rad` 锁存跨点前馈角，确保 `arc_progress_rad` 跨越 `E` 严格单调递增。
+  9. **#9 / #10（枢轴 3.4° 阶跃与 `settle_rad` 口径不统一）**：[`include/route.h`](include/route.h)、[`src/route.c`](src/route.c)、[`src/line_follow.c`](src/line_follow.c) 抽取统一 `route_corner_arc_settle_rad()`（含 `ODOMETRY_HEADING_SCALE`），并在备用枢轴中以动态缩放后的 `JUNCTION_SETTLE_BAND_RAD`（下限 `0.12 rad`）平滑平方根收敛配合抗低速堵转兜底。
+  10. **#11 / #12（`HEXAGON` 缩放不一致与 500 Hz 零滞后角速度统一）**：[`src/line_follow.c`](src/line_follow.c)（及同步 [`test/test_hexagon.c`](test/test_hexagon.c)）使 `HEXAGON` 在 IMU/编码器模式统一使用 `ODOMETRY_HEADING_SCALE`，并将 `HEXAGON`、`corner_arc`、`ROUTE_RECOVERING`、枢轴阻尼切到无 30 ms 滤波滞后的 `yaw_rate_rad_s`（`bar_hold` 保留 `turn_yaw_rate_rad_s`）；同步更新内环注释为 `500 Hz`。
+  11. **#13（灰度总线故障静默回放旧帧）**：[`include/control_config.h`](include/control_config.h)、[`include/line_follow.h`](include/line_follow.h)、[`src/line_follow.c`](src/line_follow.c)、[`include/main.h`](include/main.h)、[`src/main.c`](src/main.c) 在 `!gray_ok` 时复位 `gray_sensor` 并通过 `line_follow_set_gray_health()` 屏蔽 `GRAY_NONE`、拦截带故障 `START`，连续 `GRAY_BUS_FAULT_CONFIRM_FRAMES(3)` 帧且超时/超距即停机。
+  12. **#14（`ROUTE_REPEAT_COUNT=0U` 导致默认 `STOP` 表死循环）**：[`include/motion_config.h`](include/motion_config.h) 设 `ROUTE_REPEAT_COUNT 1U`；[`src/route.c`](src/route.c) 在 `route_init()` 拒绝“仅 1 项 `STOP` 且 `repeat_count == 0U`”。
+  13. **#15（文档同步）**：同步 [`AGENTS.md`](AGENTS.md)、[`README.md`](README.md) 中全部 drift 参数与 `board_config.h` 极性/编码器方向/帧容量/内环频率/新机制说明。
+- **验证**：
+  - 新增专项测试 [`test/test_deepseek_issues.c`](test/test_deepseek_issues.c) 与脚本 [`test/run_deepseek_issues_tests.sh`](test/run_deepseek_issues_tests.sh) 并接入 [`test/run_host_tests.sh`](test/run_host_tests.sh)。
+  - `sh test/run_deepseek_issues_tests.sh`（6 组配置）及全量 `sh test/run_host_tests.sh` **全部 PASS（退出码 `0`）**。
+  - 三种 PlatformIO ARM 交叉编译（`-Werror` 下源码零警告）与向量检查全部通过：
+    - 默认（`PRESET_ROUTE_ENABLED=0, STEER_INNER_MODE=1`）：RAM `7200 B (35.2%)`，Flash `29948 B (45.7%)`；`SysTick_Handler (08006e3c T)` / `HardFault_Handler (08006e4e T)` 独立于 `Default_Handler (08007528 T)`。
+    - `-DPRESET_ROUTE_ENABLED=1`：RAM `7200 B (35.2%)`，Flash `50964 B (77.8%)`。
+    - `-DSTEER_INNER_MODE=2`：RAM `7200 B (35.2%)`，Flash `29560 B (45.1%)`。
+  - **硬件状态**：未烧录、未下发指令、未实车验证。
+
+---
+
 ## 2026-11-29
 
 ### 放行 MPU-65xx 家族 WHO_AM_I，修复陀螺仪初始化永久失败

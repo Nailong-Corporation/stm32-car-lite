@@ -94,6 +94,14 @@ typedef enum {
     ROUTE_BAR_HOLD_NONE, ROUTE_BAR_HOLD_PENDING, ROUTE_BAR_HOLD_PASS, ROUTE_BAR_HOLD_TARGET,
     ROUTE_BAR_HOLD_SIDE /* Partial passage evidence; no corner anchor until a fresh full bar. */
 } RouteBarHoldState;
+typedef enum {
+    CORNER_ARC_ENABLED_OK = 0,
+    CORNER_ARC_DISABLED_CONFIG = 1,
+    CORNER_ARC_DISABLED_RADIUS = 2,
+    CORNER_ARC_DISABLED_ACTION = 3,
+    CORNER_ARC_DISABLED_NEXT_LEG = 4,
+    CORNER_ARC_DISABLED_BRAKE_OVERRUN = 5
+} CornerArcDisabledReason;
 typedef struct {
     HexagonNavigation hexagon;
     RouteFailure navigation_warning;
@@ -158,6 +166,11 @@ typedef struct {
     float arc_last_heading;
     float arc_settle_rad;
     float arc_exit_lead_rad;
+    float arc_entry_lead_rad;
+    float arc_entry_x_cm, arc_entry_y_cm;
+    bool arc_entry_override;
+    bool arc_brake_fallback_pivot;
+    uint8_t arc_disabled_reason; /* CornerArcDisabledReason */
     uint32_t last_arc_ms;
     bool turn_capturing, lap_boundary; /* 出口线捕获 / 非末轮 STOP 的闭合动作。 */
     bool capture_line_seen, line_exit_confirmed;
@@ -173,7 +186,8 @@ typedef struct {
     JunctionEvidence candidate_kind, last_confirmed_kind;
     JunctionReject candidate_reject;
     uint8_t candidate_sides; /* bit 0 left, bit 1 right; intersect across frames. */
-    uint8_t previous_line_mask, smooth_edge_sides;
+    uint16_t previous_line_mask;
+    uint8_t smooth_edge_sides;
     bool previous_line_valid;
     float previous_line_position;
     uint32_t candidate_restarts, smooth_edge_rejections;
@@ -230,6 +244,7 @@ bool route_action_is_fork(Action action);
 int route_fork_bias_dir(const RoutePlanner *planner, float distance_cm);
 /* Effective LEFT/RIGHT above includes CUSTOM_TURN direction; signed target stays unwrapped. */
 bool route_uses_corner_arc(const RoutePlanner *planner);
+float route_corner_arc_settle_rad(float target_rad, float axle_speed_cm_s);
 float route_turn_target_rad(const RoutePlanner *planner);
 float route_turn_threshold_rad(const RoutePlanner *planner, float right_angle_threshold);
 uint32_t route_action_timeout_ms(const RoutePlanner *planner);

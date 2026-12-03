@@ -14,6 +14,9 @@ typedef struct {
     bool reverse_pending; /* True: both outputs inhibited, no latched fault yet. */
     SpeedFault fault;
     uint8_t fault_wheel; /* 0 公共输入/无故障，1 左轮，2 右轮。 */
+    float traction_accel_cm_s2; /* 牵引力参考上升斜率上限 (cm/s^2)，<=0 表示禁用；下降不限。 */
+    float left_ref_cm_s, right_ref_cm_s;
+    bool ref_primed;
 } SpeedControl;
 void speed_control_init(SpeedControl *speed);
 void speed_control_reset(SpeedControl *speed);

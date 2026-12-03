@@ -66,7 +66,7 @@ typedef struct {
     bool handoff_early;
     float segment_start_progress_cm;
     bool turn_exit_branch;
-    uint8_t exit_line_mask;
+    uint16_t exit_line_mask;
     float braking_accel_cm_s2, braking_required_cm_s2;
     uint32_t braking_reverse_ms;
     bool braking_imu_used, braking_reverse_active;
@@ -80,10 +80,10 @@ typedef struct {
     bool line_confirmed_exit;
     uint32_t capture_ms;
     float capture_turn_rad, capture_left_target_cm_s, capture_right_target_cm_s;
-    uint8_t capture_mask;
+    uint16_t capture_mask;
     uint32_t clearing_ms, handoff_ms;
     float clearing_turn_rad, minimum_turn_rad, handoff_turn_rad;
-    uint8_t clearing_mask, handoff_mask;
+    uint16_t clearing_mask, handoff_mask;
 } TurnExitDiagnostics;
 /* 最近的转弯采样，停车后保留；20 ms 间隔，循环覆盖（轻量化精简至 32 帧省 RAM）。 */
 #define TURN_TRACE_CAPACITY 32U
@@ -91,7 +91,8 @@ typedef struct {
     uint32_t ms;
     float distance_cm, turn_rad, position;
     float left_target, right_target, left_speed, right_speed;
-    uint8_t mask, kind, route_state, capturing;
+    uint16_t mask;
+    uint8_t kind, route_state, capturing;
 } TurnTraceSample;
 typedef struct {
     TurnTraceSample samples[TURN_TRACE_CAPACITY];
@@ -106,7 +107,8 @@ typedef struct {
     uint32_t route_index;
     uint16_t junctions_seen;
     EncoderCounts counts;
-    uint8_t raw_mask, line_mask, prefilter_mask, observation;
+    uint16_t raw_mask, line_mask, prefilter_mask;
+    uint8_t observation;
     uint8_t route_before, route_after, evidence, sides, rejection, heading_source;
     uint8_t candidate_samples, stop_reason;
 } NavigationTraceSample;
@@ -177,6 +179,21 @@ typedef struct {
     uint8_t imu_fault_streak; /* 连续 I2C 失败帧数。 */
     bool imu_heading_last_valid;
     float imu_heading_last_rad;
+    /* 灰度总线运行期健康状态（Issue #13）：默认 true，故障时屏蔽旧掩码并有界停车。 */
+    bool gray_bus_healthy;
+    uint8_t gray_fault_streak;
+    uint32_t gray_fault_count;
+    uint32_t gray_fault_since_ms;
+    float gray_fault_origin_cm;
+    /* 纯巡线模式（PRESET_ROUTE_ENABLED=0）急弯转弯搜索状态（Issue #2）。 */
+    int8_t pure_corner_dir;
+    uint32_t pure_corner_armed_ms;
+    float pure_corner_armed_cm;
+    bool pure_corner_searching;
+    uint32_t pure_corner_start_ms;
+    float pure_corner_start_cm;
+    float pure_corner_start_heading_rad;
+    float pure_corner_start_speed_cm_s;
     /* 2026-11-08 START 时对齐 IMU 相对航向的零点：位姿导航假设「START 瞬间车头朝向
      * 赛道起点航向、里程位姿为零」。上电后被搬动/旋转过的车体会让相对航向不为 0，
      * 旧换算 world = h − π/2 会把本行 waypoint 算到车后，位姿触发在 d≈0 就接受动作
@@ -190,8 +207,10 @@ void line_follow_init(LineFollow *follow, OdometryCalibration calibration,
 void line_follow_stop(LineFollow *follow, LineStopReason reason);
 /* A fresh, calibrated IMU longitudinal acceleration sample for the next update. */
 void line_follow_set_braking_accel(LineFollow *follow, bool valid, float accel_cm_s2);
-/* A fresh IMU yaw-rate sample (rad/s, clockwise/right positive) for the 1 kHz inner steering loop. */
+/* A fresh IMU yaw-rate sample (rad/s, clockwise/right positive) for the 500 Hz inner steering loop. */
 void line_follow_set_imu_yaw_rate(LineFollow *follow, bool valid, float yaw_rate_rad_s);
+/* Grayscale bus runtime health (Issue #13): false masks stale sensor history and bounds fault stop. */
+void line_follow_set_gray_health(LineFollow *follow, bool healthy);
 /* Caller has a fresh level IMU sample and an explicit START; preserves snapshot
  * until START is actually accepted. Other fault stops cannot be cleared here. */
 void line_follow_acknowledge_tilt(LineFollow *follow);

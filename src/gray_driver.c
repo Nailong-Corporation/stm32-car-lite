@@ -3,27 +3,82 @@
 
 #if GRAY_BUS_MODE == GRAY_BUS_GPIO
 
+static void gray_mux_select_channel(uint8_t ch)
+{
+    uint16_t set_mask = 0U;
+    uint16_t reset_mask = 0U;
+    if (ch & 0x01U) set_mask |= GRAY_MUX_S0_PIN; else reset_mask |= GRAY_MUX_S0_PIN;
+    if (ch & 0x02U) set_mask |= GRAY_MUX_S1_PIN; else reset_mask |= GRAY_MUX_S1_PIN;
+    if (ch & 0x04U) set_mask |= GRAY_MUX_S2_PIN; else reset_mask |= GRAY_MUX_S2_PIN;
+    if (ch & 0x08U) set_mask |= GRAY_MUX_S3_PIN; else reset_mask |= GRAY_MUX_S3_PIN;
+    if (reset_mask != 0U) {
+        HAL_GPIO_WritePin(GRAY_MUX_SEL_PORT, reset_mask, GPIO_PIN_RESET);
+    }
+    if (set_mask != 0U) {
+        HAL_GPIO_WritePin(GRAY_MUX_SEL_PORT, set_mask, GPIO_PIN_SET);
+    }
+}
+
+static void gray_mux_settle_delay(void)
+{
+#if GRAY_MUX_SETTLE_US > 0U
+#if defined(DWT) && defined(DWT_CTRL_CYCCNTENA_Msk)
+    if ((DWT->CTRL & DWT_CTRL_CYCCNTENA_Msk) != 0U) {
+        uint32_t start = DWT->CYCCNT;
+        uint32_t wait_cycles = (uint32_t)GRAY_MUX_SETTLE_US * (BOARD_SYSCLK_HZ / 1000000U);
+        while ((uint32_t)(DWT->CYCCNT - start) < wait_cycles) {
+#if defined(__NOP)
+            __NOP();
+#endif
+        }
+        return;
+    }
+#endif
+    for (volatile uint32_t i = 0U; i < (uint32_t)GRAY_MUX_SETTLE_US * 12U; ++i) {
+#if defined(__NOP)
+        __NOP();
+#endif
+    }
+#endif
+}
+
 bool gray_driver_init(void)
 {
     __HAL_RCC_GPIOA_CLK_ENABLE();
-    __HAL_RCC_GPIOB_CLK_ENABLE();
-    GPIO_InitTypeDef pins = {0};
-    pins.Mode = GPIO_MODE_INPUT;
-    pins.Pull = GRAY_INPUT_PULL;
-    pins.Pin = GRAY_A_PINS;
-    HAL_GPIO_Init(GPIOA, &pins);
-    pins.Pin = GRAY_B_PINS;
-    HAL_GPIO_Init(GPIOB, &pins);
+    /* 预装选择线 S0~S3 为低电平后再切推挽输出，默认选中通道 0。 */
+    HAL_GPIO_WritePin(GRAY_MUX_SEL_PORT, GRAY_MUX_SEL_PINS, GPIO_PIN_RESET);
+
+    GPIO_InitTypeDef sel = {0};
+    sel.Pin = GRAY_MUX_SEL_PINS;
+    sel.Mode = GPIO_MODE_OUTPUT_PP;
+    sel.Pull = GPIO_NOPULL;
+    sel.Speed = GPIO_SPEED_FREQ_HIGH;
+    HAL_GPIO_Init(GRAY_MUX_SEL_PORT, &sel);
+
+    GPIO_InitTypeDef sig = {0};
+    sig.Pin = GRAY_MUX_SIG_PIN;
+    sig.Mode = GPIO_MODE_INPUT;
+    sig.Pull = GRAY_MUX_AS_PULL;
+    HAL_GPIO_Init(GRAY_MUX_SIG_PORT, &sig);
     return true;
 }
 
-bool gray_driver_read(uint32_t now_ms, uint8_t *raw_mask)
+bool gray_driver_read(uint32_t now_ms, uint16_t *raw_mask)
 {
     (void)now_ms;
     if (!raw_mask) return false;
-    uint32_t a = GPIOA->IDR;
-    uint32_t b = GPIOB->IDR;
-    *raw_mask = (uint8_t)((a & 0x3FU) | ((b & 0x03U) << 6U));
+    uint16_t mask = 0U;
+    for (uint8_t ch = 0U; ch < GRAY_CHANNEL_COUNT; ++ch) {
+        gray_mux_select_channel(ch);
+        gray_mux_settle_delay();
+        if (HAL_GPIO_ReadPin(GRAY_MUX_SIG_PORT, GRAY_MUX_SIG_PIN) == GPIO_PIN_SET) {
+            uint8_t bit_idx = GRAY_CHANNEL_REVERSE
+                ? (uint8_t)(GRAY_CHANNEL_COUNT - 1U - ch)
+                : ch;
+            mask |= (uint16_t)(1U << bit_idx);
+        }
+    }
+    *raw_mask = mask;
     return true;
 }
 
@@ -129,12 +184,12 @@ bool gray_driver_init(void)
     HAL_GPIO_Init(GRAY_I2C_PORT, &gpio);
     /* 发送停止条件释放可能卡住的从机总线 */
     sw_i2c_stop();
-    uint8_t probe = 0xFFU;
+    uint16_t probe = (uint16_t)GRAY_MASK_ALL;
     s_gray_i2c_ok = gray_driver_read(0U, &probe);
     return true;
 }
 
-bool gray_driver_read(uint32_t now_ms, uint8_t *raw_mask)
+bool gray_driver_read(uint32_t now_ms, uint16_t *raw_mask)
 {
     (void)now_ms;
     if (!raw_mask) return false;
@@ -150,7 +205,7 @@ bool gray_driver_read(uint32_t now_ms, uint8_t *raw_mask)
     }
     sw_i2c_stop();
     s_gray_i2c_ok = ok;
-    *raw_mask = s_last_mask;
+    *raw_mask = (uint16_t)s_last_mask;
     return ok;
 }
 
@@ -289,11 +344,11 @@ bool gray_driver_init(void)
     return true;
 }
 
-bool gray_driver_read(uint32_t now_ms, uint8_t *raw_mask)
+bool gray_driver_read(uint32_t now_ms, uint16_t *raw_mask)
 {
     if (!raw_mask) return false;
     if (!s_gray_uart_ready) {
-        *raw_mask = s_last_mask;
+        *raw_mask = (uint16_t)s_last_mask;
         s_gray_uart_ok = false;
         return false;
     }
@@ -351,7 +406,7 @@ bool gray_driver_read(uint32_t now_ms, uint8_t *raw_mask)
         }
 #endif
     }
-    *raw_mask = s_last_mask;
+    *raw_mask = (uint16_t)s_last_mask;
     return s_gray_uart_ok;
 }
 

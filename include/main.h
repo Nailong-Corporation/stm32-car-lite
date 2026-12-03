@@ -6,14 +6,15 @@
 
 typedef struct {
     uint32_t control_count, last_sample_ms, task_duration_ms, interval_ms;
-    uint8_t raw_mask, line_mask, selected_mask;
-    uint8_t prefilter_mask, seam_mask;
+    uint16_t raw_mask, line_mask, selected_mask;
+    uint16_t prefilter_mask, seam_mask;
     GrayKind observation;
     LineState state;
     LineStopReason stop_reason;
     uint32_t button_press_count, start_request_count;
     LineStartResult start_result;
-    uint8_t valid_line_samples, start_raw_mask, start_line_mask;
+    uint8_t valid_line_samples;
+    uint16_t start_raw_mask, start_line_mask;
     float position, left_command, right_command;
     uint16_t left_encoder, right_encoder;
     bool encoder_control_enabled, preset_route_enabled, odometry_ready;
@@ -81,7 +82,11 @@ typedef struct {
     /* stm32-car-lite 新增硬件诊断：三轴原始陀螺（便于 10 秒核对竖装轴向）、灰度总线与负压风扇状态。 */
     int16_t imu_gyro_raw[3]; /* [0]=X, [1]=Y, [2]=Z */
     uint8_t gray_bus_mode;   /* 0=GPIO, 1=I2C, 2=UART */
+    uint8_t gray_channel_count; /* 16 (GPIO mux) or 8 (I2C/UART) */
     bool gray_bus_healthy;
+    uint8_t gray_fault_streak;
+    uint32_t gray_fault_count;
+    uint8_t route_arc_disabled_reason;
     bool esc_enabled, esc_precharging;
     float esc_throttle;
     bool start_delay_active;
