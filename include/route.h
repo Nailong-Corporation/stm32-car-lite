@@ -45,6 +45,10 @@ typedef struct {
     { (len), 0U, STRAIGHT,   (cruise), (pass_spd), 0.0f, false, 0.0f }
 #define ROUTE_STOP(len, cruise, stop_spd) \
     { (len), 0U, STOP,       (cruise), (stop_spd), 0.0f, false, 0.0f }
+#define ROUTE_CUSTOM_TURN(len, cruise, turn_spd, deg, arc, approach) \
+    { (len), 0U, CUSTOM_TURN, (cruise), (turn_spd), (deg), (arc), (approach) }
+#define ROUTE_HEXAGON(len, cruise, turn_spd, deg, approach) \
+    { (len), 0U, HEXAGON,     (cruise), (turn_spd), (deg), false, (approach) }
 typedef enum {
     ROUTE_FOLLOW, ROUTE_CANDIDATE, ROUTE_EXECUTING, ROUTE_CLEARING,
     ROUTE_FINISHED, ROUTE_FAILED, ROUTE_DISABLED, ROUTE_BRAKING, ROUTE_RECOVERING

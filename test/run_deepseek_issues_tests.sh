@@ -28,6 +28,7 @@ for invert in 0 1; do
         -fsanitize=address,undefined -fno-omit-frame-pointer \
         -DGRAY_CHANNEL_COUNT=8U -DGRAY_INVERT_ENABLED="$invert" -DPRESET_ROUTE_ENABLED=1 \
         -DMPU6050_ENABLED=1 -DPOSE_NAV_ENABLED=1 \
+        -DROUTE_START_X_CM=0.0f -DROUTE_START_Y_CM=0.0f -DROUTE_START_HEADING_RAD=0.0f \
         -I"$project_dir/include" \
         "$project_dir/test/test_deepseek_issues.c" \
         "$project_dir/src/gray_sensor.c" "$project_dir/src/pid.c" \

@@ -17,18 +17,70 @@
 #endif
 
 /* 预设路径开关：0 仅沿白线巡线，1 按 route_table.c 执行距离/路口/STOP。
- * 当前默认 0（等待新赛道地图与规则，保留全部通用路径与控制算法，设 1 或 -D 覆盖即可启用）。
+ * 当前默认 1（2026 决赛正式赛道预设路径，可通过 -DPRESET_ROUTE_ENABLED=0 切回纯巡线）。
  * 路径使用厘米定位，置 1 时必须同时开启 ENCODER_CONTROL_ENABLED。
  * 编译环境不覆盖模式；修改本文件后使用同一个编译/上传入口。
  */
 #ifndef PRESET_ROUTE_ENABLED
-#define PRESET_ROUTE_ENABLED          0
+#define PRESET_ROUTE_ENABLED          1
 #endif
 #if PRESET_ROUTE_ENABLED != 0 && PRESET_ROUTE_ENABLED != 1
 #error "PRESET_ROUTE_ENABLED must be 0 or 1"
 #endif
 #if PRESET_ROUTE_ENABLED && !ENCODER_CONTROL_ENABLED
 #error "PRESET_ROUTE_ENABLED requires ENCODER_CONTROL_ENABLED=1"
+#endif
+
+/* ==================== 2026 决赛正式赛道与九宫格编译期选择 ====================
+ * 通过二轴开关选择正式赛道与 45° 九宫格走法（也支持直接 -DROUTE_SCHEME_SELECT=0..6 覆盖）：
+ *   ROUTE_TRACK_SIDE:
+ *     ROUTE_TRACK_A (0) = 赛道A（原图/上赛道，起点朝北 -π/2）
+ *     ROUTE_TRACK_B (1) = 赛道B（上下对称/下赛道，起点朝南 +π/2，全路线左右与转角镜像）
+ *   ROUTE_GRID_MODE:
+ *     138 / 349 / 248   = 3×3 九宫格指定必经格走法
+ * 映射到统一方案号 ROUTE_SCHEME_SELECT（与仿真器 route_parser.ts 1:1 对齐）：
+ *   0 = 纯巡线模式占位表
+ *   1 = 赛道A · 九宫格138（默认）   4 = 赛道B · 九宫格138
+ *   2 = 赛道A · 九宫格349           5 = 赛道B · 九宫格349
+ *   3 = 赛道A · 九宫格248           6 = 赛道B · 九宫格248
+ */
+#define ROUTE_TRACK_A                 0
+#define ROUTE_TRACK_B                 1
+#ifndef ROUTE_TRACK_SIDE
+#define ROUTE_TRACK_SIDE              ROUTE_TRACK_A
+#endif
+#if ROUTE_TRACK_SIDE != ROUTE_TRACK_A && ROUTE_TRACK_SIDE != ROUTE_TRACK_B
+#error "ROUTE_TRACK_SIDE must be ROUTE_TRACK_A(0) or ROUTE_TRACK_B(1)"
+#endif
+
+#ifndef ROUTE_GRID_MODE
+#define ROUTE_GRID_MODE               138
+#endif
+#if ROUTE_GRID_MODE != 138 && ROUTE_GRID_MODE != 349 && ROUTE_GRID_MODE != 248
+#error "ROUTE_GRID_MODE must be 138, 349, or 248"
+#endif
+
+#ifndef ROUTE_SCHEME_SELECT
+#if ROUTE_TRACK_SIDE == ROUTE_TRACK_A
+#if ROUTE_GRID_MODE == 138
+#define ROUTE_SCHEME_SELECT           1
+#elif ROUTE_GRID_MODE == 349
+#define ROUTE_SCHEME_SELECT           2
+#else
+#define ROUTE_SCHEME_SELECT           3
+#endif
+#else /* ROUTE_TRACK_B */
+#if ROUTE_GRID_MODE == 138
+#define ROUTE_SCHEME_SELECT           4
+#elif ROUTE_GRID_MODE == 349
+#define ROUTE_SCHEME_SELECT           5
+#else
+#define ROUTE_SCHEME_SELECT           6
+#endif
+#endif
+#endif
+#if ROUTE_SCHEME_SELECT < 0 || ROUTE_SCHEME_SELECT > 6
+#error "ROUTE_SCHEME_SELECT must be in 0..6"
 #endif
 
 /* MPU6050 航向选择：0 编码器轮差估角；1 优先 IMU，失败锁定降级编码器。
@@ -139,8 +191,14 @@
 #error "ROUTE_REPEAT_COUNT must be in 0..UINT32_MAX"
 #endif
 
-/* 当前闭合赛道末项需要左转；可选 LEFT / RIGHT / STRAIGHT。 */
+/* 多圈闭合动作（仅 ROUTE_REPEAT_COUNT != 1 时使用）：赛道A 左转 / 赛道B 右转。 */
+#ifndef ROUTE_REPEAT_ACTION
+#if ROUTE_SCHEME_SELECT >= 4 && ROUTE_SCHEME_SELECT <= 6
+#define ROUTE_REPEAT_ACTION         RIGHT
+#else
 #define ROUTE_REPEAT_ACTION         LEFT
+#endif
+#endif
 
 /* 两种控制模式共用的启动包络；按实际 dt 累计，不阻塞传感器与停车保护。 */
 #ifndef STARTUP_RAMP_TIME_S
@@ -148,13 +206,14 @@
 #endif
 
 /* ==================== 无刷负压风扇启用开关与动态协同油门 ====================
- * 0：关闭负压风扇动态油门（PB11/TIM2_CH4 仍持续输出 1000 us 零油门脉宽让已接电调解锁静音，
+ * 0：关闭负压风扇动态油门（PB11/TIM2_CH4 仍持续输出 ESC_IDLE_US 零油门脉宽
+ *    [AM32 双向默认 1500 us / 单向 1000 us] 让已接电调解锁静音，
  *    强制锁定停转并跳过 START 后 0.25 s 预增压直接起步）；
  * 1：启用无刷负压风扇动态协同控制（可通过 -DESC_ENABLED=1 编译参数覆盖）。
  * 待机/停车/IMU 校准恒为 0；START 后先按 ESC_PRECHARGE_THROTTLE 预建立负压再放车轮起步；
  * 行驶中随直道 / 弯前重刹 / 圆弧过弯动态调节负压，兼顾抓地力与电池压降。 */
 #ifndef ESC_ENABLED
-#define ESC_ENABLED                   1
+#define ESC_ENABLED                   0
 #endif
 #if ESC_ENABLED != 0 && ESC_ENABLED != 1
 #error "ESC_ENABLED must be 0 or 1"
@@ -849,15 +908,23 @@
  * 只在 count<=ROUTE_MAX_STEPS 时启用，超限的行数会被 route_init 判定为非法，
  * 而不是静默退化成纯灰度。2026-11-10 由 32 提到 64（方案 1 已用 30 行）。 */
 #define ROUTE_MAX_STEPS 64U
-/* 通用起点位姿锚点（原点 (0,0)、航向 0 rad）；后续新赛道可在表或编译参数中覆盖。 */
+/* 2026 决赛正式赛道起点位姿锚点（840×280 cm 场地；赛道A 朝北 -π/2，赛道B 朝南 +π/2）。 */
 #ifndef ROUTE_START_X_CM
-#define ROUTE_START_X_CM 0.0f
+#define ROUTE_START_X_CM 51.8128f
 #endif
 #ifndef ROUTE_START_Y_CM
-#define ROUTE_START_Y_CM 0.0f
+#if ROUTE_SCHEME_SELECT >= 4 && ROUTE_SCHEME_SELECT <= 6
+#define ROUTE_START_Y_CM 121.7934f
+#else
+#define ROUTE_START_Y_CM 158.2066f
+#endif
 #endif
 #ifndef ROUTE_START_HEADING_RAD
-#define ROUTE_START_HEADING_RAD 0.0f
+#if ROUTE_SCHEME_SELECT >= 4 && ROUTE_SCHEME_SELECT <= 6
+#define ROUTE_START_HEADING_RAD 1.57079633f
+#else
+#define ROUTE_START_HEADING_RAD -1.57079633f
+#endif
 #endif
 #define ROUTE_WAYPOINT_MARGIN_CM          5.0f
 #ifndef ROUTE_GATE_LOOKAHEAD_CM

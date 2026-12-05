@@ -57,7 +57,19 @@ static void test_esc_ramp_and_interlock(void)
     /* 急停/失能立即归零（无慢降延迟） */
     out = esc_ramp_update(&ramp, false, 0.85f, 0.45f, 0.25f, 3.5f, 0.002f);
     assert(out == 0.0f && !ramp.active && !ramp.precharge_done);
-    printf("  [PASS] ESC precharge, dynamic throttle ramp, and emergency cutoff\n");
+
+    /* AM32 双向/3D (1500~2000 us) 与单向 (1000~2000 us) 脉宽映射及越界/NaN 保护 */
+    assert(esc_throttle_to_pulse_us(0.0f, 1500U, 2000U) == 1500U);
+    assert(esc_throttle_to_pulse_us(0.5f, 1500U, 2000U) == 1750U);
+    assert(esc_throttle_to_pulse_us(1.0f, 1500U, 2000U) == 2000U);
+    assert(esc_throttle_to_pulse_us(-0.3f, 1500U, 2000U) == 1500U);
+    assert(esc_throttle_to_pulse_us(NAN, 1500U, 2000U) == 1500U);
+    assert(esc_throttle_to_pulse_us(1.5f, 1500U, 2000U) == 2000U);
+    assert(esc_throttle_to_pulse_us(0.0f, 1000U, 2000U) == 1000U);
+    assert(esc_throttle_to_pulse_us(0.5f, 1000U, 2000U) == 1500U);
+    assert(esc_throttle_to_pulse_us(1.0f, 1000U, 2000U) == 2000U);
+    assert(esc_throttle_to_pulse_us(0.5f, 1500U, 1500U) == 1500U);
+    printf("  [PASS] ESC precharge, dynamic throttle ramp, AM32 pulse mapping, and emergency cutoff\n");
 }
 
 static void test_tilt_guard_vertical_and_inverted(void)

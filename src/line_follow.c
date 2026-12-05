@@ -1260,10 +1260,11 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             f->correction=.5f*(f->left_target_cm_s-f->right_target_cm_s);
             f->startup_elapsed_s=fminf(STARTUP_RAMP_TIME_S,f->startup_elapsed_s+dt);
         } else {
-            /* 紧凑切点枢轴：沿 JUNCTION_SETTLE_BAND_RAD 平滑平方根收敛并由零滞后角速度主动阻尼，消除 3.4° 阶跃。 */
+            /* 紧凑切点枢轴：沿 JUNCTION_SETTLE_BAND_RAD 平滑平方根收敛并由零滞后角速度主动阻尼，消除 3.4° 阶跃。
+             * 使用未折叠航向差（与 route.c 的 turn/arc_exec 一致），避免 ±180° 发卡弯在 ±π 处反号。 */
             pid_reset(&f->pid);
             float target_heading=route_turn_exit_heading_rad(&f->route);
-            float err=fast_wrap_rad(target_heading-f->odometry.heading_rad);
+            float err=target_heading-f->odometry.heading_rad;
             float eff_scale=(ODOMETRY_HEADING_SCALE>0.1f)?ODOMETRY_HEADING_SCALE:1.0f;
             float omega_full=outer*eff_scale/WHEEL_TRACK_CM;
             float dyn_band=(omega_full*omega_full)/(2.0f*10.0f);

@@ -54,20 +54,19 @@ float esc_ramp_update(EscRamp *ramp, bool active, float target_throttle,
     return ramp->throttle;
 }
 
+uint16_t esc_throttle_to_pulse_us(float throttle, uint16_t idle_us, uint16_t max_us)
+{
+    if (max_us <= idle_us) return idle_us;
+    float t = clamp01(throttle);
+    return (uint16_t)((float)idle_us + t * (float)(max_us - idle_us) + 0.5f);
+}
+
 #ifndef HOST_UNIT_TEST
 #include "motion_config.h"
 #include "board_config.h"
 
 static TIM_HandleTypeDef s_esc_timer;
 static bool s_esc_ready = false;
-
-#if ESC_ENABLED
-static uint16_t throttle_to_us(float throttle)
-{
-    float t = clamp01(throttle);
-    return (uint16_t)((float)ESC_MIN_US + t * (float)(ESC_MAX_US - ESC_MIN_US) + 0.5f);
-}
-#endif
 
 void esc_safe_gpio_init(void)
 {
@@ -83,7 +82,7 @@ void esc_safe_gpio_init(void)
 void esc_stop(void)
 {
     if (s_esc_ready) {
-        __HAL_TIM_SET_COMPARE(&s_esc_timer, ESC_PWM_CHANNEL, ESC_MIN_US);
+        __HAL_TIM_SET_COMPARE(&s_esc_timer, ESC_PWM_CHANNEL, ESC_IDLE_US);
     } else {
         HAL_GPIO_WritePin(ESC_PWM_PORT, ESC_PWM_PIN, GPIO_PIN_RESET);
     }
@@ -117,7 +116,7 @@ bool esc_init(void)
 
     TIM_OC_InitTypeDef oc = {0};
     oc.OCMode = TIM_OCMODE_PWM1;
-    oc.Pulse = ESC_MIN_US; /* 上电立即输出 1000 us 零油门解锁电调 */
+    oc.Pulse = ESC_IDLE_US; /* 上电立即输出零油门脉宽解锁电调（AM32 双向 1500 us / 单向 1000 us） */
     oc.OCPolarity = TIM_OCPOLARITY_HIGH;
     oc.OCFastMode = TIM_OCFAST_DISABLE;
     if (HAL_TIM_PWM_ConfigChannel(&s_esc_timer, &oc, ESC_PWM_CHANNEL) != HAL_OK ||
@@ -136,7 +135,8 @@ void esc_set_throttle(float throttle)
         esc_stop();
         return;
     }
-    __HAL_TIM_SET_COMPARE(&s_esc_timer, ESC_PWM_CHANNEL, throttle_to_us(throttle));
+    __HAL_TIM_SET_COMPARE(&s_esc_timer, ESC_PWM_CHANNEL,
+                          esc_throttle_to_pulse_us(throttle, ESC_IDLE_US, ESC_MAX_US));
 #else
     (void)throttle;
     esc_stop();

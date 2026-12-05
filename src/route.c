@@ -1016,7 +1016,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         bool fork_ready = route_action_is_fork(s.action) && route_target_ready(p, d, true);
         float bend_angle = (s.action == CUSTOM_TURN) ? fabsf(s.angle_deg) : 0.0f;
         bool bend_gate = s.action == CUSTOM_TURN && s.segment_length_cm > 0.0f &&
-                         bend_angle >= 15.0f && bend_angle <= 60.0f &&
+                         bend_angle >= 15.0f && bend_angle <= 90.0f &&
                          route_target_ready(p, d, true);
         bool bend_deflected = bend_gate && o.kind == GRAY_VALID && o.region_count == 1U &&
                               o.white_count >= 1U &&

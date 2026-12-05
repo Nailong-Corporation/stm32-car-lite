@@ -167,7 +167,7 @@ static void test_driver_tristate(void)
 
 /* ---------------- 控制器级 ---------------- */
 #define FOLLOW_STEPS 1U
-static const RouteStep follow_steps[FOLLOW_STEPS] = {{1, 6.0f, STOP, 40.0f, 0, false, 0.0f, 0}};
+static const RouteStep follow_steps[FOLLOW_STEPS] = {{0.0f, 1U, STOP, 40, 6.0f, 0.0f, false, 0.0f}};
 
 static void start_follow(LineFollow *f, OdometryCalibration *geometry,
                          GrayObservation center, EncoderCounts counts, uint32_t *now)

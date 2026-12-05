@@ -10,7 +10,7 @@
 
 ## 0. 工作边界与报告口径
 
-- 本项目（`stm32-car-lite`）：STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇（`PB11/TIM2_CH4`）+ **16 路多路复用数字灰度**（`GRAY_BUS_MODE` 编译期三选一：默认方式二 5-GPIO `PA10=As(5V耐压FT), PA1..PA4=S0..S3` / 8 路软件 I²C `PA4/PA5` / 8 路硬件 USART2 `PA2/PA3`）+ 1000 线 1:10 编码器（25 mm 轮）+ MPU6050（支持任意 3D 竖装轴映射），C / STM32Cube HAL，
+- 本项目（`stm32-car-lite`）：STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 / **AM32 3-6S 带 BEC 电调**（`PB11/TIM2_CH4`，默认 `400 Hz` PWM、`ESC_BIDIRECTIONAL=1` 双向中位 `1500 µs` 解锁 / `1500~2000 µs` 正转；三线仅接黄线信号与棕线共地，红线 BEC +5 V 不接）+ **16 路多路复用数字灰度**（`GRAY_BUS_MODE` 编译期三选一：默认方式二 5-GPIO `PA10=As(5V耐压FT), PA1..PA4=S0..S3` / 8 路软件 I²C `PA4/PA5` / 8 路硬件 USART2 `PA2/PA3`）+ 1000 线 1:10 编码器（25 mm 轮）+ MPU6050（支持任意 3D 竖装轴映射），C / STM32Cube HAL，
   HSI/2 × PLL16 = 64 MHz，唯一 PlatformIO 环境 `genericSTM32F103C8`。
 - **默认只做软件与主机验证**：可以读代码、改固件/测试/文档、跑 `sh test/run_host_tests.sh` 与 `pio run`。
 - **不要擅自烧录、复位、写内存、发 START 或驱动电机**。需要现场信息时，先只读（DAP halt → 读 → resume → detach），
@@ -23,8 +23,8 @@
 ## 1. 数据语义（不可混淆）
 
 1. 原始 `raw[i]`：白色 = 0、黑色 = 1（深蓝底预期为 1，须用真实材料确认）。
-2. `include/control_config.h` 的 `GRAY_INVERT_ENABLED`：**当前 = 0（巡黑线，`line[i]=raw[i]`）**；
-   `1` 为巡白线（`line[i]=1-raw[i]`）。之后统一以 **1 表示目标线**。`white_count` 字段名保留，含义是“目标线路数”。
+2. `include/control_config.h` 的 `GRAY_INVERT_ENABLED`：**当前 = 1（巡白线，`line[i]=1-raw[i]`）**；
+   `0` 为巡黑线（`line[i]=raw[i]`）。之后统一以 **1 表示目标线**。`white_count` 字段名保留，含义是“目标线路数”。
    - **灰度总线运行时保护**（`src/main.c` / `src/line_follow.c`）：`gray_driver_read()` 失败不再回放缓存旧掩码；`line_follow_set_gray_health(false)` 在当周期立即屏蔽为 `GRAY_NONE`，禁止带总线故障 `START`，连续 `GRAY_BUS_FAULT_CONFIRM_FRAMES = 3` 帧且持续超过 `GRAY_BUS_FAULT_TIMEOUT_MS = 200 ms` 或超失线距离即故障停机（`gray_fault_streak` / `gray_fault_count` 可诊断）。
 3. 通道 0 → `GRAY_CHANNEL_COUNT - 1`（默认 16 路）是从车体前进方向看的左 → 右（可用 `GRAY_CHANNEL_REVERSE=1` 软件镜像）；16 路归一化权重在 `[-7.0, +7.0]`（`(2*i - 15) * (7.0f / 15.0f)`），8 路权重为 `[-7,-5,-3,-1,+1,+3,+5,+7]`。
 4. `error = position - 0`，正值表示目标线在右侧：`left = base + corr`、`right = base - corr`，
@@ -68,7 +68,7 @@
 | 4 路及以上中心分支 | 不套用横移锁存，恢复多帧/位移强候选（例如 Q4 的 `0x0f`） |
 
 - **已移除全部电子元件特例**（`gray_is_component_pattern()`、`gray_is_parallel_pair()`、空洞图形放行及 `component_recovery`/`component_cross_*` 均已删除）：决赛赛道不再放置电子元器件，`JUNCTION_EVIDENCE_SEPARATED` 现要求中心两路非空 `(o.line_mask & 0x18U) != 0U`，避免斑马线/双平行线（如 `0x66`/`0xC3`）被误判为路口。
-- `15°–60°` 小角度 `CUSTOM_TURN`（带门禁或 `bend_gate`）：若过弯无岔路分支证据，到达段距门禁并发生持续弯道偏转（`bend_deflected`）或通过边线/窄偏移判据即可完成授权交棒，避免 `search_pending` 卡死在低入口速度。
+- `15°–90°` `CUSTOM_TURN`（带门禁或 `bend_gate`）：若过弯无岔路分支证据（如 `45°` 起点倒角或 `72°` 五边形纯折角），到达段距门禁并发生持续弯道偏转（`bend_deflected`）即可完成授权交棒，避免 `search_pending` 卡死在低入口速度。
 - 形状相同即计数，这是启发式，**不是语义识别**。窗口内分叉/斑马线边缘仍可能触发，路径模式须实车校准 `junction_count`。
 - `passing_junction = !route_target_ready(...) && !bar_marks_corner(...)`：非目标节点只计一次并直行。
 
@@ -85,6 +85,7 @@
   - 几何与入弧：确认路口瞬间锁存局部 INS 状态（`arc_confirm_*`：里程/2D 轮轴位姿 + 航向，不受全局 `waypoint` 漂移影响）；`route_uses_corner_arc()` 为真时在 `begin_action()` 跳过 `turn_approaching`（`turn_approach_cm=0`），定位角点 `K` 与切线距 `L_tan = R·tan(|target|/2)`，按速度前瞻门限 `arc_roll_cm <= max(CORNER_ARC_ENTER_TOL_CM(2.0), v·CORNER_ARC_ENTRY_LEAD_S(0.080))` 切入圆弧；若 `ROUTE_BRAKING` 滑过 `E`：越过 `<= enter_tol` 时在当前轮轴重锚定 `arc_entry_override` 启动圆弧，`enter_tol < overrun <= K + enter_tol` 自动降级枢轴 (`arc_brake_fallback_pivot`)，超出 `K + enter_tol` 报 `ROUTE_FAILURE_ENTRY_SPEED`。入弧锁存 `arc_entry_lead_rad` 保证 `arc_progress_rad` 跨越 `E` 时严格单调递增不倒退。
   - 内轮不停转与收尾：圆弧轴速取本行 `turn_speed`（外偏 `arc_radius_err_cm > 0.5 cm` 时按 `v_nom / (1 + 0.12·(err - 0.5))` 适度收轴速至不低于 `0.55·v_nom` 以收紧曲率）；**无论 IMU 还是编码器模式，圆弧、`HEXAGON` 与枢轴均统一按物理转向比例 `ODOMETRY_HEADING_SCALE` 缩放曲率前馈与角速度阻尼**，并使用**零低通滞后 `yaw_rate_rad_s`**（`bar_hold` 仍用 30 ms 滤波 `turn_yaw_rate_rad_s`）；正向转向半差受 `min(CORNER_ARC_MAX_DIFF_RATIO(0.86)·axle, nom_ff + CORNER_ARC_MAX_EXTRA_DIFF_CM_S(18.0))` 限制并清除减速轮负积分饱和，确保内轮全程正转不停止；圆弧末段统一调用 `route_corner_arc_settle_rad()`（含 `ODOMETRY_HEADING_SCALE` 缩放与 `CORNER_ARC_SETTLE_RAD=0.45` 下限）按平方根衰减前馈并激活 `decel_engaged`；备用紧凑切点枢轴改为沿动态缩放后的 `JUNCTION_SETTLE_BAND_RAD`（下限 `0.12 rad`）平滑平方根收敛并配合抗低速堵转兜底，消除 `3.4°` 阶跃。
   - 退出与原点补偿：统一由陀螺仪累计转角达到设定角（`arc_turn >= target - CORNER_ARC_EXIT_TOL_RAD(0.02)` 且弧长 `>= 0.55·R·target`）判完成进入 `ROUTE_CLEARING`；`ROUTE_CLEARING` 暂未见线时叠加局部 INS 出弯轴横偏收敛（`JUNCTION_CROSS_KP * across`），防止与白线平行偏走；`anchor_next_segment()` 回退下一段原点 `extra_out = clamp(arc_out - track/2, 0, R + 4)` 对齐枢轴段距基准；出弯对准稳定后清零 `arc_just_exited`，出弯保持不套用 `JUNCTION_EXIT_REWIND_RAD`。
+  - 紧凑切点枢轴未折叠航向差：`src/line_follow.c` 枢轴误差直接使用未折叠 `target_heading - heading_rad`（不经 `fast_wrap_rad`），避免 `±180°` 发卡弯（如 8 字出口 `15 cm` 折返）在 `±π` 边界反号误报 `ROUTE_FAILURE_WRONG_WAY`。
 
 ## 5. 全排横线保持（`bar_hold`）
 
@@ -187,14 +188,17 @@
 
 ## 11. 路径表与预设路径状态
 
-- **`PRESET_ROUTE_ENABLED` 默认 `0`**（2026-11-25）：因决赛赛道地图和规则完全改变，默认以纯高速巡线 + IMU 阻尼 + 负压风扇模式编译运行；保留全部通用路径引擎与控制算法，决赛新赛道确定后填入 `src/route_table.c` 并设 `PRESET_ROUTE_ENABLED=1` 即可启用。
-- `src/route_table.c`：已重构为面向**任意弯道连续高速巡线 + 斜向分叉选边 + 大角度急弯**的精简路径表（默认仅保留 1 项通用 `STOP` 占位模板）。
-- 字段顺序（已删除废弃 `short_link_cm`）：
+- **`PRESET_ROUTE_ENABLED` 默认 `1`**（2026-12-05）：已内置 **2026 决赛正式赛道**（`840 × 280 cm` 场地，上下对称 A/B 双赛道 × `138`/`349`/`248` 三种 45° 菱形 3×3 九宫格走法，每方案 38 行）；仍可通过 `-DPRESET_ROUTE_ENABLED=0` 切回纯高速巡线。
+- **二轴编译期选择（`include/motion_config.h`）与统一方案号 `ROUTE_SCHEME_SELECT (0..6)`**：
+  - `ROUTE_TRACK_SIDE`：`ROUTE_TRACK_A (0)`（默认，上赛道，起点 `(51.8128, 158.2066)` 朝北 `-π/2`）/ `ROUTE_TRACK_B (1)`（上下对称，起点 `(51.8128, 121.7934)` 朝南 `+π/2`，全路线左右与转角严格镜像）。
+  - `ROUTE_GRID_MODE`：`138`（默认）/ `349` / `248`（45° 3×3 九宫格必经格序列）。
+  - 未显式传 `-DROUTE_SCHEME_SELECT=N` 时自动映射：`0` 纯巡线占位、`1..3` = 赛道 A `138/349/248`、`4..6` = 赛道 B `138/349/248`，与仿真器 `src/sim/route_parser.ts` 1:1 逐字同步。
+- `src/route_table.c` 字段顺序（已删除废弃 `short_link_cm`）：
   ```c
   {segment_length_cm, junction_count, action, cruise_speed, turn_speed,
    angle_deg, corner_arc_enabled, turn_approach_cm}
   ```
-  - 提供便捷构造宏：`ROUTE_FORK_LEFT/RIGHT`、`ROUTE_ARC_LEFT/RIGHT`、`ROUTE_PIVOT_LEFT/RIGHT`、`ROUTE_STRAIGHT`、`ROUTE_STOP`。
+  - 便捷构造宏（`include/route.h`）：`ROUTE_FORK_LEFT/RIGHT`、`ROUTE_ARC_LEFT/RIGHT`、`ROUTE_PIVOT_LEFT/RIGHT`、`ROUTE_STRAIGHT`、`ROUTE_STOP`、`ROUTE_CUSTOM_TURN`、`ROUTE_HEXAGON`。
   - **低角度缓弯不建项**：直接将缓弯与斜向行驶的弧长并入本段 `segment_length_cm`，由外环二次项 PD + 500 Hz LADRC/PID 内环连续高速巡线自然通过。
   - **分叉选边高速巡线（`FORK_LEFT` / `FORK_RIGHT`）**：到达段距门禁后自动启用 `gray_select_fork_position()`（双区域 Y 型分叉选最左/最右分支，单区域 `>=3` 路合流加宽带取最左/最右 2 路质心），不触发 `ROUTE_BRAKING` 急停、不做陀螺仪定点转向，越过 `FORK_PASS_MIN_CM`（4 cm）并连续 3 帧回到干净窄线即切换下一段。
   - **取消段内全局直线航点绑定**：删除 `waypoint_x_cm/y_cm` 全局直线链与 `pose_cross_cm`/`pose_seg_heading_rad` 强绑；段内巡航与弯前减速包络统一按编码器 **1D 弧长里程**执行，干扰保持用 **20 ms 历史陀螺航向**；大角度急弯（`LEFT`/`RIGHT`/`CUSTOM_TURN`/`HEXAGON`）保留**局部 INS 相对位姿**，在节点确认瞬间从当前斜向到达航向动态锚定圆弧/枢轴。
@@ -209,8 +213,8 @@
 
 | 位置 | 常量/字段 | 漏改后果 |
 |---|---|---|
-| `motion_config.h` | `PRESET_ROUTE_ENABLED` | 为 0 时走纯巡线；填入新表后置 1 启用路径规划 |
-| `motion_config.h` | `ROUTE_START_X_CM/Y_CM/HEADING_RAD` | 通用起点位姿（默认 `(0,0,0)`），按新地图坐标系设置 |
+| `motion_config.h` | `PRESET_ROUTE_ENABLED` / `ROUTE_TRACK_SIDE` / `ROUTE_GRID_MODE` / `ROUTE_SCHEME_SELECT` | 默认 `PRESET_ROUTE_ENABLED=1`、`ROUTE_TRACK_SIDE=0(A)`、`ROUTE_GRID_MODE=138`（方案 1）；设 `PRESET_ROUTE_ENABLED=0` 切回纯巡线 |
+| `motion_config.h` | `ROUTE_START_X_CM/Y_CM/HEADING_RAD` | 按 `ROUTE_SCHEME_SELECT` 自动切赛道 A `(51.8128, 158.2066, -π/2)` / 赛道 B `(51.8128, 121.7934, +π/2)`，支持 `-D` 覆盖 |
 | 同上 | `HEXAGON_ARC_RADIUS_CM`、`HEXAGON_ARC_APPROACH_CM` | 环岛圆弧半径/入环接近距与新赛道不符 |
 | 同上 | `CORNER_ARC_RADIUS_CM` | 所有开启圆弧的弯共用同一滚动半径 |
 | 同上 | `ROUTE_MAX_STEPS` | 超限直接判表非法 |
@@ -233,26 +237,26 @@
 ## 14. 验证入口
 
 ```sh
-sh test/run_host_tests.sh             # 主机回归（ASan/UBSan，两极性 + 多模式，现已全绿通过）
+sh test/run_host_tests.sh             # 主机回归（ASan/UBSan，两极性 + 多模式 + 决赛 6 方案镜像检验，全绿通过）
+sh test/run_finals_routes_tests.sh    # 2026 决赛 6 方案表合法性、A/B 严格镜像、72° bend_gate 与 ±180° 枢轴回归
 sh test/run_speed_profiles_tests.sh   # 三档速度配置与物理抓地限速回归（SPEED_PROFILE=1/2/3 × ESC=0/1）
 sh test/run_deepseek_issues_tests.sh  # DeepSeek #1-#14 专项回归（pure_route=0 / preset_route=1 × invert=0/1）
-pio run                               # 默认构建：PRESET_ROUTE_ENABLED=0, SPEED_PROFILE=1 (STABLE), STEER_INNER_MODE=1 (LADRC)
-PLATFORMIO_BUILD_FLAGS="-DSPEED_PROFILE=2" pio run  # 快速版 (FAST)
-PLATFORMIO_BUILD_FLAGS="-DSPEED_PROFILE=3" pio run  # 极速版 (EXTREME)
-PLATFORMIO_BUILD_FLAGS="-DPRESET_ROUTE_ENABLED=1" pio run
+pio run                               # 默认构建：PRESET_ROUTE_ENABLED=1, 赛道A·九宫格138 (SCHEME=1)
+PLATFORMIO_BUILD_FLAGS="-DROUTE_TRACK_SIDE=1 -DROUTE_GRID_MODE=248" pio run  # 赛道B·九宫格248 (SCHEME=6)
+PLATFORMIO_BUILD_FLAGS="-DPRESET_ROUTE_ENABLED=0" pio run                    # 纯高速巡线模式
 PLATFORMIO_BUILD_FLAGS="-DSTEER_INNER_MODE=2" pio run
 git diff --check                      # 空白检查
 ```
 
-- **主机聚合套件与交叉编译已全绿通过（2026-12-02）**：`sh test/run_host_tests.sh` 依次全部 PASS：
-  1. `run_gray_16ch_tests.sh`（16 路 5-GPIO 多路复用驱动 HAL 模拟 + 16 路归一化权重/滤波/分叉/曲率前馈/锐角线索/闭环巡线与圆弧路径测试，`REVERSE=0/1`、`invert=0/1`、`seam=0/1`、`route=0/1`）及 `run_deepseek_issues_tests.sh`（覆盖 45° 无分叉纯弯、纯巡线锐角失线恢复、边缘非线性曲率、`segment_length<=70` 不截断、按角度圆弧腿长检验、制动超限重锚/降级枢轴、非 90° 单调 `arc_progress_rad`、平滑枢轴收敛、`HEXAGON` 统一缩放、500 Hz 零滞后阻尼、灰度总线故障保护、`STOP` 单圈停机）；
+- **主机聚合套件与交叉编译已全绿通过（2026-12-05）**：`sh test/run_host_tests.sh` 依次全部 PASS：
+  1. `run_gray_16ch_tests.sh`（16 路 GPIO & ADC 多路复用驱动 HAL 模拟 + 16 路归一化权重/滤波/分叉/曲率前馈/锐角线索/闭环巡线与圆弧路径测试，`REVERSE=0/1`、`invert=0/1`、`seam=0/1`、`route=0/1`）、`run_finals_routes_tests.sh`（2026 决赛 7 套方案表校验、Track A/B 38 行严格镜像、`±72°` `bend_gate`、`±180°` 未折叠枢轴）及 `run_deepseek_issues_tests.sh`（覆盖 45° 无分叉纯弯、纯巡线锐角失线恢复、边缘非线性曲率、`segment_length<=70` 不截断、按角度圆弧腿长检验、制动超限重锚/降级枢轴、非 90° 单调 `arc_progress_rad`、平滑枢轴收敛、`HEXAGON` 统一缩放、500 Hz 零滞后阻尼、灰度总线故障保护、`STOP` 单圈停机）；
   2. `run_steer_control_tests.sh`（500 Hz 一阶 LADRC vs 高速 PID 抗 1 ms 减速带与持续打滑、二次项非线性 PD 无积分饱和、`0x00`/`0xFF`/`0x66`/`0x55` 20 ms 历史航向保持、`±2000 °/s` 高角速度不误降级）、`run_speed_profiles_tests.sh`（`SPEED_PROFILE=1/2/3 × ESC_ENABLED=0/1` 摩擦圆限速、牵引加速限幅与锐角折弯渐进收紧搜线）与 `run_lite_tests.sh`；
   3. `run_timing_guard_tests.sh`、`run_control_schedule_tests.sh`、`run_status_led_tests.sh`、`run_imu_sample_stability_tests.sh`；
   4. 通用导航/运动套件：`run_corner_arc_tests.sh`、`run_pre_turn_decel_smoothness_tests.sh`、`run_straight_gray_steer_tests.sh`、`run_encoder_heading_scale_tests.sh`、`run_pose_turn_distance_tests.sh`、`run_pose_node_authorization_tests.sh`、`run_route_capacity_tests.sh`、`run_smooth_center_branch_tests.sh`；
   5. 通用 INS 环岛 `test_hexagon.c`（`invert=0/1 × imu=0/1`）；
   6. 启动/MPU6050/TiltGuard/IMU 降级矩阵（`test_configured_start.c`、`test_start_pose_realign.c`、`test_mpu6050.c`、`test_heading_scale.c`、`test_tilt_guard.c`、`test_imu_heading.c`）；
   7. 两极性与多模式全矩阵（`test_logic.c`、`test_encoder_hal.c`、`test_motor_hal.c`、`test_line_only.c`、`test_open_loop.c`、`test_loss_stop.c`、`test_floor_seam.c`）。
-- 交叉构建全部 `[SUCCESS]`：默认 `pio run`（`GRAY_BUS_MODE=0` 16 路 GPIO、`PRESET_ROUTE_ENABLED=0, SPEED_PROFILE=1, STEER_INNER_MODE=1`）RAM `7440 B / 36.3%`、Flash `33408 B / 51.0%`；`-DPRESET_ROUTE_ENABLED=1` 为 RAM `7336 B / 35.8%`、Flash `50576 B / 77.2%`；`-DGRAY_BUS_MODE=1` 为 RAM `7440 B / 36.3%`、Flash `33496 B / 51.1%`；`-DGRAY_BUS_MODE=2` 为 RAM `7740 B / 37.8%`、Flash `34272 B / 52.3%`；`arm-none-eabi-nm` 已核对 `SysTick_Handler (0x080079e0 T)` 与 `HardFault_Handler (0x080079f2 T)` 独立于 `Default_Handler (0x08008218 T)`。
+- 交叉构建全部 `[SUCCESS]`：默认 `pio run`（`GRAY_BUS_MODE=3` 16 路 ADC、`PRESET_ROUTE_ENABLED=1, ROUTE_TRACK_SIDE=0, ROUTE_GRID_MODE=138, STEER_INNER_MODE=1`）RAM `7456 B / 36.4%`、Flash `54236 B / 82.8%`；Track B（`-DROUTE_TRACK_SIDE=1 -DROUTE_GRID_MODE=248`）RAM `7456 B / 36.4%`、Flash `54236 B / 82.8%`；纯巡线（`-DPRESET_ROUTE_ENABLED=0`）RAM `7560 B / 36.9%`、Flash `35872 B / 54.7%`；`arm-none-eabi-nm` 已核对 `SysTick_Handler (0x0800c8c8 T)` 与 `HardFault_Handler (0x0800c8da T)` 独立于 `Default_Handler (0x0800cfb4 T)`。
 - 仅 `ROUTE_NEW_ALGO_TESTS=1`（`run_turn_speed_unlock_tests.sh`）、`ROUTE_GENERATOR_CHECK=1`、`ROUTE_OLD_ENCODER_TESTS=1`、`test/run_pending_rewrite_tests.sh` 等未随 `run_host_tests.sh` 默认触发。
 - 仿真器（工作区外 `/Users/zhendong/Documents/stm32car_simulator`）**不在本仓库**：
   同名常量需手工同步；`ROUTE_GATE_LOOKAHEAD_CM` 等与固件 1:1 的差异要单独记录。

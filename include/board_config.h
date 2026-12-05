@@ -141,21 +141,42 @@
 #define IMU_I2C_SCL_PIN GPIO_PIN_8
 #define IMU_I2C_SDA_PIN GPIO_PIN_9
 
-/* 负压无刷风扇电调（1103 8500KV + 微型无刷电调）：使用尚未占用的 PB11 (TIM2_CH4) 输出 PWM。
+/* 负压无刷风扇电调（1103 8500KV + AM32 32位 3-6S 带 BEC 无刷电调）：
+ * 使用 PB11 (TIM2_CH4) 输出标准 PWM 信号。
+ * 接线（三线杜邦信号线）：
+ * - 黄线（S 信号）：接 PB11（建议外接 10 kΩ 下拉电阻到 GND，防止复位期间悬空误触发）；
+ * - 棕线（GND）：必须接 STM32 GND 共地；
+ * - 红线（板载 BEC +5V）：不接（退针并热缩管/胶带绝缘），因 STM32 有独立电源，禁止并联反灌。
  * 启用开关 ESC_ENABLED 在 include/motion_config.h 中配置（默认 0 关闭动态油门；
- * 无论 0/1，上电均持续输出 1000 us 零油门脉宽防止已接电调无信号报警）。
+ * 无论 0/1，上电均持续输出 ESC_IDLE_US 零油门脉宽防止已接电调无信号报警）。
  * 启用 PB11 须配置 __HAL_AFIO_REMAP_TIM2_PARTIAL_2()（将 TIM2_CH3/CH4 映射到 PB10/PB11；
- * 仅启用 CH4 复用输出，PB10 仍为普通 GPIO_MODE_INPUT 按键输入，不冲突且无需动 JTAG/SWD）。
- * 硬件 PB11 建议外接 10 kΩ 下拉电阻到 GND，上电复位期间保持低电平防止电调误解锁。 */
+ * 仅启用 CH4 复用输出，PB10 仍为普通 GPIO_MODE_INPUT 按键输入，不冲突且无需动 JTAG/SWD）。 */
 #define ESC_PWM_TIMER TIM2
 #define ESC_PWM_PORT GPIOB
 #define ESC_PWM_PIN GPIO_PIN_11
 #define ESC_PWM_CHANNEL TIM_CHANNEL_4
-/* 50 Hz 兼容全部传统电调；若所用微电调支持 400 Hz PWM，可改为 400U 获得 8x 动态负压响应。 */
+/* AM32 支持 50~400 Hz 标准 PWM；默认 400 Hz（周期 2500 us）获得 8x 动态负压响应，
+ * 可用 -DESC_PWM_HZ=50U 回退至 50 Hz。 */
 #ifndef ESC_PWM_HZ
-#define ESC_PWM_HZ 50U
+#define ESC_PWM_HZ 400U
+#endif
+/* AM32 双向/3D 模式开关：
+ * 1（默认）：双向/3D 出厂模式，1500 us 中位停转/解锁，油门 [0.0, 1.0] 映射至 [1500, 2000] us 正转；
+ * 0：单向模式，1000 us 停转/解锁，油门 [0.0, 1.0] 映射至 [1000, 2000] us。
+ * 若电调已通过 AM32 调参工具关闭双向模式，请用 -DESC_BIDIRECTIONAL=0 或改为 0。 */
+#ifndef ESC_BIDIRECTIONAL
+#define ESC_BIDIRECTIONAL 1
+#endif
+#if ESC_BIDIRECTIONAL != 0 && ESC_BIDIRECTIONAL != 1
+#error "ESC_BIDIRECTIONAL must be 0 or 1"
 #endif
 #define ESC_MIN_US 1000U
+#define ESC_NEUTRAL_US 1500U
 #define ESC_MAX_US 2000U
+#if ESC_BIDIRECTIONAL
+#define ESC_IDLE_US ESC_NEUTRAL_US
+#else
+#define ESC_IDLE_US ESC_MIN_US
+#endif
 
 #endif

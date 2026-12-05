@@ -6,6 +6,36 @@
 
 ---
 
+## 2026-12-05
+
+### 适配 AM32 3-6S 带 BEC 无刷电调信号配置（400 Hz PWM + 双向中位 1500 µs 解锁，BEC 红线不接）
+- **固件与文档改动**：
+  - [`include/board_config.h`](include/board_config.h)：`ESC_PWM_HZ` 默认由 `50U` 升至 `400U`（`PB11 / TIM2_CH4`，仍可用 `-DESC_PWM_HZ=50U` 回退）；新增 `ESC_BIDIRECTIONAL`（默认 `1`），默认 `ESC_IDLE_US = ESC_NEUTRAL_US = 1500U`（AM32 双向/3D 出厂中位停转/解锁，正转 `[1500, 2000] µs`；可用 `-DESC_BIDIRECTIONAL=0` 切回单向 `1000~2000 µs`）；明确三线信号线接线（黄线→`PB11`、棕线→`GND` 共地、红线板载 BEC `+5 V` 退针绝缘不接）。
+  - [`include/esc.h`](include/esc.h) / [`src/esc.c`](src/esc.c)：抽取纯软件可测函数 `esc_throttle_to_pulse_us(throttle, idle_us, max_us)`，上电 `esc_init()` 与急停 `esc_stop()` 统一写入 `ESC_IDLE_US`（`1500 µs`），保持 `ESC_ENABLED = 0`（[`include/motion_config.h`](include/motion_config.h)）。
+  - [`test/test_lite_refactor.c`](test/test_lite_refactor.c)：新增 AM32 双向（`1500~2000 µs`）与单向（`1000~2000 µs`）脉宽映射及越界/`NaN` 保护单测；同步更新 [`README.md`](README.md) 与 [`AGENTS.md`](AGENTS.md)。
+- **验证**：
+  - **主机回归**：`sh test/run_host_tests.sh` 端到端全绿 PASS（退出码 `0`）。
+  - **ARM 交叉编译**：`pio run`（默认 `ESC_ENABLED=0`）、`-DESC_ENABLED=1`、`-DESC_ENABLED=1 -DESC_BIDIRECTIONAL=0` 均成功构建（默认配置 RAM `7456 B / 36.4%`，Flash `53436 B / 81.5%`）。
+  - **硬件状态**：未烧录、未复位、未驱动真实电机/电调。
+
+### 接入 2026 决赛正式赛道（A/B 上下对称双赛道 × 138/349/248 九宫格 6 套预设路径）与 1:1 仿真器对齐
+- **固件改动**：
+  1. **二轴路径编译期选择与起点位姿（[`include/motion_config.h`](include/motion_config.h)、[`include/route.h`](include/route.h)）**：
+     - `PRESET_ROUTE_ENABLED` 默认置 `1`（仍支持 `-DPRESET_ROUTE_ENABLED=0` 切回纯高速巡线）；新增 `ROUTE_TRACK_SIDE`（`ROUTE_TRACK_A=0` / `ROUTE_TRACK_B=1`）与 `ROUTE_GRID_MODE`（`138` / `349` / `248`），自动映射至 `ROUTE_SCHEME_SELECT`（`1..3` 赛道 A，`4..6` 赛道 B，`0` 纯巡线占位），并自动切换赛道 A `(51.8128, 158.2066, -π/2)` / 赛道 B `(51.8128, 121.7934, +π/2)` 起点位姿与 `ROUTE_REPEAT_ACTION`。
+     - [`include/route.h`](include/route.h) 补齐 `ROUTE_CUSTOM_TURN` 与 `ROUTE_HEXAGON` 构造宏，与仿真器 `route_parser.ts` 保持一致。
+  2. **6 套正式决赛预设路径表（[`src/route_table.c`](src/route_table.c)）**：
+     - 完整覆盖 `840 × 280 cm` 决赛场地：起点 `50/15/30 cm` 45° 倒角 + `60×60` U 型阶梯 + `50 cm` 60° 等边三角形三处 `120°` 锐角枢轴 + `45°` 旋转 `3×3` 菱形九宫格（`138 / 349 / 248`，单处直穿交叉合并，格内 90° 走 `ap=11.5 cm` 紧凑切点枢轴）+ 中段 `30/80/87.4/140 cm` 阶梯 + 右侧 8 字双复合多边形直穿 S 路径（`72°/72°/+6°交叉/60°/60°/30°` + `L4` 处 `±180°` 发卡枢轴）+ `720.29 cm` 底边直道 `10 cm` 终点 T 杠 `STOP`；赛道 B 方案 `4..6` 与赛道 A 方案 `1..3` 严格左右镜像。
+  3. **两处通用转弯算法增强（1:1 同步至仿真器）**：
+     - [`src/route.c`](src/route.c)：`bend_gate` 上限由 `60°` 放宽至 `90°`，确保 8 字五边形 `72°` 纯折角无岔路时可靠触发。
+     - [`src/line_follow.c`](src/line_follow.c)：紧凑切点枢轴航向误差改用未折叠 `target_heading - heading_rad`（不经 `fast_wrap_rad`），修复 `±180°` 发卡弯在 `±π` 处反号触发 `ROUTE_FAILURE_WRONG_WAY` 的边界缺陷。
+  4. **主机回归测试**：新增 [`test/test_finals_routes.c`](test/test_finals_routes.c) 与 [`test/run_finals_routes_tests.sh`](test/run_finals_routes_tests.sh)（校验 7 组方案合法性、A/B 38 行严格镜像、`72°` `bend_gate` 与 `±180°` 未折叠枢轴）并接入 [`test/run_host_tests.sh`](test/run_host_tests.sh)；同步修复 [`test/test_imu_sample_stability.c`](test/test_imu_sample_stability.c) 历史旧 `RouteStep` 字段顺序及 [`test/run_deepseek_issues_tests.sh`](test/run_deepseek_issues_tests.sh) 起点航向覆盖。
+- **验证**：
+  - **主机回归**：`sh test/run_host_tests.sh` 端到端全绿 PASS（退出码 `0`）。
+  - **ARM 交叉编译**：默认 `pio run`（`PRESET_ROUTE_ENABLED=1`, 赛道 A `138`）RAM `7456 B (36.4%)` / Flash `54236 B (82.8%)`，`arm-none-eabi-nm` 核对 `SysTick_Handler (0x0800c8c8 T)` 与 `HardFault_Handler (0x0800c8da T)` 独立于 `Default_Handler (0x0800cfb4 T)`；赛道 B `248`（`-DROUTE_TRACK_SIDE=1 -DROUTE_GRID_MODE=248`）RAM `7456 B (36.4%)` / Flash `54236 B (82.8%)`；纯巡线（`-DPRESET_ROUTE_ENABLED=0`）RAM `7560 B (36.9%)` / Flash `35872 B (54.7%)`。
+  - **硬件状态**：未烧录、未复位、未驱动真实电机。
+
+---
+
 ## 2026-12-02
 
 ### 升级 16 路 5-GPIO 多路复用数字灰度（方式二），同步新底盘尺寸（12 cm 宽 / 17 cm 前伸 / 12 cm 轮距）与仿真器
