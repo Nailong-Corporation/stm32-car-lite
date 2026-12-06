@@ -1,4 +1,5 @@
 #include "steer_control.h"
+#include "fast_math.h"
 #include "motion_config.h"
 #include <math.h>
 #include <string.h>

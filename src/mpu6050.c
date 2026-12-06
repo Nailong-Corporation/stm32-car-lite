@@ -362,6 +362,28 @@ static bool mpu6050_init_once(Mpu6050 *imu)
     if(!recover_bus(imu)) return false;
     imu->init_failure_stage = 1;
     if (HAL_I2C_Init(&imu->i2c) != HAL_OK) return false;
+#if !defined(HOST_UNIT_TEST) && defined(STM32F1)
+    {
+        static DMA_HandleTypeDef s_i2c_rx_dma;
+        __HAL_RCC_DMA1_CLK_ENABLE();
+        s_i2c_rx_dma.Instance = DMA1_Channel7;
+        s_i2c_rx_dma.Init.Direction = DMA_PERIPH_TO_MEMORY;
+        s_i2c_rx_dma.Init.PeriphInc = DMA_PINC_DISABLE;
+        s_i2c_rx_dma.Init.MemInc = DMA_MINC_ENABLE;
+        s_i2c_rx_dma.Init.PeriphDataAlignment = DMA_PDATAALIGN_BYTE;
+        s_i2c_rx_dma.Init.MemDataAlignment = DMA_MDATAALIGN_BYTE;
+        s_i2c_rx_dma.Init.Mode = DMA_NORMAL;
+        s_i2c_rx_dma.Init.Priority = DMA_PRIORITY_HIGH;
+        if (HAL_DMA_Init(&s_i2c_rx_dma) != HAL_OK) return false;
+        __HAL_LINKDMA(&imu->i2c, hdmarx, s_i2c_rx_dma);
+        HAL_NVIC_SetPriority(I2C1_EV_IRQn, 1U, 0U);
+        HAL_NVIC_EnableIRQ(I2C1_EV_IRQn);
+        HAL_NVIC_SetPriority(I2C1_ER_IRQn, 1U, 0U);
+        HAL_NVIC_EnableIRQ(I2C1_ER_IRQn);
+        HAL_NVIC_SetPriority(DMA1_Channel7_IRQn, 1U, 0U);
+        HAL_NVIC_EnableIRQ(DMA1_Channel7_IRQn);
+    }
+#endif
 
     imu->init_failure_stage = 2;
     /* WHO_AM_I stays 0x68 regardless of AD0. Try both possible bus addresses. */
@@ -493,28 +515,8 @@ bool mpu6050_init(Mpu6050 *imu)
 #endif
 }
 
-Mpu6050Sample mpu6050_update_sample(Mpu6050 *imu, float dt, float *heading_rad)
+static Mpu6050Sample process_burst(Mpu6050 *imu, const uint8_t *burst, float dt, float *heading_rad)
 {
-#if !MPU6050_ENABLED
-    (void)imu;
-    (void)dt;
-    (void)heading_rad;
-    return MPU6050_SAMPLE_FAULT_DATA;
-#else
-    if (imu == NULL || heading_rad == NULL) return MPU6050_SAMPLE_FAULT_DATA;
-    imu->accel_valid = false;
-    if (!imu->ready || !isfinite(dt) || dt <= 0.0f ||
-        dt > (float)CONTROL_MAX_INTERVAL_MS / 1000.0f) {
-        imu->gyro_z_rate_rad_s = 0.0f;
-        return record_sample(imu, MPU6050_SAMPLE_FAULT_DATA);
-    }
-    /* 从这一行起，任何非 OK 结果都让调用者继续持有上一帧航向；OK 在末尾覆盖。 */
-    *heading_rad = imu->heading_rad;
-    /* 单次事务：INT_STATUS + 14 字节载荷（加速度/温度/陀螺），地址自动递增。
-     * 每周期最多一次阻塞读，最坏 1×MPU6050_I2C_TIMEOUT_MS。 */
-    uint8_t burst[MPU_RUNTIME_BURST_LEN];
-    if (!runtime_read(imu, MPU_REG_INT_STATUS, burst, sizeof(burst)))
-        return record_sample(imu, MPU6050_SAMPLE_FAULT_I2C);
     /* 1 kHz sensor samples vs control loop: DATA_RDY may not be set yet.
      * 这不是失效：保持上一帧航向与角速度，等下一个控制周期再取新样本。 */
     if (!(burst[0] & 0x01U)) {
@@ -542,9 +544,11 @@ Mpu6050Sample mpu6050_update_sample(Mpu6050 *imu, float dt, float *heading_rad)
         imu->gyro_z_rate_rad_s = 0.0f;
         return record_sample(imu, MPU6050_SAMPLE_FAULT_DATA);
     }
-    float norm = sqrtf(accel[0] * accel[0] + accel[1] * accel[1] + accel[2] * accel[2]);
-    if (imu->accel_baseline_valid && norm >= MPU6050_PITCH_MIN_G &&
-        norm <= MPU6050_PITCH_MAX_G && imu->pitch_guard.pitch_deg <= BRAKING_IMU_TILT_LIMIT_DEG) {
+    float norm_sq = accel[0] * accel[0] + accel[1] * accel[1] + accel[2] * accel[2];
+    if (imu->accel_baseline_valid &&
+        norm_sq >= (MPU6050_PITCH_MIN_G * MPU6050_PITCH_MIN_G) &&
+        norm_sq <= (MPU6050_PITCH_MAX_G * MPU6050_PITCH_MAX_G) &&
+        imu->pitch_guard.pitch_deg <= BRAKING_IMU_TILT_LIMIT_DEG) {
         float fwd_g = (float)MPU6050_FWD_SIGN * accel[MPU6050_FWD_AXIS];
         imu->accel_x_cm_s2 = BRAKING_IMU_ACCEL_SIGN * (fwd_g - imu->accel_x_baseline_g) * 981.0f;
         imu->accel_valid = true;
@@ -567,8 +571,123 @@ Mpu6050Sample mpu6050_update_sample(Mpu6050 *imu, float dt, float *heading_rad)
     imu->heading_rad = next;
     *heading_rad = next;
     return record_sample(imu, MPU6050_SAMPLE_OK);
+}
+
+Mpu6050Sample mpu6050_update_sample(Mpu6050 *imu, float dt, float *heading_rad)
+{
+#if !MPU6050_ENABLED
+    (void)imu;
+    (void)dt;
+    (void)heading_rad;
+    return MPU6050_SAMPLE_FAULT_DATA;
+#else
+    if (imu == NULL || heading_rad == NULL) return MPU6050_SAMPLE_FAULT_DATA;
+    imu->accel_valid = false;
+    if (!imu->ready || !isfinite(dt) || dt <= 0.0f ||
+        dt > (float)CONTROL_MAX_INTERVAL_MS / 1000.0f) {
+        imu->gyro_z_rate_rad_s = 0.0f;
+        return record_sample(imu, MPU6050_SAMPLE_FAULT_DATA);
+    }
+    /* 从这一行起，任何非 OK 结果都让调用者继续持有上一帧航向；OK 在末尾覆盖。 */
+    *heading_rad = imu->heading_rad;
+    /* 单次事务：INT_STATUS + 14 字节载荷（加速度/温度/陀螺），地址自动递增。
+     * 每周期最多一次阻塞读，最坏 1×MPU6050_I2C_TIMEOUT_MS。 */
+    uint8_t burst[MPU_RUNTIME_BURST_LEN];
+    if (!runtime_read(imu, MPU_REG_INT_STATUS, burst, sizeof(burst)))
+        return record_sample(imu, MPU6050_SAMPLE_FAULT_I2C);
+    return process_burst(imu, burst, dt, heading_rad);
 #endif
 }
+
+#if !defined(HOST_UNIT_TEST) && defined(STM32F1)
+enum { MPU_DMA_IDLE = 0, MPU_DMA_BUSY = 1, MPU_DMA_DONE = 2, MPU_DMA_ERR = 3 };
+static Mpu6050 *s_dma_imu = NULL;
+static uint8_t s_dma_burst[MPU_RUNTIME_BURST_LEN];
+static volatile uint8_t s_dma_state = MPU_DMA_IDLE;
+
+void HAL_I2C_MemRxCpltCallback(I2C_HandleTypeDef *hi2c)
+{
+    if (s_dma_imu && hi2c == &s_dma_imu->i2c) s_dma_state = MPU_DMA_DONE;
+}
+
+void HAL_I2C_ErrorCallback(I2C_HandleTypeDef *hi2c)
+{
+    if (s_dma_imu && hi2c == &s_dma_imu->i2c) s_dma_state = MPU_DMA_ERR;
+}
+
+void mpu6050_i2c_ev_irq(void)
+{
+    if (s_dma_imu) HAL_I2C_EV_IRQHandler(&s_dma_imu->i2c);
+}
+
+void mpu6050_i2c_er_irq(void)
+{
+    if (s_dma_imu) HAL_I2C_ER_IRQHandler(&s_dma_imu->i2c);
+}
+
+void mpu6050_dma_rx_irq(void)
+{
+    if (s_dma_imu && s_dma_imu->i2c.hdmarx) HAL_DMA_IRQHandler(s_dma_imu->i2c.hdmarx);
+}
+
+void mpu6050_start_sample_async(Mpu6050 *imu)
+{
+#if MPU6050_ENABLED
+    if (!imu || !imu->ready) return;
+    s_dma_imu = imu;
+    s_dma_state = MPU_DMA_BUSY;
+    HAL_StatusTypeDef st = HAL_I2C_Mem_Read_DMA(
+        &imu->i2c, (uint16_t)(imu->address_7bit << 1U), MPU_REG_INT_STATUS,
+        I2C_MEMADD_SIZE_8BIT, s_dma_burst, sizeof(s_dma_burst));
+    if (st != HAL_OK) {
+        imu->last_i2c_status = (uint32_t)st;
+        imu->last_i2c_error = HAL_I2C_GetError(&imu->i2c);
+        s_dma_state = MPU_DMA_ERR;
+    }
+#else
+    (void)imu;
+#endif
+}
+
+Mpu6050Sample mpu6050_finish_sample_async(Mpu6050 *imu, float dt, float *heading_rad)
+{
+#if !MPU6050_ENABLED
+    (void)imu;
+    (void)dt;
+    (void)heading_rad;
+    return MPU6050_SAMPLE_FAULT_DATA;
+#else
+    if (imu == NULL || heading_rad == NULL) return MPU6050_SAMPLE_FAULT_DATA;
+    imu->accel_valid = false;
+    if (!imu->ready || !isfinite(dt) || dt <= 0.0f ||
+        dt > (float)CONTROL_MAX_INTERVAL_MS / 1000.0f) {
+        imu->gyro_z_rate_rad_s = 0.0f;
+        return record_sample(imu, MPU6050_SAMPLE_FAULT_DATA);
+    }
+    *heading_rad = imu->heading_rad;
+    uint32_t t0 = HAL_GetTick();
+    while (s_dma_state == MPU_DMA_BUSY) {
+        if ((uint32_t)(HAL_GetTick() - t0) >= MPU6050_I2C_TIMEOUT_MS) {
+            (void)HAL_I2C_Master_Abort_IT(&imu->i2c, (uint16_t)(imu->address_7bit << 1U));
+            s_dma_state = MPU_DMA_ERR;
+            break;
+        }
+    }
+    if (s_dma_state == MPU_DMA_DONE) {
+        s_dma_state = MPU_DMA_IDLE;
+        imu->last_i2c_status = HAL_OK;
+        imu->last_i2c_error = HAL_I2C_ERROR_NONE;
+        return process_burst(imu, s_dma_burst, dt, heading_rad);
+    }
+    s_dma_state = MPU_DMA_IDLE;
+    /* DMA 异常时退回既有有界重试逻辑，保证故障链语义不变。 */
+    uint8_t burst[MPU_RUNTIME_BURST_LEN];
+    if (!runtime_read(imu, MPU_REG_INT_STATUS, burst, sizeof(burst)))
+        return record_sample(imu, MPU6050_SAMPLE_FAULT_I2C);
+    return process_burst(imu, burst, dt, heading_rad);
+#endif
+}
+#endif
 
 bool mpu6050_update(Mpu6050 *imu, float dt, float *heading_rad)
 {

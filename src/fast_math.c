@@ -42,6 +42,13 @@ float fast_cosf(float x)
     return c;
 }
 
+#if defined(STM32F1)
+void fast_sincosf(float x, float *out_s, float *out_c)
+{
+    sin_cos_core(x, out_s, out_c);
+}
+#endif
+
 static float atan_unit(float z)
 {
     float z2 = z * z;
@@ -60,11 +67,11 @@ float fast_atan2f(float y, float x)
     return y < 0.0f ? -a : a;
 }
 
-float fast_sqrtf(float x)
+#if defined(STM32F1)
+float fast_inv_sqrtf(float x)
 {
-    if (!isfinite(x) || x < 0.0f) return NAN;
-    if (x == 0.0f) return 0.0f;
-    /* 平方根倒数初值 + 3 轮牛顿迭代乘法（无浮点除法）：全 float32 精度（<= 1 ULP）。 */
+    if (!isfinite(x) || x <= 0.0f) return NAN;
+    /* 平方根倒数初值 + 3 轮牛顿迭代乘法（无浮点除法）：全 float32 精度。 */
     float half = 0.5f * x;
     uint32_t bits;
     memcpy(&bits, &x, sizeof(bits));
@@ -74,5 +81,18 @@ float fast_sqrtf(float x)
     y = y * (1.5f - half * y * y);
     y = y * (1.5f - half * y * y);
     y = y * (1.5f - half * y * y);
-    return x * y;
+    return y;
 }
+
+float fast_sqrtf(float x)
+{
+    if (!isfinite(x) || x < 0.0f) return NAN;
+    if (x == 0.0f) return 0.0f;
+    return x * fast_inv_sqrtf(x);
+}
+#else
+float fast_sqrtf(float x)
+{
+    return sqrtf(x);
+}
+#endif

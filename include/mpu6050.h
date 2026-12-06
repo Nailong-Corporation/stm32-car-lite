@@ -47,5 +47,13 @@ bool mpu6050_init(Mpu6050 *imu);
 Mpu6050Sample mpu6050_update_sample(Mpu6050 *imu, float dt, float *heading_rad);
 /* Compatibility wrapper: true only for a fresh sample (MPU6050_SAMPLE_OK). */
 bool mpu6050_update(Mpu6050 *imu, float dt, float *heading_rad);
+#if !defined(HOST_UNIT_TEST) && defined(STM32F1)
+/* 非阻塞 DMA 预启动与完成处理：与 16 路灰度 ADC 采样并行执行以隐藏 I2C 总线等待时间。 */
+void mpu6050_start_sample_async(Mpu6050 *imu);
+Mpu6050Sample mpu6050_finish_sample_async(Mpu6050 *imu, float dt, float *heading_rad);
+void mpu6050_i2c_ev_irq(void);
+void mpu6050_i2c_er_irq(void);
+void mpu6050_dma_rx_irq(void);
+#endif
 
 #endif

@@ -6,11 +6,11 @@
 /* cos(MPU6050_PITCH_STOP_DEG = 40°) 的阈值常数，用于免除第二次 atan2f。 */
 #define PITCH_STOP_COS_THRESHOLD 0.7660444431f
 
-static float tilt_angle_deg_with_norm(const TiltGuard *g, float ax, float ay, float az, float norm)
+static float tilt_angle_deg_with_inv_norm(const TiltGuard *g, float ax, float ay, float az, float inv_norm)
 {
     if (g->baseline_valid) {
-        if (!isfinite(norm) || norm < 0.1f) return NAN;
-        float dot = (ax * g->base_x_g + ay * g->base_y_g + az * g->base_z_g) / norm;
+        if (!isfinite(inv_norm) || inv_norm > 10.0f) return NAN;
+        float dot = (ax * g->base_x_g + ay * g->base_y_g + az * g->base_z_g) * inv_norm;
         if (dot > 1.0f) dot = 1.0f;
         else if (dot < -1.0f) dot = -1.0f;
         /* 用项目已链接的 atan2f + sqrtf 替代 acosf，避免 newlib 引入额外数学库占用 Flash。 */
@@ -22,18 +22,20 @@ static float tilt_angle_deg_with_norm(const TiltGuard *g, float ax, float ay, fl
 
 static float tilt_angle_deg(const TiltGuard *g, float ax, float ay, float az)
 {
-    float norm = g->baseline_valid ? sqrtf(ax * ax + ay * ay + az * az) : 1.0f;
-    return tilt_angle_deg_with_norm(g, ax, ay, az, norm);
+    float inv_norm = g->baseline_valid ? fast_inv_sqrtf(ax * ax + ay * ay + az * az) : 1.0f;
+    return tilt_angle_deg_with_inv_norm(g, ax, ay, az, inv_norm);
 }
 
 bool tilt_guard_set_baseline(TiltGuard *g, float ax, float ay, float az)
 {
     if (!g || !isfinite(ax) || !isfinite(ay) || !isfinite(az)) return false;
-    float norm = sqrtf(ax * ax + ay * ay + az * az);
-    if (!isfinite(norm) || norm < MPU6050_PITCH_MIN_G || norm > MPU6050_PITCH_MAX_G) return false;
-    g->base_x_g = ax / norm;
-    g->base_y_g = ay / norm;
-    g->base_z_g = az / norm;
+    float mag_sq = ax * ax + ay * ay + az * az;
+    if (!isfinite(mag_sq) || mag_sq < (MPU6050_PITCH_MIN_G * MPU6050_PITCH_MIN_G) ||
+        mag_sq > (MPU6050_PITCH_MAX_G * MPU6050_PITCH_MAX_G)) return false;
+    float inv_norm = fast_inv_sqrtf(mag_sq);
+    g->base_x_g = ax * inv_norm;
+    g->base_y_g = ay * inv_norm;
+    g->base_z_g = az * inv_norm;
     g->baseline_valid = true;
     return true;
 }
@@ -44,14 +46,16 @@ bool tilt_guard_update(TiltGuard *g, float ax, float ay, float az, float dt)
     g->can_restart = false;
     if (!isfinite(ax) || !isfinite(ay) || !isfinite(az) ||
         !isfinite(dt) || dt <= 0.0f || dt > 0.015f) return false;
-    float magnitude = sqrtf(ax * ax + ay * ay + az * az);
-    if (!isfinite(magnitude)) return false;
+    float mag_sq = ax * ax + ay * ay + az * az;
+    if (!isfinite(mag_sq)) return false;
     /* Dynamic acceleration is not a reliable measure of gravity. Require a
      * near-1g interval; reject implausible frames without extending evidence. */
-    if (magnitude < MPU6050_PITCH_MIN_G || magnitude > MPU6050_PITCH_MAX_G) {
+    if (mag_sq < (MPU6050_PITCH_MIN_G * MPU6050_PITCH_MIN_G) ||
+        mag_sq > (MPU6050_PITCH_MAX_G * MPU6050_PITCH_MAX_G)) {
         g->above_threshold_s = 0.0f;
         return true;
     }
+    float inv_mag = fast_inv_sqrtf(mag_sq);
     if (!g->primed) {
         g->x_g = ax;
         g->y_g = ay;
@@ -67,11 +71,11 @@ bool tilt_guard_update(TiltGuard *g, float ax, float ay, float az, float dt)
     if (!isfinite(g->pitch_deg)) return false;
     bool current_ok;
     if (g->baseline_valid) {
-        if (magnitude < 0.1f) return false;
-        float dot = (ax * g->base_x_g + ay * g->base_y_g + az * g->base_z_g) / magnitude;
+        if (!isfinite(inv_mag) || inv_mag > 10.0f) return false;
+        float dot = (ax * g->base_x_g + ay * g->base_y_g + az * g->base_z_g) * inv_mag;
         current_ok = dot >= PITCH_STOP_COS_THRESHOLD;
     } else {
-        float current_pitch = tilt_angle_deg_with_norm(g, ax, ay, az, magnitude);
+        float current_pitch = tilt_angle_deg_with_inv_norm(g, ax, ay, az, inv_mag);
         if (!isfinite(current_pitch)) return false;
         current_ok = current_pitch <= MPU6050_PITCH_STOP_DEG;
     }

@@ -8,6 +8,21 @@ float fast_sinf(float x);
 float fast_cosf(float x);
 float fast_atan2f(float y, float x);
 float fast_sqrtf(float x);
+#if defined(STM32F1)
+float fast_inv_sqrtf(float x);
+void fast_sincosf(float x, float *out_s, float *out_c);
+#else
+static inline float fast_inv_sqrtf(float x)
+{
+    if (!isfinite(x) || x <= 0.0f) return NAN;
+    return 1.0f / sqrtf(x);
+}
+static inline void fast_sincosf(float x, float *out_s, float *out_c)
+{
+    *out_s = sinf(x);
+    *out_c = cosf(x);
+}
+#endif
 
 static inline float fast_wrap_rad(float a)
 {

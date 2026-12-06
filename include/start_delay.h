@@ -26,4 +26,29 @@ bool start_delay_update(StartDelay *sd, uint32_t now_ms);
 /* 返回当前剩余延时（ms）；未 armed 或已到期时返回 0。 */
 uint32_t start_delay_remaining_ms(const StartDelay *sd, uint32_t now_ms);
 
+/* g_control_request 编码：
+ * - 0：无请求
+ * - 1 (低 16 位)：发车请求；高 16 位可选携带非零 16 位批次号 token（1..65535），
+ *   用于无线连续重发场景下的跨状态去重；token == 0 保持传统单次 START 兼容。
+ * - 2：停车请求（STOP）。 */
+#define CONTROL_REQUEST_NONE  0U
+#define CONTROL_REQUEST_START 1U
+#define CONTROL_REQUEST_STOP  2U
+
+typedef struct {
+    bool has_token;
+    uint16_t last_token;
+} StartRequestFilter;
+
+void start_request_filter_init(StartRequestFilter *filter);
+
+/* 判定一次发车请求是否应当被受理：
+ * - 非发车请求返回 false；
+ * - 同一非零 token 重复到达直接无视，返回 false；
+ * - can_accept_start 为 false（已在倒计时/预增压/行驶中）时无视并返回 false，
+ *   且记录非零 token 以防小车中途停机后被同一批次剩余重传包误触发二次发车；
+ * - 仅在可接受发车且非重复批次时返回 true 并记录 token。 */
+bool start_request_filter_accept(StartRequestFilter *filter, uint32_t raw_request,
+                                 bool can_accept_start);
+
 #endif

@@ -99,11 +99,16 @@ GrayObservation gray_sensor_update(GraySensor *sensor, uint16_t raw_mask,
     sensor->next = (uint8_t)((sensor->next + 1U) % SENSOR_FILTER_SAMPLES);
     if (sensor->count < SENSOR_FILTER_SAMPLES) ++sensor->count;
     uint16_t filtered = 0U;
-    for (unsigned bit = 0; bit < GRAY_CHANNEL_COUNT; ++bit) {
-        unsigned votes = 0;
-        for (unsigned j = 0; j < sensor->count; ++j)
-            if (sensor->history[j] & (1U << bit)) ++votes;
-        if (votes > sensor->count / 2U) filtered |= (uint16_t)(1U << bit);
+    if (sensor->count == 3U) {
+        uint16_t a = sensor->history[0], b = sensor->history[1], c = sensor->history[2];
+        filtered = (uint16_t)(((a & b) | (b & c) | (a & c)) & GRAY_MASK_ALL);
+    } else {
+        for (unsigned bit = 0; bit < GRAY_CHANNEL_COUNT; ++bit) {
+            unsigned votes = 0;
+            for (unsigned j = 0; j < sensor->count; ++j)
+                if (sensor->history[j] & (1U << bit)) ++votes;
+            if (votes > sensor->count / 2U) filtered |= (uint16_t)(1U << bit);
+        }
     }
     uint16_t prefilter = filtered;
 #if FLOOR_SEAM_FILTER_ENABLED

@@ -217,6 +217,8 @@ int main(void)
     bool esc_precharge_armed = false;
     StartDelay start_delay;
     start_delay_init(&start_delay);
+    StartRequestFilter start_filter;
+    start_request_filter_init(&start_filter);
     g_diagnostics.gray_bus_mode = (uint8_t)GRAY_BUS_MODE;
     g_diagnostics.gray_channel_count = (uint8_t)GRAY_CHANNEL_COUNT;
     g_diagnostics.gray_adc_threshold = gray_driver_adc_threshold();
@@ -227,11 +229,16 @@ int main(void)
         bool pressed = button_press(now_ms);
         if (pressed) ++g_diagnostics.button_press_count;
         uint32_t request = g_control_request;
-        g_control_request = 0;
+        g_control_request = CONTROL_REQUEST_NONE;
         bool idle_or_stopped = follow.state == LINE_IDLE || follow.state == LINE_STOPPED;
-        if (pressed && request != 2U)
-            request = (idle_or_stopped && !start_delay.armed && !esc_precharge_armed) ? 1U : 2U;
-        if (request == 2U) {
+        bool can_accept_start = idle_or_stopped && !start_delay.armed &&
+                                !esc_precharge_armed && !start_pending;
+        bool from_button = false;
+        if (pressed && request != CONTROL_REQUEST_STOP) {
+            request = can_accept_start ? CONTROL_REQUEST_START : CONTROL_REQUEST_STOP;
+            from_button = true;
+        }
+        if (request == CONTROL_REQUEST_STOP) {
             line_follow_stop(&follow, LINE_STOP_REQUEST);
             motor_stop();
             esc_stop();
@@ -239,18 +246,16 @@ int main(void)
             start_delay_cancel(&start_delay);
             start_pending = false;
             esc_precharge_armed = false;
-        } else if (request == 1U) {
-            if (idle_or_stopped && !esc_precharge_armed) {
-                if (start_delay_arm(&start_delay, now_ms, START_DELAY_MS)) {
+        } else if (start_request_filter_accept(&start_filter, request, can_accept_start)) {
+            /* 无线发车（g_control_request）立即启动，仅物理按键保留 5 s 延时。 */
+            uint32_t delay_ms = from_button ? START_DELAY_MS : 0U;
+            if (start_delay_arm(&start_delay, now_ms, delay_ms)) {
 #if ESC_ENABLED
-                    if (ESC_PRECHARGE_TIME_S > 0.0f) esc_precharge_armed = true;
-                    else start_pending = true;
+                if (ESC_PRECHARGE_TIME_S > 0.0f) esc_precharge_armed = true;
+                else start_pending = true;
 #else
-                    start_pending = true;
-#endif
-                }
-            } else if (!idle_or_stopped) {
                 start_pending = true;
+#endif
             }
         }
 
@@ -278,6 +283,12 @@ int main(void)
                 }
             }
             bool start_this_cycle = start_pending;
+#if MPU6050_ENABLED
+            if (imu.ready && follow.heading_source == HEADING_IMU) {
+                mpu6050_start_sample_async(&imu);
+            }
+#endif
+            uint32_t t_gray_start = cycle_counter_ready ? DWT->CYCCNT : 0U;
             EncoderCounts counts = {0};
 #if ENCODER_CONTROL_ENABLED
             if (!encoder_read(&counts)) Error_Handler();
@@ -306,6 +317,7 @@ int main(void)
                 observation.raw_mask = raw_mask;
             }
             prev_gray_ok = gray_ok;
+            uint32_t t_imu_start = cycle_counter_ready ? DWT->CYCCNT : 0U;
             bool imu_valid = false;
             float imu_heading_rad = 0.0f;
             HeadingSample heading_sample = HEADING_SAMPLE_FAULT_DATA;
@@ -314,7 +326,7 @@ int main(void)
             imu_heading_rad = imu.heading_rad;
             if (imu.ready && follow.heading_source == HEADING_IMU) {
                 Mpu6050Sample imu_sample =
-                    mpu6050_update_sample(&imu, dt_s, &imu_heading_rad);
+                    mpu6050_finish_sample_async(&imu, dt_s, &imu_heading_rad);
                 heading_sample = heading_sample_from_imu(imu_sample);
                 imu_valid = imu_sample == MPU6050_SAMPLE_OK;
                 g_diagnostics.imu_sample_state = (uint8_t)imu_sample;
@@ -347,6 +359,7 @@ int main(void)
                 g_diagnostics.start_raw_mask = observation.raw_mask;
                 g_diagnostics.start_line_mask = observation.line_mask;
             }
+            uint32_t t_follow_start = cycle_counter_ready ? DWT->CYCCNT : 0U;
             line_follow_set_braking_accel(&follow,
 #if MPU6050_ENABLED && MPU6050_PITCH_STOP_ENABLED && BRAKING_IMU_ACCEL_SIGN_CONFIRMED
                 imu_valid && imu.accel_valid && follow.heading_source==HEADING_IMU,
@@ -370,7 +383,13 @@ int main(void)
                                heading_sample, imu_heading_rad);
             /* 接受 START 的这一轮会做一次路线/位姿初始化，耗时高于稳态；只清空
              * 耗时统计，不做“首周期豁免”，避免掩盖真正失控的周期。 */
-            if (start_this_cycle && follow.state == LINE_TRACKING) timing_guard_reset(&timing_guard);
+            if (start_this_cycle && follow.state == LINE_TRACKING) {
+                timing_guard_reset(&timing_guard);
+                g_diagnostics.phase_gray_peak_us = 0U;
+                g_diagnostics.phase_imu_peak_us = 0U;
+                g_diagnostics.phase_follow_peak_us = 0U;
+                g_diagnostics.phase_tail_peak_us = 0U;
+            }
             if (start_this_cycle) {
                 /* 请求帧快照：被拒 START 不产生 stop_snapshot，此处留下判据。 */
                 g_diagnostics.start_observation = follow.observation;
@@ -392,6 +411,7 @@ int main(void)
             }
 #endif
             start_pending = false; /* One-shot; failed start is never queued for later. */
+            uint32_t t_tail_start = cycle_counter_ready ? DWT->CYCCNT : 0U;
             motor_apply(follow.command);
 #if PRESET_ROUTE_ENABLED
             if (follow.stop_reason == LINE_STOP_ROUTE_COMPLETE) {
@@ -421,6 +441,21 @@ int main(void)
             uint32_t duration_us = cycle_counter_ready
                 ? cycle_microseconds(work_start_cycles)
                 : (uint32_t)(HAL_GetTick() - now_ms) * 1000U;
+            if (cycle_counter_ready) {
+                uint32_t c_per_us = BOARD_SYSCLK_HZ / 1000000U;
+                uint16_t g_us = (uint16_t)((t_imu_start - t_gray_start) / c_per_us);
+                uint16_t i_us = (uint16_t)((t_follow_start - t_imu_start) / c_per_us);
+                uint16_t f_us = (uint16_t)((t_tail_start - t_follow_start) / c_per_us);
+                uint16_t t_us = (uint16_t)((DWT->CYCCNT - t_tail_start) / c_per_us);
+                g_diagnostics.phase_gray_us = g_us;
+                g_diagnostics.phase_imu_us = i_us;
+                g_diagnostics.phase_follow_us = f_us;
+                g_diagnostics.phase_tail_us = t_us;
+                if (g_us > g_diagnostics.phase_gray_peak_us) g_diagnostics.phase_gray_peak_us = g_us;
+                if (i_us > g_diagnostics.phase_imu_peak_us) g_diagnostics.phase_imu_peak_us = i_us;
+                if (f_us > g_diagnostics.phase_follow_peak_us) g_diagnostics.phase_follow_peak_us = f_us;
+                if (t_us > g_diagnostics.phase_tail_peak_us) g_diagnostics.phase_tail_peak_us = t_us;
+            }
             if (timing_guard_update(&timing_guard, duration_us, driving)) {
                 line_follow_stop(&follow, LINE_STOP_FAULT);
                 motor_stop();

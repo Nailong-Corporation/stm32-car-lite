@@ -1,4 +1,5 @@
 #include "main.h"
+#include "mpu6050.h"
 #include "status_led.h"
 
 /**
@@ -26,3 +27,8 @@ void BusFault_Handler(void) { Error_Handler(); }
  * @brief 指令或处理器使用故障入口，转入统一异常处理以请求电机停车。
  */
 void UsageFault_Handler(void) { Error_Handler(); }
+#if MPU6050_ENABLED && defined(STM32F1)
+void I2C1_EV_IRQHandler(void) { mpu6050_i2c_ev_irq(); }
+void I2C1_ER_IRQHandler(void) { mpu6050_i2c_er_irq(); }
+void DMA1_Channel7_IRQHandler(void) { mpu6050_dma_rx_irq(); }
+#endif

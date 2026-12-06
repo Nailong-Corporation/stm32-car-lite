@@ -62,8 +62,10 @@ bool odometry_update_with_heading(Odometry *o, EncoderCounts counts, float dt,
         o->primed = true;
         if (use_imu) {
             o->heading_rad = imu_heading_rad;
-            o->sensor_x_cm = o->x_cm + GRAY_FORWARD_OFFSET_CM * cosf(o->heading_rad);
-            o->sensor_y_cm = o->y_cm + GRAY_FORWARD_OFFSET_CM * sinf(o->heading_rad);
+            float s_h, c_h;
+            fast_sincosf(o->heading_rad, &s_h, &c_h);
+            o->sensor_x_cm = o->x_cm + GRAY_FORWARD_OFFSET_CM * c_h;
+            o->sensor_y_cm = o->y_cm + GRAY_FORWARD_OFFSET_CM * s_h;
         }
         return true;
     }
@@ -83,20 +85,34 @@ bool odometry_update_with_heading(Odometry *o, EncoderCounts counts, float dt,
     float encoder_dh = (l - r) / o->calibration.track_cm * ODOMETRY_HEADING_SCALE;
     float dh = use_imu ? imu_heading_rad - o->heading_rad : encoder_dh;
     float half = dh * 0.5f;
-    float sinc = fabsf(half) < 0.00001f ? 1.0f : sinf(half) / half;
-    float mid = o->heading_rad + half;
+    float new_heading = use_imu ? imu_heading_rad : o->heading_rad + dh;
+    float sin_h, cos_h, sin_mid, cos_mid, sinc;
+    fast_sincosf(new_heading, &sin_h, &cos_h);
+    if (fabsf(half) < 0.05f) {
+        float half2 = half * half;
+        sinc = 1.0f - half2 * (1.0f / 6.0f);
+        float c_half = 1.0f - 0.5f * half2;
+        float s_half = half * sinc;
+        /* mid = new_heading - half */
+        cos_mid = cos_h * c_half + sin_h * s_half;
+        sin_mid = sin_h * c_half - cos_h * s_half;
+    } else {
+        sinc = sinf(half) / half;
+        fast_sincosf(o->heading_rad + half, &sin_mid, &cos_mid);
+    }
     o->left_distance_cm += l;
     o->right_distance_cm += r;
     o->distance_cm += ds; /* 有符号轴中点弧长，保留原有诊断/保护语义。 */
-    o->x_cm += ds * sinc * cosf(mid);
-    o->y_cm += ds * sinc * sinf(mid);
+    float ds_sinc = ds * sinc;
+    o->x_cm += ds_sinc * cos_mid;
+    o->y_cm += ds_sinc * sin_mid;
     /* 单周期恒曲率假设下，前置探头速度模长为 hypot(v, L*omega)。 */
     float s_lat = GRAY_FORWARD_OFFSET_CM * dh;
-    o->sensor_distance_cm += sqrtf(ds * ds + s_lat * s_lat);
+    o->sensor_distance_cm += (fabsf(s_lat) < 1e-6f) ? fabsf(ds) : sqrtf(ds * ds + s_lat * s_lat);
     /* Clockwise/right is positive, matching positive line error and wheel mixing. */
-    o->heading_rad = use_imu ? imu_heading_rad : o->heading_rad + dh;
-    o->sensor_x_cm = o->x_cm + GRAY_FORWARD_OFFSET_CM * cosf(o->heading_rad);
-    o->sensor_y_cm = o->y_cm + GRAY_FORWARD_OFFSET_CM * sinf(o->heading_rad);
+    o->heading_rad = new_heading;
+    o->sensor_x_cm = o->x_cm + GRAY_FORWARD_OFFSET_CM * cos_h;
+    o->sensor_y_cm = o->y_cm + GRAY_FORWARD_OFFSET_CM * sin_h;
     float alpha = dt / (SPEED_FILTER_TAU_S + dt);
     o->left_speed_cm_s += alpha * (l / dt - o->left_speed_cm_s);
     o->right_speed_cm_s += alpha * (r / dt - o->right_speed_cm_s);

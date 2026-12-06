@@ -11,12 +11,16 @@ static void gray_mux_select_channel(uint8_t ch)
     if (ch & 0x02U) set_mask |= GRAY_MUX_S1_PIN; else reset_mask |= GRAY_MUX_S1_PIN;
     if (ch & 0x04U) set_mask |= GRAY_MUX_S2_PIN; else reset_mask |= GRAY_MUX_S2_PIN;
     if (ch & 0x08U) set_mask |= GRAY_MUX_S3_PIN; else reset_mask |= GRAY_MUX_S3_PIN;
+#if !defined(HOST_UNIT_TEST) && defined(STM32F1)
+    GRAY_MUX_SEL_PORT->BSRR = ((uint32_t)reset_mask << 16U) | (uint32_t)set_mask;
+#else
     if (reset_mask != 0U) {
         HAL_GPIO_WritePin(GRAY_MUX_SEL_PORT, reset_mask, GPIO_PIN_RESET);
     }
     if (set_mask != 0U) {
         HAL_GPIO_WritePin(GRAY_MUX_SEL_PORT, set_mask, GPIO_PIN_SET);
     }
+#endif
 }
 
 static void gray_mux_settle_delay(void)
@@ -508,9 +512,9 @@ bool gray_driver_read(uint32_t now_ms, uint16_t *raw_mask)
     const uint16_t lo_th = (th > hyst) ? (uint16_t)(th - hyst) : 0U;
 
     uint16_t mask = 0U;
+    gray_mux_select_channel(0U);
+    gray_mux_settle_delay();
     for (uint8_t ch = 0U; ch < GRAY_CHANNEL_COUNT; ++ch) {
-        gray_mux_select_channel(ch);
-        gray_mux_settle_delay();
 #if defined(ADC_SR_EOC) && defined(ADC_CR2_SWSTART) && defined(ADC_CR2_ADON)
         GRAY_MUX_ADC_INSTANCE->SR = ~(uint32_t)ADC_SR_EOC;
         GRAY_MUX_ADC_INSTANCE->CR2 |= (ADC_CR2_SWSTART | ADC_CR2_ADON);
@@ -530,6 +534,19 @@ bool gray_driver_read(uint32_t now_ms, uint16_t *raw_mask)
         }
         uint16_t val = (uint16_t)(HAL_ADC_GetValue(&s_gray_adc) & 0x0FFFU);
 #endif
+        /* 流水线切换下一路：利用当前通道的迟滞二值化计算重叠下一路模拟建立时间。 */
+#if GRAY_MUX_SETTLE_US > 0U && defined(DWT) && defined(DWT_CTRL_CYCCNTENA_Msk)
+        uint32_t settle_start = 0U;
+#endif
+        bool has_next = (uint8_t)(ch + 1U) < GRAY_CHANNEL_COUNT;
+        if (has_next) {
+            gray_mux_select_channel((uint8_t)(ch + 1U));
+#if GRAY_MUX_SETTLE_US > 0U && defined(DWT) && defined(DWT_CTRL_CYCCNTENA_Msk)
+            if ((DWT->CTRL & DWT_CTRL_CYCCNTENA_Msk) != 0U) {
+                settle_start = DWT->CYCCNT;
+            }
+#endif
+        }
         uint8_t bit_idx = GRAY_CHANNEL_REVERSE
             ? (uint8_t)(GRAY_CHANNEL_COUNT - 1U - ch)
             : ch;
@@ -548,6 +565,22 @@ bool gray_driver_read(uint32_t now_ms, uint16_t *raw_mask)
 #endif
         if (bit_dark) {
             mask |= (uint16_t)(1U << bit_idx);
+        }
+        if (has_next) {
+#if GRAY_MUX_SETTLE_US > 0U && defined(DWT) && defined(DWT_CTRL_CYCCNTENA_Msk)
+            if ((DWT->CTRL & DWT_CTRL_CYCCNTENA_Msk) != 0U) {
+                uint32_t wait_cycles = (uint32_t)GRAY_MUX_SETTLE_US * (BOARD_SYSCLK_HZ / 1000000U);
+                while ((uint32_t)(DWT->CYCCNT - settle_start) < wait_cycles) {
+#if defined(__NOP)
+                    __NOP();
+#endif
+                }
+            } else {
+                gray_mux_settle_delay();
+            }
+#else
+            gray_mux_settle_delay();
+#endif
         }
     }
     s_adc_prev_mask = mask;

@@ -56,6 +56,34 @@ int main(void)
     assert(start_delay_update(&sd, 3000U));
     assert(!sd.armed);
 
-    puts("PASS: start_delay (5000 ms countdown, one-shot fire, cancel, zero-delay, wraparound)");
+    /* 5. 无线连续发车去重：同批次重发一律无视，行驶中/延时中无视，新批次可再次发车。 */
+    StartRequestFilter filter;
+    start_request_filter_init(&filter);
+    const uint32_t burst_a = (0x1234U << 16) | CONTROL_REQUEST_START;
+    const uint32_t burst_b = (0x1235U << 16) | CONTROL_REQUEST_START;
+
+    assert(!start_request_filter_accept(&filter, CONTROL_REQUEST_NONE, true));
+    assert(!start_request_filter_accept(&filter, CONTROL_REQUEST_STOP, true));
+
+    /* 首次收到批次 A：空闲态受理。 */
+    assert(start_request_filter_accept(&filter, burst_a, true));
+    /* 10 秒窗口内重复收到批次 A（无论在延时中、运行中还是中途停机回到空闲）：全部无视。 */
+    assert(!start_request_filter_accept(&filter, burst_a, false));
+    assert(!start_request_filter_accept(&filter, burst_a, true));
+
+    /* 行驶中收到新批次 B：无视且锁存批次 B，随后停机也不被剩余重传包误触发。 */
+    assert(!start_request_filter_accept(&filter, burst_b, false));
+    assert(!start_request_filter_accept(&filter, burst_b, true));
+
+    /* 再次发起全新批次 C：空闲态受理。 */
+    const uint32_t burst_c = (0x5678U << 16) | CONTROL_REQUEST_START;
+    assert(start_request_filter_accept(&filter, burst_c, true));
+
+    /* 传统无批次号 (token=0) 的纯 1U 请求保持兼容：空闲受理，运行中无视。 */
+    assert(start_request_filter_accept(&filter, CONTROL_REQUEST_START, true));
+    assert(!start_request_filter_accept(&filter, CONTROL_REQUEST_START, false));
+    assert(start_request_filter_accept(&filter, CONTROL_REQUEST_START, true));
+
+    puts("PASS: start_delay & start_request_filter");
     return 0;
 }

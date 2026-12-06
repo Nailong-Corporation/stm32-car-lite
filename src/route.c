@@ -11,7 +11,12 @@
  *   主模式局部 INS 滚动圆弧、紧凑切点枢轴、动态锚定 INS 圆弧环岛、全排横线保持与通用位姿段跟踪。 */
 
 static float fast_hypot(float x, float y) { return sqrtf(x * x + y * y); }
-static float fast_tanf(float x) { return sinf(x) / cosf(x); }
+static float fast_tanf(float x)
+{
+    float s, c;
+    fast_sincosf(x, &s, &c);
+    return s / c;
+}
 static unsigned popcount16(uint16_t mask)
 {
     unsigned count = 0U;
@@ -521,7 +526,8 @@ static void begin_action(RoutePlanner *p, float d, float h, uint32_t now)
                 float ay = have_confirm && isfinite(confirm_y) ? confirm_y : p->pose_axle_y_cm;
                 if (isfinite(ax) && isfinite(ay)) {
                     float wh0 = hbase + p->start_heading_rad;
-                    float ux = cosf(wh0), uy = sinf(wh0);
+                    float ux, uy;
+    fast_sincosf(wh0, &uy, &ux);
                     p->arc_anchor_x_cm = ax + corner_lead_cm * ux;
                     p->arc_anchor_y_cm = ay + corner_lead_cm * uy;
                     p->arc_anchor_valid = true;
@@ -813,10 +819,21 @@ static void corner_arc_update(RoutePlanner *p, float d, float h, float px, float
     float target = fabsf(route_turn_target_rad(p));
     const float R = CORNER_ARC_RADIUS_CM, track = WHEEL_TRACK_CM;
     float v = fminf(p->steps[p->index].turn_speed, WHEEL_TARGET_MAX_CM_S);
-    float tan_len = R * fast_tanf(0.5f * fminf(target, 2.6f));
     float h0 = p->arc_base_heading_rad;
     float wh0 = h0 + p->start_heading_rad;
-    float ux = cosf(wh0), uy = sinf(wh0);
+    static bool arc_sc_valid = false;
+    static float c_target = 0.0f, c_wh0 = 0.0f, c_dir = 0.0f;
+    static float tan_len = 0.0f, ux = 1.0f, uy = 0.0f, ox = 1.0f, oy = 0.0f;
+    if (!arc_sc_valid || target != c_target || wh0 != c_wh0 || dir != c_dir) {
+        tan_len = R * fast_tanf(0.5f * fminf(target, 2.6f));
+        fast_sincosf(wh0, &uy, &ux);
+        float out_w = wh0 + dir * target;
+        fast_sincosf(out_w, &oy, &ox);
+        c_target = target;
+        c_wh0 = wh0;
+        c_dir = dir;
+        arc_sc_valid = true;
+    }
     float nx = dir > 0.0f ? -uy : uy, ny = dir > 0.0f ? ux : -ux;
     bool use_2d = p->pose_valid && p->arc_anchor_valid;
     float Kx = 0.0f, Ky = 0.0f, Cx = 0.0f, Cy = 0.0f, Ex = 0.0f, Ey = 0.0f, proj;
@@ -850,7 +867,15 @@ static void corner_arc_update(RoutePlanner *p, float d, float h, float px, float
     if (use_2d) {
         float rx = px - Cx, ry = py - Cy;
         float alpha = atan2f(ry, rx);
-        float alpha_in = atan2f(Ey - Cy, Ex - Cx);
+        static bool arc_in_valid = false;
+        static float c_ex_cx = 0.0f, c_ey_cy = 0.0f, alpha_in = 0.0f;
+        float ex_cx = Ex - Cx, ey_cy = Ey - Cy;
+        if (!arc_in_valid || ex_cx != c_ex_cx || ey_cy != c_ey_cy) {
+            alpha_in = atan2f(ey_cy, ex_cx);
+            c_ex_cx = ex_cx;
+            c_ey_cy = ey_cy;
+            arc_in_valid = true;
+        }
         p->arc_radius_err_cm = fast_hypot(rx, ry) - R;
         float dphi = fast_wrap_rad(alpha - alpha_in) * dir;
         if (dphi < -0.5f && p->arc_progress_rad > 0.5f * target) dphi += 6.2831853f;
@@ -866,8 +891,6 @@ static void corner_arc_update(RoutePlanner *p, float d, float h, float px, float
             raw_prog = fminf(target, phi_geom + p->arc_entry_lead_rad);
         }
         p->arc_progress_rad = p->arc_active ? fmaxf(p->arc_progress_rad, raw_prog) : 0.0f;
-        float out_w = wh0 + dir * target;
-        float ox = cosf(out_w), oy = sinf(out_w);
         p->arc_along_cm = (px - Kx) * ox + (py - Ky) * oy;
         p->arc_across_cm = (px - Kx) * (-oy) + (py - Ky) * ox;
     } else {

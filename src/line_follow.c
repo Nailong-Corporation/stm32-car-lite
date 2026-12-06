@@ -784,8 +784,14 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
      * the car's initial heading (x forward, y right); the planner's anchored
      * start pose places it in track coordinates (production: P headong north). */
     {
-        float start_h=f->route.start_heading_rad;
-        float cos_h=cosf(start_h),sin_h=sinf(start_h);
+        static bool start_sc_valid = false;
+        static float cached_start_h = 0.0f, cos_h = 1.0f, sin_h = 0.0f;
+        float start_h = f->route.start_heading_rad;
+        if (!start_sc_valid || start_h != cached_start_h) {
+            fast_sincosf(start_h, &sin_h, &cos_h);
+            cached_start_h = start_h;
+            start_sc_valid = true;
+        }
         float axle_x=f->route.start_x_cm+f->odometry.x_cm*cos_h-f->odometry.y_cm*sin_h;
         float axle_y=f->route.start_y_cm+f->odometry.x_cm*sin_h+f->odometry.y_cm*cos_h;
         route_update_pose(&f->route, obs, f->odometry.distance_cm, f->odometry.heading_rad, now_ms,
@@ -1006,34 +1012,30 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         base_speed=fminf(base_speed,planning_entry_speed);
         envelope_cap=fminf(envelope_cap,planning_entry_speed);
     }
+    bool uses_corner_arc = route_uses_corner_arc(&f->route);
+    bool rolled_corner = uses_corner_arc || f->route.arc_just_exited;
     if(f->route.pose_mode) {
-        bool rolled_corner=route_uses_corner_arc(&f->route) || f->route.arc_just_exited;
 #if !TURN_EXIT_ACCEL_ENABLED
         if(f->route.post_turn_slow && !rolled_corner && !f->route.passing_junction)
             base_speed=fminf(base_speed,fminf(step.turn_speed,JUNCTION_EXIT_SPEED_CM_S));
-#else
-        (void)rolled_corner;
 #endif
     }
 #if TURN_EXIT_ACCEL_ENABLED
-    {
-        bool rolled_corner=route_uses_corner_arc(&f->route) || f->route.arc_just_exited;
-        if(f->post_turn_aligning &&
-           (f->route.state!=ROUTE_CLEARING || f->route.passing_junction)) {
-            float arc_cap=(f->route.arc_just_exited && f->route.arc_exit_speed_cm_s>0.0f)
-                ? f->route.arc_exit_speed_cm_s
-                : fminf(step.turn_speed,WHEEL_TARGET_MAX_CM_S);
-            float unaligned_cap=rolled_corner
-                ? fmaxf(POST_TURN_UNALIGNED_SPEED_CM_S,arc_cap)
-                : POST_TURN_UNALIGNED_SPEED_CM_S;
-            base_speed=fminf(base_speed,unaligned_cap);
-        }
+    if(f->post_turn_aligning &&
+       (f->route.state!=ROUTE_CLEARING || f->route.passing_junction)) {
+        float arc_cap=(f->route.arc_just_exited && f->route.arc_exit_speed_cm_s>0.0f)
+            ? f->route.arc_exit_speed_cm_s
+            : fminf(step.turn_speed,WHEEL_TARGET_MAX_CM_S);
+        float unaligned_cap=rolled_corner
+            ? fmaxf(POST_TURN_UNALIGNED_SPEED_CM_S,arc_cap)
+            : POST_TURN_UNALIGNED_SPEED_CM_S;
+        base_speed=fminf(base_speed,unaligned_cap);
     }
 #endif
     /* Exit handoff stays slow even while previewing the next distance envelope;
      * a rolling corner keeps turn_speed instead; fork/straight keep base_speed. */
     if(f->route.state==ROUTE_CLEARING && active_is_turn)
-        base_speed=fminf(base_speed,(route_uses_corner_arc(&f->route)||f->route.arc_just_exited)
+        base_speed=fminf(base_speed,rolled_corner
             ? fminf(step.turn_speed,WHEEL_TARGET_MAX_CM_S)
             : fminf(step.turn_speed,JUNCTION_EXIT_SPEED_CM_S));
     if (f->route.state==ROUTE_CANDIDATE &&
