@@ -171,6 +171,8 @@ bool route_bar_hold_caps_speed(const RoutePlanner *p, float d)
     return p->bar_hold_state == ROUTE_BAR_HOLD_PENDING && route_target_ready(p, d, true);
 }
 
+static uint8_t branch_sides(GrayObservation o);
+
 static void update_bar_hold(RoutePlanner *p, GrayObservation o, float d, float h, uint32_t now)
 {
     RouteStep s = p->steps[p->index];
@@ -213,7 +215,8 @@ static void update_bar_hold(RoutePlanner *p, GrayObservation o, float d, float h
     if (!eligible || !phase || p->state == ROUTE_BRAKING || p->state == ROUTE_EXECUTING) return;
     bool full_bar = o.line_mask == GRAY_MASK_ALL;
     bool pass_branch = !p->post_turn_slow && !route_target_ready(p, d, true) &&
-                       o.white_count >= GRAY_PASS_BRANCH_MIN_WIDTH && route_gray_shows_branch(o);
+                       o.white_count >= GRAY_PASS_BRANCH_MIN_WIDTH && route_gray_shows_branch(o) &&
+                       branch_sides(o) == 3U;
     if (!full_bar && !pass_branch) return;
     p->bar_hold_index = p->index;
     p->bar_hold_origin_cm = d;
@@ -1049,12 +1052,14 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
                                 (o.line_mask & GRAY_RIGHT_OUTER_MASK) == 0U));
         if (bend_deflected && d - p->origin_cm >= s.segment_length_cm - GRAY_FORWARD_OFFSET_CM)
             history = true;
-        if (fork_ready && kind == JUNCTION_EVIDENCE_NONE) {
+        bool sharp_fork_ready = s.action == CUSTOM_TURN && bend_angle > 90.0f &&
+                                bend_angle < 175.0f && route_target_ready(p, d, true);
+        if ((fork_ready || sharp_fork_ready) && kind == JUNCTION_EVIDENCE_NONE) {
             if (o.region_count == 2U && o.white_count >= 2U) {
-                /* 对称 Y 型分叉（如 0x66 / 0x42）：仅在分叉门禁到达后接受无中心路双区域证据。 */
+                /* 对称 Y 型分叉或大锐角分叉折返（如 0x66 / 0x42）：门禁到达后接受无中心路双区域证据。 */
                 kind = JUNCTION_EVIDENCE_SEPARATED;
                 sides = 3U;
-            } else if (o.region_count == 1U && o.white_count >= GRAY_FORK_WIDE_MIN_BITS) {
+            } else if (fork_ready && o.region_count == 1U && o.white_count >= GRAY_FORK_WIDE_MIN_BITS) {
                 /* 斜向分叉合流加宽带：在分叉门禁到达后即可作为候选触发。 */
                 kind = JUNCTION_EVIDENCE_CENTER_BRANCH;
                 sides = (uint8_t)((o.line_mask & GRAY_LEFT_HALF_MASK) ? 1U : 0U) |

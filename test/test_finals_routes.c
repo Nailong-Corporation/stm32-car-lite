@@ -17,19 +17,26 @@ static void check_selected_scheme_table(void)
 #if ROUTE_SCHEME_SELECT == 0
     assert(route_count == 1U);
 #elif ROUTE_SCHEME_SELECT >= 1 && ROUTE_SCHEME_SELECT <= 6
-    assert(route_count == 38U);
+    assert(route_count == 34U);
+    /* Step 31 (v140_top -> U0, 94.70 cm) opens cleanly before the U0 sharp fork (150 deg). */
+    {
+        float gate_31_cm = route[31].segment_length_cm - ROUTE_GATE_LOOKAHEAD_CM;
+        assert(gate_31_cm >= 50.0f && gate_31_cm <= 65.0f);
+    }
 #if ROUTE_SCHEME_SELECT >= 4
     assert(fabsf(ROUTE_START_HEADING_RAD - 0.5f * PI_F) < 1e-4f);
     assert(fabsf(ROUTE_START_Y_CM - 121.7934f) < 1e-3f);
     assert(ROUTE_REPEAT_ACTION == RIGHT);
     assert(route[0].angle_deg < 0.0f);
-    assert(route[36].angle_deg == -180.0f);
+    assert(route[31].angle_deg == -150.0f && !route[31].corner_arc_enabled);
+    assert(route[32].angle_deg == -58.0f && !route[32].corner_arc_enabled);
 #else
     assert(fabsf(ROUTE_START_HEADING_RAD + 0.5f * PI_F) < 1e-4f);
     assert(fabsf(ROUTE_START_Y_CM - 158.2066f) < 1e-3f);
     assert(ROUTE_REPEAT_ACTION == LEFT);
     assert(route[0].angle_deg > 0.0f);
-    assert(route[36].angle_deg == 180.0f);
+    assert(route[31].angle_deg == 150.0f && !route[31].corner_arc_enabled);
+    assert(route[32].angle_deg == 58.0f && !route[32].corner_arc_enabled);
 #endif
 #endif
 }
