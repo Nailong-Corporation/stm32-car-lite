@@ -364,23 +364,91 @@ static void test_ins_straight_push(void)
         assert(p.valid && route_is_ins_straight_push(&p));
         route_start(&p, 0.0f, 0U);
         route_set_speed(&p, 40.0f, 40.0f);
-        /* Before gate (25 cm): full horizontal bar (figure-8 bottom line) & blank gap must NOT trigger. */
+        /* Before crossing into blank gap: even past gate (d >= 25 cm), staying on L5->L4 or
+         * the figure-8 short bar (full_mask / center_mask) must NOT prematurely trigger. */
         float d = 0.0f;
         uint32_t now = 100U;
-        for (int i = 0; i < 60; ++i) {
+        for (int i = 0; i < 70; ++i) {
             d += 0.4f; now += 2U;
-            uint16_t m = (i < 30) ? full_mask : 0U;
+            uint16_t m = (i < 50) ? center_mask : full_mask;
             route_update_pose(&p, gray_classify(m, true, 0.0f), d, 0.0f, now, d, 0.0f);
             assert(p.state == ROUTE_FOLLOW && p.bar_hold_state == ROUTE_BAR_HOLD_NONE);
         }
-        /* Past gate (d >= 25 cm): seeing long return straight (>=2 bits, 2 frames) triggers immediately. */
-        d = 26.0f;
+        /* Cross into blank gap between figure-8 short bar and long return straight. */
+        for (int i = 0; i < 4; ++i) {
+            d += 0.4f; now += 2U;
+            route_update_pose(&p, gray_classify(0U, true, 0.0f), d, 0.0f, now, d, 0.0f);
+            assert(p.state == ROUTE_FOLLOW);
+        }
+        /* After blank gap & past gate: hitting long return straight (>=2 bits, 2 frames) triggers,
+         * and turn_approach_cm advances the axle 15 cm onto the long straight before ±58° pivot. */
         for (int i = 0; i < 4 && p.state != ROUTE_EXECUTING; ++i) {
             d += 0.1f; now += 2U;
             route_update_pose(&p, gray_classify(center_mask, true, 0.0f), d, 0.0f, now, d, 0.0f);
         }
         assert(p.state == ROUTE_EXECUTING && p.failure == ROUTE_FAILURE_NONE);
-        assert(fabsf(p.turn_approach_cm - 8.0f) < 1e-3f);
+        assert(fabsf(p.turn_approach_cm - 15.0f) < 1e-3f);
+    }
+}
+static void test_45deg_start_no_early_bend_trigger(void)
+{
+    const float angles[2] = { 45.0f, -45.0f };
+    uint16_t center_mask = (GRAY_CHANNEL_COUNT == 16U) ? 0x0180U : 0x18U;
+    for (int k = 0; k < 2; ++k) {
+        const RouteStep steps[] = {
+            ROUTE_CUSTOM_TURN(45.0f, 90, 45.0f, angles[k], false, 4.0f),
+            ROUTE_STOP(60.0f, 80, 50.0f),
+        };
+        RoutePlanner p;
+        route_init(&p, steps, 2U, NULL, NULL);
+        assert(p.valid && !route_uses_corner_arc(&p));
+        route_start(&p, 0.0f, 0U);
+        route_set_speed(&p, 40.0f, 40.0f);
+
+        float d = 22.0f;
+        uint32_t now = 100U;
+        for (int i = 0; i < 4; ++i) {
+            d += 0.2f; now += 2U;
+            route_update_pose(&p, gray_classify(center_mask, true, 0.0f), d, 0.0f, now, d, 0.0f);
+        }
+        assert(p.state == ROUTE_FOLLOW);
+
+        /* Before sensor reaches vertex (d < 45 - 17 = 28 cm): even strong wobble must NOT early-turn. */
+        uint16_t strong_side = (angles[k] > 0.0f)
+            ? ((GRAY_CHANNEL_COUNT == 16U) ? 0x3000U : 0x60U)
+            : ((GRAY_CHANNEL_COUNT == 16U) ? 0x000CU : 0x06U);
+        for (int i = 0; i < 6; ++i) {
+            d += 0.2f; now += 2U;
+            route_update_pose(&p, gray_classify(strong_side, true, 0.0f), d, 0.0f, now, d, 0.0f);
+            assert(p.state == ROUTE_FOLLOW);
+        }
+
+        /* Past d >= 28 cm: mild ~2.3 pos wobble or brief GRAY_NONE must NOT false-trigger 45° bend. */
+        d = 28.5f;
+        for (int i = 0; i < 4; ++i) {
+            d += 0.1f; now += 2U;
+            route_update_pose(&p, gray_classify(center_mask, true, 0.0f), d, 0.0f, now, d, 0.0f);
+        }
+        uint16_t mild_side = (angles[k] > 0.0f)
+            ? ((GRAY_CHANNEL_COUNT == 16U) ? 0x0600U : 0x30U)
+            : ((GRAY_CHANNEL_COUNT == 16U) ? 0x0060U : 0x0CU);
+        for (int i = 0; i < 6; ++i) {
+            d += 0.1f; now += 2U;
+            route_update_pose(&p, gray_classify(mild_side, true, 0.0f), d, 0.0f, now, d, 0.0f);
+            assert(p.state == ROUTE_FOLLOW);
+        }
+        for (int i = 0; i < 4; ++i) {
+            d += 0.1f; now += 2U;
+            route_update_pose(&p, gray_classify(0U, true, 0.0f), d, 0.0f, now, d, 0.0f);
+            assert(p.state == ROUTE_FOLLOW);
+        }
+
+        /* True 45° corner deflection (|pos| >= 3.0) past d >= 28 cm triggers cleanly. */
+        for (int i = 0; i < 6 && p.state != ROUTE_EXECUTING; ++i) {
+            d += 0.2f; now += 2U;
+            route_update_pose(&p, gray_classify(strong_side, true, 0.0f), d, 0.0f, now, d, 0.0f);
+        }
+        assert(p.state == ROUTE_EXECUTING && p.failure == ROUTE_FAILURE_NONE);
     }
 }
 #endif
@@ -395,6 +463,7 @@ int main(void)
     test_nine_grid_offcenter_junctions();
     test_sharp_bend_line_end_trigger();
     test_ins_straight_push();
+    test_45deg_start_no_early_bend_trigger();
 #endif
     printf("PASS finals_routes (scheme=%d side=%d grid=%d steps=%zu)\n",
            ROUTE_SCHEME_SELECT, ROUTE_TRACK_SIDE, ROUTE_GRID_MODE, route_count);

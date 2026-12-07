@@ -434,7 +434,7 @@ static bool mpu6050_init_once(Mpu6050 *imu)
     if (!read_reg(imu, MPU_REG_INT_STATUS, &status, 1)) return false;
     /* Independent bounded windows while motors remain disabled. A rejected
      * window never supplies a bias; bus failures remain immediate failures. */
-    int16_t samples[MPU6050_GYRO_BIAS_SAMPLES];
+    int16_t samples[3][MPU6050_GYRO_BIAS_SAMPLES];
     for (uint32_t attempt = 0; attempt < MPU6050_CALIBRATION_ATTEMPTS; ++attempt) {
         imu->calibration_attempts = attempt + 1U;
         imu->init_failure_stage = 4;
@@ -444,25 +444,35 @@ static bool mpu6050_init_once(Mpu6050 *imu)
             if (!read_reg(imu, MPU_REG_INT_STATUS, &status, 1) || !(status & 0x01U) ||
                 !read_gyro_yaw(imu, &sample)) return false;
             imu->gyro_z_raw = sample;
-            uint32_t j = i;
-            while (j > 0 && samples[j-1U] > sample) {
-                samples[j] = samples[j-1U];
-                --j;
+            for (unsigned axis = 0; axis < 3U; ++axis) {
+                int16_t v = imu->gyro_raw[axis];
+                uint32_t j = i;
+                while (j > 0 && samples[axis][j - 1U] > v) {
+                    samples[axis][j] = samples[axis][j - 1U];
+                    --j;
+                }
+                samples[axis][j] = v;
             }
-            samples[j] = sample;
         }
         uint32_t middle = MPU6050_GYRO_BIAS_SAMPLES / 2U;
-        imu->gyro_z_bias_lsb = MPU6050_GYRO_BIAS_SAMPLES % 2U ? (float)samples[middle] :
-            0.5f * ((float)samples[middle-1U] + (float)samples[middle]);
-        imu->gyro_z_calibration_span_lsb = (float)((int32_t)samples[MPU6050_GYRO_BIAS_SAMPLES-1U] - samples[0]);
+        for (unsigned axis = 0; axis < 3U; ++axis) {
+            imu->gyro_bias_lsb[axis] = MPU6050_GYRO_BIAS_SAMPLES % 2U
+                ? (float)samples[axis][middle]
+                : 0.5f * ((float)samples[axis][middle - 1U] + (float)samples[axis][middle]);
+        }
+        const int16_t *yaw_samples = samples[MPU6050_YAW_AXIS];
+        imu->gyro_z_bias_lsb = imu->gyro_bias_lsb[MPU6050_YAW_AXIS];
+        imu->gyro_z_calibration_span_lsb =
+            (float)((int32_t)yaw_samples[MPU6050_GYRO_BIAS_SAMPLES - 1U] - yaw_samples[0]);
         imu->init_failure_stage = 7;
         uint32_t trim = MPU6050_GYRO_BIAS_SAMPLES / 20U;
         imu->gyro_z_calibration_central_span_lsb =
-            (float)samples[MPU6050_GYRO_BIAS_SAMPLES-1U-trim]-samples[trim];
-        if (fabsf(imu->gyro_z_bias_lsb)>MPU6050_CALIBRATION_MAX_BIAS_LSB ||
-            imu->gyro_z_calibration_central_span_lsb>MPU6050_CALIBRATION_MAX_CENTRAL_SPAN_LSB) continue;
+            (float)yaw_samples[MPU6050_GYRO_BIAS_SAMPLES - 1U - trim] - yaw_samples[trim];
+        if (fabsf(imu->gyro_z_bias_lsb) > MPU6050_CALIBRATION_MAX_BIAS_LSB ||
+            imu->gyro_z_calibration_central_span_lsb > MPU6050_CALIBRATION_MAX_CENTRAL_SPAN_LSB) continue;
+        imu->yaw_axis_projected = false;
 #if MPU6050_PITCH_STOP_ENABLED
-        /* Static 3D gravity baseline: auto-adapts to upright, inverted, or vertical mounting. */
+        /* Static 3D gravity baseline: auto-adapts to upright, inverted, or tilted vertical mounting. */
         uint8_t gravity[14];
         if (read_reg(imu, MPU_REG_ACCEL_XOUT_H, gravity, sizeof(gravity))) {
             float accel[3] = {
@@ -473,6 +483,21 @@ static bool mpu6050_init_once(Mpu6050 *imu)
             if (tilt_guard_set_baseline(&imu->pitch_guard, accel[0], accel[1], accel[2])) {
                 imu->accel_x_baseline_g = (float)MPU6050_FWD_SIGN * accel[MPU6050_FWD_AXIS];
                 imu->accel_baseline_valid = true;
+                float g_unit[3] = {
+                    imu->pitch_guard.base_x_g,
+                    imu->pitch_guard.base_y_g,
+                    imu->pitch_guard.base_z_g
+                };
+                /* 将三轴陀螺投影到上电重力单位向量，消除安装倾角引起的 cos(θ) 比例误差与俯仰串扰；
+                 * 仅在重力主轴分量 >= 0.5（倾角 <= 60°）时启用，确保投影符号与 MPU6050_YAW_SIGN 严格一致。 */
+                if (fabsf(g_unit[MPU6050_YAW_AXIS]) >= 0.5f) {
+                    float align = (g_unit[MPU6050_YAW_AXIS] >= 0.0f)
+                                      ? (float)MPU6050_YAW_SIGN
+                                      : -(float)MPU6050_YAW_SIGN;
+                    for (unsigned axis = 0; axis < 3U; ++axis)
+                        imu->yaw_axis_vec[axis] = align * g_unit[axis];
+                    imu->yaw_axis_projected = true;
+                }
             }
         }
 #endif
@@ -554,10 +579,23 @@ static Mpu6050Sample process_burst(Mpu6050 *imu, const uint8_t *burst, float dt,
         imu->accel_valid = true;
     }
 #endif
-    float rate = (float)MPU6050_YAW_SIGN *
-                 ((float)raw - imu->gyro_z_bias_lsb) /
-                 MPU_GYRO_LSB_PER_DPS * DEG_TO_RAD;
-    if (!isfinite(rate) || fabsf(rate) > MPU6050_MAX_YAW_RATE_RAD_S || raw == INT16_MIN || raw == INT16_MAX) {
+    bool saturated = (raw == INT16_MIN || raw == INT16_MAX);
+    float yaw_lsb;
+    if (imu->yaw_axis_projected) {
+        yaw_lsb = 0.0f;
+        for (unsigned axis = 0; axis < 3U; ++axis) {
+            if (fabsf(imu->yaw_axis_vec[axis]) > 0.05f &&
+                (imu->gyro_raw[axis] == INT16_MIN || imu->gyro_raw[axis] == INT16_MAX)) {
+                saturated = true;
+            }
+            yaw_lsb += imu->yaw_axis_vec[axis] *
+                       ((float)imu->gyro_raw[axis] - imu->gyro_bias_lsb[axis]);
+        }
+    } else {
+        yaw_lsb = (float)MPU6050_YAW_SIGN * ((float)raw - imu->gyro_z_bias_lsb);
+    }
+    float rate = yaw_lsb / MPU_GYRO_LSB_PER_DPS * DEG_TO_RAD;
+    if (!isfinite(rate) || fabsf(rate) > MPU6050_MAX_YAW_RATE_RAD_S || saturated) {
         imu->gyro_z_rate_rad_s = 0.0f;
         return record_sample(imu, MPU6050_SAMPLE_FAULT_DATA);
     }

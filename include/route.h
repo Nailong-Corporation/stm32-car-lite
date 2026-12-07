@@ -204,6 +204,7 @@ typedef struct {
     float turn_approach_cm;
     bool post_turn_slow;
     uint8_t post_turn_samples;
+    uint8_t ins_gap_samples; /* 纯惯导直冲出八字期间连续空白帧数，确认已跨过八字短横线。 */
 } RoutePlanner;
 
 /* Unwrapped target heading at the end of the current turn. */

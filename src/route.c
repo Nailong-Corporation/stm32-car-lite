@@ -292,6 +292,7 @@ static void reset_evidence(RoutePlanner *p, uint32_t now)
     p->arc_entry_override = false;
     p->arc_settle_rad = CORNER_ARC_SETTLE_RAD;
     p->line_exit_confirmed = p->turn_ended_on_line = p->capture_line_seen = false;
+    p->ins_gap_samples = 0;
     p->candidate_separated = false;
     p->candidate_kind = JUNCTION_EVIDENCE_NONE;
     p->candidate_sides = 0;
@@ -356,6 +357,7 @@ void route_start(RoutePlanner *p, float d, uint32_t now)
     p->bar_hold_clear_count = 0;
     p->post_turn_slow = false;
     p->post_turn_samples = 0;
+    p->ins_gap_samples = 0;
     p->arc_just_exited = p->arc_active = false;
     p->arc_exit_speed_cm_s = 0.0f;
     p->index = 0;
@@ -489,7 +491,7 @@ static void begin_action(RoutePlanner *p, float d, float h, uint32_t now)
     p->action_start_heading = p->entry_heading;
     p->turn_approach_origin_cm = approach_origin;
     p->turn_approach_cm = route_is_ins_straight_push(p)
-                              ? (d - p->origin_cm >= p->steps[p->index].segment_length_cm ? 0.5f : 8.0f)
+                              ? (d - p->origin_cm >= p->steps[p->index].segment_length_cm ? 0.5f : 15.0f)
                               : row_pivot_approach_cm(p);
     bool uses_arc = route_uses_corner_arc(p);
     if (uses_arc) p->turn_approach_cm = 0.0f;
@@ -1011,11 +1013,18 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
 
     if (p->state == ROUTE_FOLLOW || p->state == ROUTE_CANDIDATE) {
         if (route_is_ins_straight_push(p)) {
-            /* 纯惯导直冲出八字模式：前段（d - origin < segment_length - LOOKAHEAD）彻底屏蔽灰度，
-             * 防止被八字下方短横线带偏；越过门禁后见到长直道（>=2 路白线连续 2 帧）或达满段距即触发转向。 */
+            /* 纯惯导直冲出八字模式：前段彻底屏蔽灰度，防止被 L5->L4 斜线及八字底/顶边短横线带偏或误触发；
+             * 须先跨越短横线进入空白区（连续 LINE_CONFIRM_SAMPLES 帧 GRAY_NONE）且过门禁后，
+             * 再扫到终点长直道（>=2 路白线连续 2 帧）才触发转向（直行 15 cm 将轮轴送到长直道上），
+             * 或达满段距兜底触发。 */
+            if (o.kind == GRAY_NONE) {
+                if (p->ins_gap_samples < LINE_CONFIRM_SAMPLES) ++p->ins_gap_samples;
+            }
             bool ins_gate = route_target_ready(p, d, true);
             bool ins_dist_done = d - p->origin_cm >= s.segment_length_cm;
-            bool ins_line_hit = ins_gate && o.white_count >= 2U;
+            bool ins_line_hit = ins_gate &&
+                                p->ins_gap_samples >= LINE_CONFIRM_SAMPLES &&
+                                o.white_count >= 2U;
             if (!ins_line_hit && !ins_dist_done) {
                 p->candidate_count = 0;
                 p->state = ROUTE_FOLLOW;
@@ -1124,18 +1133,26 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         bool bend_gate = s.action == CUSTOM_TURN && s.segment_length_cm > 0.0f &&
                          bend_angle >= 15.0f && bend_angle <= 90.0f &&
                          route_target_ready(p, d, true);
-        float bend_pos_thresh = (bend_angle >= 45.0f) ? 2.0f : 3.0f;
-        bool bend_deflected = bend_gate && o.kind == GRAY_VALID && o.region_count == 1U &&
+        /* 仅 >=60° 尖锐折角（如 72° 环岛 L5）放宽偏位至 2.0 并启用尖端脱线触发；
+         * 45° 折弯（如起点第 0 步）保持 3.0 偏位门槛，且非圆弧 45° 须待探头到达弯点
+         *（d - origin >= segment_length - GRAY_FORWARD_OFFSET_CM）后才允许 bend_deflected，
+         * 避免直道提前 23 cm 门禁区内轻微偏线误触发转弯。 */
+        float bend_pos_thresh = (bend_angle >= 60.0f) ? 2.0f : 3.0f;
+        bool bend_deflected_dist_ok =
+            s.corner_arc_enabled || bend_angle >= 60.0f ||
+            (d - p->origin_cm >= s.segment_length_cm - GRAY_FORWARD_OFFSET_CM);
+        bool bend_deflected = bend_gate && bend_deflected_dist_ok &&
+                              o.kind == GRAY_VALID && o.region_count == 1U &&
                               o.white_count >= 1U &&
                               ((s.angle_deg > 0.0f && o.position >= bend_pos_thresh &&
                                 (o.line_mask & GRAY_LEFT_OUTER_MASK) == 0U) ||
                                (s.angle_deg < 0.0f && o.position <= -bend_pos_thresh &&
                                 (o.line_mask & GRAY_RIGHT_OUTER_MASK) == 0U));
-        /* 非圆弧斜锐折角（45°<=|angle|<90° 紧凑切点枢轴，如环岛 L5）无直行续线，高速越过尖角可能直接进入 GRAY_NONE；
+        /* 非圆弧斜锐折角（60°<=|angle|<90° 紧凑切点枢轴，如环岛 L5 72°）无直行续线，高速越过尖角可能直接进入 GRAY_NONE；
          * 只要本段见过有效窄线（capture_line_seen，不要求 |pos|<=2.0 连续 3 帧）且到达段距门禁后脱线即立即触发转向，
          * 既防落入 LINE_GAP_HOLD/pure_corner_searching 冲出，又杜绝全程无线时的盲转。 */
         bool bend_line_end = bend_gate && !s.corner_arc_enabled &&
-                             bend_angle >= 45.0f && bend_angle < 90.0f &&
+                             bend_angle >= 60.0f && bend_angle < 90.0f &&
                              o.kind == GRAY_NONE &&
                              (p->capture_line_seen || p->have_approach_center ||
                               (p->state == ROUTE_CANDIDATE && d >= p->entry_cm)) &&

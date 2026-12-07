@@ -38,7 +38,10 @@ typedef struct {
     uint32_t update_ok_count, update_stale_count, update_fault_count;
     uint32_t update_retry_count;
     float update_stale_s;
-    float gyro_z_rate_rad_s; /* 选定偏航轴已去零偏角速度（rad/s，右转为正） */
+    float gyro_z_rate_rad_s; /* 偏航角速度（rad/s，右转为正；启用 3D 重力投影时为三轴投影值） */
+    float gyro_bias_lsb[3]; /* 三轴陀螺静止零偏 [X, Y, Z]（LSB） */
+    float yaw_axis_vec[3]; /* 沿上电重力基线对齐 MPU6050_YAW_SIGN 的单位偏航投影轴 */
+    bool yaw_axis_projected; /* true：已启用三轴重力投影补偿安装倾角；false：单轴回退 */
 } Mpu6050;
 
 /* Must be called once with motors & ESC stopped; calibrates yaw-axis gyro bias & 3D gravity baseline. */

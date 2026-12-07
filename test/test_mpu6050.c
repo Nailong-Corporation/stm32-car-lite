@@ -18,6 +18,8 @@ static unsigned runtime_read_transactions;
 static bool bus_unlocked;
 static unsigned bus_sequence, recovery_clocks;
 static int16_t stationary_raw = -5;
+static int16_t mock_accel[3] = {0, 0, 16384};
+static int16_t mock_gyro[3] = {0, 0, -5};
 void HAL_GPIO_Init(GPIO_TypeDef *port, GPIO_InitTypeDef *gpio) { (void)port; (void)gpio; }
 void HAL_GPIO_WritePin(GPIO_TypeDef *port, uint16_t pins, GPIO_PinState state)
 {
@@ -65,6 +67,15 @@ HAL_StatusTypeDef HAL_I2C_Mem_Read(I2C_HandleTypeDef *i2c, uint16_t address, uin
         assert(reg == 0x3AU && count == 15U);
         ++runtime_read_transactions;
         data[0] = scenario == 3 ? 0U : 1U;
+        if (scenario == 22) {
+            for (unsigned a = 0; a < 3U; ++a) {
+                data[1U + 2U * a] = (uint8_t)((uint16_t)mock_accel[a] >> 8);
+                data[2U + 2U * a] = (uint8_t)mock_accel[a];
+                data[9U + 2U * a] = (uint8_t)((uint16_t)mock_gyro[a] >> 8);
+                data[10U + 2U * a] = (uint8_t)mock_gyro[a];
+            }
+            return HAL_OK;
+        }
         data[5] = 0x40U; /* ACCEL_ZOUT_H：1 g，供俯仰/纵向加速度使用。 */
         data[13] = (uint8_t)((uint16_t)stationary_raw >> 8);
         data[14] = (uint8_t)stationary_raw;
@@ -83,6 +94,21 @@ HAL_StatusTypeDef HAL_I2C_Mem_Read(I2C_HandleTypeDef *i2c, uint16_t address, uin
     else if (reg == 0x3AU) *data = scenario == 3 ? 0 : 1;
     else if (reg == 0x47U || reg == 0x43U || reg == 0x3BU) {
         if (scenario == 5 || (scenario == 14 && samples >= MPU6050_GYRO_BIAS_SAMPLES)) return HAL_ERROR;
+        if (scenario == 22) {
+            if (reg == 0x43U) {
+                for (unsigned a = 0; a < 3U; ++a) {
+                    data[2U * a] = (uint8_t)((uint16_t)mock_gyro[a] >> 8);
+                    data[2U * a + 1U] = (uint8_t)mock_gyro[a];
+                }
+                ++samples;
+            } else if (reg == 0x3BU) {
+                for (unsigned a = 0; a < 3U; ++a) {
+                    data[2U * a] = (uint8_t)((uint16_t)mock_accel[a] >> 8);
+                    data[2U * a + 1U] = (uint8_t)mock_accel[a];
+                }
+            }
+            return HAL_OK;
+        }
         int16_t raw = stationary_raw;
         if (reg == 0x47U || reg == 0x43U) {
             if (scenario == 1) raw = 970; /* This board's bad boot calibration. */
@@ -261,6 +287,52 @@ int main(void)
     /* 每个运行期周期恰好一次读事务；本夹具没有 I2C 失败，因此不应有重试。 */
     assert(runtime_read_transactions == update_calls);
     assert(imu.update_retry_count == 0U);
-    puts("PASS: MPU stationary median calibration and movement rejection; centered-line button START accepted; spike rejection; probe/bus faults; stationary/90deg integration; one I2C burst per control cycle");
+#if MPU6050_PITCH_STOP_ENABLED
+    /* 3D 重力投影补偿测试：模拟 15.25° 安装倾角 + 三轴不同零偏，验证 90° 偏航精确积分与俯仰串扰归零。 */
+    {
+        const unsigned yaw_ax = MPU6050_YAW_AXIS;
+        const unsigned tilt_ax = (yaw_ax + 2U) % 3U;
+        const float cos_t = 0.964758f;
+        const float sin_t = 0.263137f;
+        const int16_t bias[3] = { 49, 20, -15 };
+        mock_accel[0] = mock_accel[1] = mock_accel[2] = 0;
+        mock_accel[yaw_ax] = (int16_t)lroundf(cos_t * 16384.0f);
+        mock_accel[tilt_ax] = (int16_t)lroundf(sin_t * 16384.0f);
+        mock_gyro[0] = bias[0];
+        mock_gyro[1] = bias[1];
+        mock_gyro[2] = bias[2];
+        scenario = 22;
+        samples = 0;
+        runtime_phase = false;
+        assert(mpu6050_init(&imu) && imu.ready && imu.yaw_axis_projected);
+        runtime_phase = true;
+        heading = 0.0f;
+        /* 静止 1 s 零漂移 */
+        for (unsigned i = 0; i < 200U; ++i)
+            assert(update_one_burst(&imu, &heading));
+        assert(fabsf(heading) < 0.0001f);
+        /* 绕真正竖直重力轴右转 100 deg/s × 0.9 s = 90°（+1.5708 rad） */
+        const float yaw_lsb_100dps = (float)MPU6050_YAW_SIGN * 1640.0f;
+        mock_gyro[0] = bias[0];
+        mock_gyro[1] = bias[1];
+        mock_gyro[2] = bias[2];
+        mock_gyro[yaw_ax] = (int16_t)lroundf((float)bias[yaw_ax] + yaw_lsb_100dps * cos_t);
+        mock_gyro[tilt_ax] = (int16_t)lroundf((float)bias[tilt_ax] + yaw_lsb_100dps * sin_t);
+        for (unsigned i = 0; i < 180U; ++i)
+            assert(update_one_burst(&imu, &heading));
+        assert(fabsf(heading - 1.5707963f) < 0.003f);
+        /* 纯俯仰/滚转角速度（垂直于重力向量）：不得串扰偏航角 */
+        float before_pitch = heading;
+        mock_gyro[0] = bias[0];
+        mock_gyro[1] = bias[1];
+        mock_gyro[2] = bias[2];
+        mock_gyro[yaw_ax] = (int16_t)lroundf((float)bias[yaw_ax] - 2000.0f * sin_t);
+        mock_gyro[tilt_ax] = (int16_t)lroundf((float)bias[tilt_ax] + 2000.0f * cos_t);
+        for (unsigned i = 0; i < 40U; ++i)
+            assert(update_one_burst(&imu, &heading));
+        assert(fabsf(heading - before_pitch) < 0.002f);
+    }
+#endif
+    puts("PASS: MPU stationary median calibration and movement rejection; centered-line button START accepted; spike rejection; probe/bus faults; stationary/90deg integration; 3D gravity yaw projection; one I2C burst per control cycle");
     return 0;
 }
