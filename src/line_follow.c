@@ -833,7 +833,11 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                 return;
             }
             outer_targets(f, launch_speed, correction, dt);
-            f->speed.traction_accel_cm_s2 = PROFILE_TRACTION_ACCEL_CM_S2;
+        #if PRESET_ROUTE_ENABLED
+    f->speed.traction_accel_cm_s2 = 0.0f;
+#else
+    f->speed.traction_accel_cm_s2 = PROFILE_TRACTION_ACCEL_CM_S2;
+#endif
             if (!speed_control_update_decel(&f->speed, f->left_target_cm_s, f->right_target_cm_s,
                                             f->odometry.left_speed_cm_s, f->odometry.right_speed_cm_s,
                                             dt, false, false, &f->command)) {
@@ -1585,10 +1589,8 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             f->abnormal_origin_cm = f->odometry.distance_cm;
         }
 #if PRESET_ROUTE_ENABLED
-        bool allow_route_bend_search =
-            (f->route.state == ROUTE_FOLLOW || f->route.state == ROUTE_CANDIDATE ||
-             (f->route.state == ROUTE_CLEARING && f->route.passing_junction)) &&
-            !f->route.search_pending && !bar_hold_loss && !f->route.arc_just_exited;
+        /* 预设路径下直道高速巡线短暂失线只允许沿 20ms 历史航向保持，禁止触发无界急弯盲搜。 */
+        bool allow_route_bend_search = false;
 #else
         bool allow_route_bend_search = true;
 #endif
@@ -1732,7 +1734,11 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
 #else
     bool decel_engaged=false;
 #endif
+#if PRESET_ROUTE_ENABLED
+    f->speed.traction_accel_cm_s2 = 0.0f;
+#else
     f->speed.traction_accel_cm_s2 = PROFILE_TRACTION_ACCEL_CM_S2;
+#endif
     if (!speed_control_update_decel(&f->speed, f->left_target_cm_s, f->right_target_cm_s,
                               f->odometry.left_speed_cm_s, f->odometry.right_speed_cm_s,
                               dt,

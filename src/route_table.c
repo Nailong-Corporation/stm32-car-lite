@@ -39,14 +39,14 @@ const RouteStep route[] = {
     /* === 起点段、U型阶梯与60°等边三角形 === */
     ROUTE_CUSTOM_TURN( 45.00f,  90, 45.0f,   45.0f, false,  4.0f), /*  0: start_mid -> chamf_bot (+45°枢轴) */
     ROUTE_CUSTOM_TURN( 20.00f,  60, 45.0f,   45.0f, false,  3.0f), /*  1: chamf_bot -> chamf_top (+45°枢轴) */
-    ROUTE_ARC_RIGHT(   22.00f,  55, 55.0f),                        /*  2: chamf_top -> step_L_top (R90) */
-    ROUTE_ARC_LEFT(    55.00f,  95, 55.0f),                        /*  3: step_L_top -> step_L_bot (L90) */
-    ROUTE_ARC_LEFT(    55.00f,  95, 55.0f),                        /*  4: step_L_bot -> step_R_bot (L90) */
-    ROUTE_ARC_RIGHT(   55.00f,  95, 55.0f),                        /*  5: step_R_bot -> step_R_top (R90) */
+    ROUTE_ARC_RIGHT(   22.00f,  65, 55.0f),                        /*  2: chamf_top -> step_L_top (R90) */
+    ROUTE_ARC_LEFT(    55.00f, 120, 65.0f),                        /*  3: step_L_top -> step_L_bot (L90) */
+    ROUTE_ARC_LEFT(    55.00f, 120, 65.0f),                        /*  4: step_L_bot -> step_R_bot (L90) */
+    ROUTE_ARC_RIGHT(   55.00f, 120, 65.0f),                        /*  5: step_R_bot -> step_R_top (R90) */
     ROUTE_CUSTOM_TURN(128.00f, 120, 45.0f, -120.0f, false,  8.0f), /*  6: step_R_top -> R (过60°交叉X, L120枢轴) */
     ROUTE_CUSTOM_TURN( 32.00f,  80, 45.0f, -120.0f, false,  8.0f), /*  7: R -> Apex (L120枢轴) */
     ROUTE_CUSTOM_TURN( 60.00f,  95, 45.0f, -120.0f, false,  8.0f), /*  8: Apex -> B (过60°交叉X, L120枢轴) */
-    ROUTE_CUSTOM_TURN(130.00f, 120, 55.0f,  -45.0f, true,   0.0f), /*  9: B -> D_L 入九宫格138 (L45圆弧) */
+    ROUTE_CUSTOM_TURN(130.00f, 160, 75.0f,  -45.0f, true,   0.0f), /*  9: B -> D_L 入九宫格138 (L45圆弧) */
     /* === 45° 3×3 菱形九宫格: 1 -> 3 -> 8 (格内90°紧凑切点枢轴 c=45 ap=7.5, 直穿58 ap=7.5, 出口ap=10.0) === */
     ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 10: G(0,0) -> G(0,1) (R90) */
     ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 11: G(0,1) -> G(1,1) (R90) */
@@ -64,17 +64,17 @@ const RouteStep route[] = {
     ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 23: G(3,1) -> G(2,1) (R90) */
     ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 24: G(2,1) -> G(2,2) (R90) */
     ROUTE_PIVOT_LEFT(  23.50f,  50, 45.0f, 10.0f),                 /* 25: G(2,2) -> G(3,2) (L90) */
-    ROUTE_CUSTOM_TURN( 26.00f,  70, 50.0f,   45.0f, true,   0.0f), /* 26: G(3,2) -> D_R 出九宫格 (R45圆弧) */
+    ROUTE_CUSTOM_TURN( 26.00f,  90, 75.0f,   45.0f, true,   0.0f), /* 26: G(3,2) -> D_R 出九宫格 (R45圆弧) */
     /* === 中段阶梯、140cm竖直段、8字双复合多边形与底边终点 === */
-    ROUTE_ARC_RIGHT(   24.00f,  50, 50.0f),                        /* 27: D_R -> jog_L_top (R90) */
-    ROUTE_ARC_LEFT(    48.00f, 100, 55.0f),                        /* 28: jog_L_top -> jog_L_bot (L90) */
-    ROUTE_ARC_LEFT(    65.00f, 105, 55.0f),                        /* 29: jog_L_bot -> v140_bot (L90) */
-    ROUTE_ARC_RIGHT(  118.00f, 120, 55.0f),                        /* 30: v140_bot -> v140_top (R90) */
+    ROUTE_ARC_RIGHT(   24.00f,  70, 55.0f),                        /* 27: D_R -> jog_L_top (R90) */
+    ROUTE_ARC_LEFT(    48.00f, 150, 65.0f),                        /* 28: jog_L_top -> jog_L_bot (L90) */
+    ROUTE_ARC_LEFT(    82.00f, 158, 65.0f),                        /* 29: jog_L_bot -> v140_bot (L90) */
+    ROUTE_ARC_RIGHT(  145.00f, 240, 65.0f),                        /* 30: v140_bot -> v140_top (R90) */
     ROUTE_CUSTOM_TURN( 81.00f,  65, 45.0f,  150.0f, false, 18.0f), /* 31: v140_top -> U0 (R150紧凑枢轴入上环左侧U0->U1) */
     ROUTE_CUSTOM_TURN( 65.00f,  45, 45.0f,  -10.0f, false,  6.0f), /* 32: U0->U1->U2->U3 八字中心 (门禁42cm, 见斜线锁航向ap=6即L10左偏对齐U3->L5) */
     ROUTE_CUSTOM_TURN( 32.00f,  45, 45.0f,   72.0f, false,  4.0f), /* 33: U3->L5 环岛右下折角 (门禁9cm接ap=6已出U3, 15cm开尖角脱线, R72 ap=4.0) */
-    ROUTE_CUSTOM_TURN( 48.00f,  45, 45.0f,   58.0f, false, 24.0f), /* 34: L5->L4->ret_R (纯惯导直冲25cm跨过八字底边横线, 见底边长直道即R58上200巡线) */
-    ROUTE_STOP(       700.00f, 200, 50.0f),                        /* 35: ret_R -> ret_L (720.29cm直道终点T杠停车) */
+    ROUTE_CUSTOM_TURN( 48.00f,  45, 45.0f,   58.0f, false, 24.0f), /* 34: L5->L4->ret_R (纯惯导直冲25cm跨过八字底边横线, 见底边长直道即R58上240巡线) */
+    ROUTE_STOP(       700.00f, 240, 50.0f),                        /* 35: ret_R -> ret_L (720.29cm直道终点T杠停车) */
 };
 
 #elif (ROUTE_SCHEME_SELECT == 2) /* 方案 2: 赛道A · 九宫格349 */
@@ -82,14 +82,14 @@ const RouteStep route[] = {
     /* === 起点段、U型阶梯与60°等边三角形 === */
     ROUTE_CUSTOM_TURN( 45.00f,  90, 45.0f,   45.0f, false,  4.0f), /*  0: start_mid -> chamf_bot (+45°枢轴) */
     ROUTE_CUSTOM_TURN( 20.00f,  60, 45.0f,   45.0f, false,  3.0f), /*  1: chamf_bot -> chamf_top (+45°枢轴) */
-    ROUTE_ARC_RIGHT(   22.00f,  55, 55.0f),                        /*  2: chamf_top -> step_L_top (R90) */
-    ROUTE_ARC_LEFT(    55.00f,  95, 55.0f),                        /*  3: step_L_top -> step_L_bot (L90) */
-    ROUTE_ARC_LEFT(    55.00f,  95, 55.0f),                        /*  4: step_L_bot -> step_R_bot (L90) */
-    ROUTE_ARC_RIGHT(   55.00f,  95, 55.0f),                        /*  5: step_R_bot -> step_R_top (R90) */
+    ROUTE_ARC_RIGHT(   22.00f,  65, 55.0f),                        /*  2: chamf_top -> step_L_top (R90) */
+    ROUTE_ARC_LEFT(    55.00f, 120, 65.0f),                        /*  3: step_L_top -> step_L_bot (L90) */
+    ROUTE_ARC_LEFT(    55.00f, 120, 65.0f),                        /*  4: step_L_bot -> step_R_bot (L90) */
+    ROUTE_ARC_RIGHT(   55.00f, 120, 65.0f),                        /*  5: step_R_bot -> step_R_top (R90) */
     ROUTE_CUSTOM_TURN(128.00f, 120, 45.0f, -120.0f, false,  8.0f), /*  6: step_R_top -> R (过60°交叉X, L120枢轴) */
     ROUTE_CUSTOM_TURN( 32.00f,  80, 45.0f, -120.0f, false,  8.0f), /*  7: R -> Apex (L120枢轴) */
     ROUTE_CUSTOM_TURN( 60.00f,  95, 45.0f, -120.0f, false,  8.0f), /*  8: Apex -> B (过60°交叉X, L120枢轴) */
-    ROUTE_CUSTOM_TURN(130.00f, 120, 55.0f,   45.0f, true,   0.0f), /*  9: B -> D_L 入九宫格349 (R45圆弧) */
+    ROUTE_CUSTOM_TURN(130.00f, 160, 75.0f,   45.0f, true,   0.0f), /*  9: B -> D_L 入九宫格349 (R45圆弧) */
     /* === 45° 3×3 菱形九宫格: 4 -> 3 -> 9 (格内90°紧凑切点枢轴 c=45 ap=7.5, 直穿58 ap=7.5, 出口ap=10.0) === */
     ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 10: G(0,0) -> G(1,0) (L90) */
     ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 11: G(1,0) -> G(1,1) (R90) */
@@ -107,17 +107,17 @@ const RouteStep route[] = {
     ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 23: G(3,3) -> G(3,2) (R90) */
     ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 24: G(3,2) -> G(2,2) (R90) */
     ROUTE_PIVOT_RIGHT( 23.50f,  50, 45.0f, 10.0f),                 /* 25: G(2,2) -> G(2,3) (R90) */
-    ROUTE_CUSTOM_TURN( 26.00f,  70, 50.0f,  -45.0f, true,   0.0f), /* 26: G(2,3) -> D_R 出九宫格 (L45圆弧) */
+    ROUTE_CUSTOM_TURN( 26.00f,  90, 75.0f,  -45.0f, true,   0.0f), /* 26: G(2,3) -> D_R 出九宫格 (L45圆弧) */
     /* === 中段阶梯、140cm竖直段、8字双复合多边形与底边终点 === */
-    ROUTE_ARC_RIGHT(   24.00f,  50, 50.0f),                        /* 27: D_R -> jog_L_top (R90) */
-    ROUTE_ARC_LEFT(    48.00f, 100, 55.0f),                        /* 28: jog_L_top -> jog_L_bot (L90) */
-    ROUTE_ARC_LEFT(    65.00f, 105, 55.0f),                        /* 29: jog_L_bot -> v140_bot (L90) */
-    ROUTE_ARC_RIGHT(  118.00f, 120, 55.0f),                        /* 30: v140_bot -> v140_top (R90) */
+    ROUTE_ARC_RIGHT(   24.00f,  70, 55.0f),                        /* 27: D_R -> jog_L_top (R90) */
+    ROUTE_ARC_LEFT(    48.00f, 150, 65.0f),                        /* 28: jog_L_top -> jog_L_bot (L90) */
+    ROUTE_ARC_LEFT(    82.00f, 158, 65.0f),                        /* 29: jog_L_bot -> v140_bot (L90) */
+    ROUTE_ARC_RIGHT(  145.00f, 240, 65.0f),                        /* 30: v140_bot -> v140_top (R90) */
     ROUTE_CUSTOM_TURN( 81.00f,  65, 45.0f,  150.0f, false, 18.0f), /* 31: v140_top -> U0 (R150紧凑枢轴入上环左侧U0->U1) */
     ROUTE_CUSTOM_TURN( 65.00f,  45, 45.0f,  -10.0f, false,  6.0f), /* 32: U0->U1->U2->U3 八字中心 (门禁42cm, 见斜线锁航向ap=6即L10左偏对齐U3->L5) */
     ROUTE_CUSTOM_TURN( 32.00f,  45, 45.0f,   72.0f, false,  4.0f), /* 33: U3->L5 环岛右下折角 (门禁9cm接ap=6已出U3, 15cm开尖角脱线, R72 ap=4.0) */
-    ROUTE_CUSTOM_TURN( 48.00f,  45, 45.0f,   58.0f, false, 24.0f), /* 34: L5->L4->ret_R (纯惯导直冲25cm跨过八字底边横线, 见底边长直道即R58上200巡线) */
-    ROUTE_STOP(       700.00f, 150, 50.0f),                        /* 35: ret_R -> ret_L (720.29cm直道终点T杠停车) */
+    ROUTE_CUSTOM_TURN( 48.00f,  45, 45.0f,   58.0f, false, 24.0f), /* 34: L5->L4->ret_R (纯惯导直冲25cm跨过八字底边横线, 见底边长直道即R58上240巡线) */
+    ROUTE_STOP(       700.00f, 240, 50.0f),                        /* 35: ret_R -> ret_L (720.29cm直道终点T杠停车) */
 };
 
 #elif (ROUTE_SCHEME_SELECT == 3) /* 方案 3: 赛道A · 九宫格248 */
@@ -125,14 +125,14 @@ const RouteStep route[] = {
     /* === 起点段、U型阶梯与60°等边三角形 === */
     ROUTE_CUSTOM_TURN( 45.00f,  90, 45.0f,   45.0f, false,  4.0f), /*  0: start_mid -> chamf_bot (+45°枢轴) */
     ROUTE_CUSTOM_TURN( 20.00f,  60, 45.0f,   45.0f, false,  3.0f), /*  1: chamf_bot -> chamf_top (+45°枢轴) */
-    ROUTE_ARC_RIGHT(   22.00f,  55, 55.0f),                        /*  2: chamf_top -> step_L_top (R90) */
-    ROUTE_ARC_LEFT(    55.00f,  95, 55.0f),                        /*  3: step_L_top -> step_L_bot (L90) */
-    ROUTE_ARC_LEFT(    55.00f,  95, 55.0f),                        /*  4: step_L_bot -> step_R_bot (L90) */
-    ROUTE_ARC_RIGHT(   55.00f,  95, 55.0f),                        /*  5: step_R_bot -> step_R_top (R90) */
+    ROUTE_ARC_RIGHT(   22.00f,  65, 55.0f),                        /*  2: chamf_top -> step_L_top (R90) */
+    ROUTE_ARC_LEFT(    55.00f, 120, 65.0f),                        /*  3: step_L_top -> step_L_bot (L90) */
+    ROUTE_ARC_LEFT(    55.00f, 120, 65.0f),                        /*  4: step_L_bot -> step_R_bot (L90) */
+    ROUTE_ARC_RIGHT(   55.00f, 120, 65.0f),                        /*  5: step_R_bot -> step_R_top (R90) */
     ROUTE_CUSTOM_TURN(128.00f, 120, 45.0f, -120.0f, false,  8.0f), /*  6: step_R_top -> R (过60°交叉X, L120枢轴) */
     ROUTE_CUSTOM_TURN( 32.00f,  80, 45.0f, -120.0f, false,  8.0f), /*  7: R -> Apex (L120枢轴) */
     ROUTE_CUSTOM_TURN( 60.00f,  95, 45.0f, -120.0f, false,  8.0f), /*  8: Apex -> B (过60°交叉X, L120枢轴) */
-    ROUTE_CUSTOM_TURN(130.00f, 120, 55.0f,   45.0f, true,   0.0f), /*  9: B -> D_L 入九宫格248 (R45圆弧) */
+    ROUTE_CUSTOM_TURN(130.00f, 160, 75.0f,   45.0f, true,   0.0f), /*  9: B -> D_L 入九宫格248 (R45圆弧) */
     /* === 45° 3×3 菱形九宫格: 4 -> 2 -> 8 (格内90°紧凑切点枢轴 c=45 ap=7.5, 直穿58 ap=7.5) === */
     ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 10: G(0,0) -> G(1,0) (L90) */
     ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 11: G(1,0) -> G(1,1) (R90) */
@@ -150,17 +150,17 @@ const RouteStep route[] = {
     ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 23: G(3,2) -> G(3,1) (R90) */
     ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 24: G(3,1) -> G(2,1) (R90) */
     ROUTE_PIVOT_RIGHT( 58.00f,  95, 45.0f,  7.5f),                 /* 25: G(2,1) -> G(2,2)直穿 -> G(2,3) (R90) */
-    ROUTE_CUSTOM_TURN( 26.00f,  70, 50.0f,  -45.0f, true,   0.0f), /* 26: G(2,3) -> D_R 出九宫格 (L45圆弧) */
+    ROUTE_CUSTOM_TURN( 26.00f,  90, 75.0f,  -45.0f, true,   0.0f), /* 26: G(2,3) -> D_R 出九宫格 (L45圆弧) */
     /* === 中段阶梯、140cm竖直段、8字双复合多边形与底边终点 === */
-    ROUTE_ARC_RIGHT(   24.00f,  50, 50.0f),                        /* 27: D_R -> jog_L_top (R90) */
-    ROUTE_ARC_LEFT(    48.00f, 100, 55.0f),                        /* 28: jog_L_top -> jog_L_bot (L90) */
-    ROUTE_ARC_LEFT(    65.00f, 105, 55.0f),                        /* 29: jog_L_bot -> v140_bot (L90) */
-    ROUTE_ARC_RIGHT(  118.00f, 120, 55.0f),                        /* 30: v140_bot -> v140_top (R90) */
+    ROUTE_ARC_RIGHT(   24.00f,  70, 55.0f),                        /* 27: D_R -> jog_L_top (R90) */
+    ROUTE_ARC_LEFT(    48.00f, 150, 65.0f),                        /* 28: jog_L_top -> jog_L_bot (L90) */
+    ROUTE_ARC_LEFT(    82.00f, 158, 65.0f),                        /* 29: jog_L_bot -> v140_bot (L90) */
+    ROUTE_ARC_RIGHT(  145.00f, 240, 65.0f),                        /* 30: v140_bot -> v140_top (R90) */
     ROUTE_CUSTOM_TURN( 81.00f,  65, 45.0f,  150.0f, false, 18.0f), /* 31: v140_top -> U0 (R150紧凑枢轴入上环左侧U0->U1) */
     ROUTE_CUSTOM_TURN( 65.00f,  45, 45.0f,  -10.0f, false,  6.0f), /* 32: U0->U1->U2->U3 八字中心 (门禁42cm, 见斜线锁航向ap=6即L10左偏对齐U3->L5) */
     ROUTE_CUSTOM_TURN( 32.00f,  45, 45.0f,   72.0f, false,  4.0f), /* 33: U3->L5 环岛右下折角 (门禁9cm接ap=6已出U3, 15cm开尖角脱线, R72 ap=4.0) */
-    ROUTE_CUSTOM_TURN( 48.00f,  45, 45.0f,   58.0f, false, 24.0f), /* 34: L5->L4->ret_R (纯惯导直冲25cm跨过八字底边横线, 见底边长直道即R58上200巡线) */
-    ROUTE_STOP(       700.00f, 150, 50.0f),                        /* 35: ret_R -> ret_L (720.29cm直道终点T杠停车) */
+    ROUTE_CUSTOM_TURN( 48.00f,  45, 45.0f,   58.0f, false, 24.0f), /* 34: L5->L4->ret_R (纯惯导直冲25cm跨过八字底边横线, 见底边长直道即R58上240巡线) */
+    ROUTE_STOP(       700.00f, 240, 50.0f),                        /* 35: ret_R -> ret_L (720.29cm直道终点T杠停车) */
 };
 
 #elif (ROUTE_SCHEME_SELECT == 4) /* 方案 4: 赛道B · 九宫格138 (上下对称) */
@@ -168,14 +168,14 @@ const RouteStep route[] = {
     /* === 起点段、U型阶梯与60°等边三角形 (全镜像 L<->R) === */
     ROUTE_CUSTOM_TURN( 45.00f,  90, 45.0f,  -45.0f, false,  4.0f), /*  0: start_mid -> chamf_bot (-45°枢轴) */
     ROUTE_CUSTOM_TURN( 20.00f,  60, 45.0f,  -45.0f, false,  3.0f), /*  1: chamf_bot -> chamf_top (-45°枢轴) */
-    ROUTE_ARC_LEFT(    22.00f,  55, 55.0f),                        /*  2: chamf_top -> step_L_top (L90) */
-    ROUTE_ARC_RIGHT(   55.00f,  95, 55.0f),                        /*  3: step_L_top -> step_L_bot (R90) */
-    ROUTE_ARC_RIGHT(   55.00f,  95, 55.0f),                        /*  4: step_L_bot -> step_R_bot (R90) */
-    ROUTE_ARC_LEFT(    55.00f,  95, 55.0f),                        /*  5: step_R_bot -> step_R_top (L90) */
+    ROUTE_ARC_LEFT(    22.00f,  65, 55.0f),                        /*  2: chamf_top -> step_L_top (L90) */
+    ROUTE_ARC_RIGHT(   55.00f, 120, 65.0f),                        /*  3: step_L_top -> step_L_bot (R90) */
+    ROUTE_ARC_RIGHT(   55.00f, 120, 65.0f),                        /*  4: step_L_bot -> step_R_bot (R90) */
+    ROUTE_ARC_LEFT(    55.00f, 120, 65.0f),                        /*  5: step_R_bot -> step_R_top (L90) */
     ROUTE_CUSTOM_TURN(128.00f, 120, 45.0f,  120.0f, false,  8.0f), /*  6: step_R_top -> R (过60°交叉X, R120枢轴) */
     ROUTE_CUSTOM_TURN( 32.00f,  80, 45.0f,  120.0f, false,  8.0f), /*  7: R -> Apex (R120枢轴) */
     ROUTE_CUSTOM_TURN( 60.00f,  95, 45.0f,  120.0f, false,  8.0f), /*  8: Apex -> B (过60°交叉X, R120枢轴) */
-    ROUTE_CUSTOM_TURN(130.00f, 120, 55.0f,   45.0f, true,   0.0f), /*  9: B -> D_L 入九宫格138 (R45圆弧) */
+    ROUTE_CUSTOM_TURN(130.00f, 160, 75.0f,   45.0f, true,   0.0f), /*  9: B -> D_L 入九宫格138 (R45圆弧) */
     /* === 45° 3×3 菱形九宫格: 1 -> 3 -> 8 (镜像, 格内90°紧凑切点枢轴 c=45 ap=7.5, 直穿58 ap=7.5, 出口ap=10.0) === */
     ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 10: G(0,0) -> G(0,1) (L90) */
     ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 11: G(0,1) -> G(1,1) (L90) */
@@ -193,17 +193,17 @@ const RouteStep route[] = {
     ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 23: G(3,1) -> G(2,1) (L90) */
     ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 24: G(2,1) -> G(2,2) (L90) */
     ROUTE_PIVOT_RIGHT( 23.50f,  50, 45.0f, 10.0f),                 /* 25: G(2,2) -> G(3,2) (R90) */
-    ROUTE_CUSTOM_TURN( 26.00f,  70, 50.0f,  -45.0f, true,   0.0f), /* 26: G(3,2) -> D_R 出九宫格 (L45圆弧) */
+    ROUTE_CUSTOM_TURN( 26.00f,  90, 75.0f,  -45.0f, true,   0.0f), /* 26: G(3,2) -> D_R 出九宫格 (L45圆弧) */
     /* === 中段阶梯、140cm竖直段、8字双复合多边形与顶边终点 (镜像) === */
-    ROUTE_ARC_LEFT(    24.00f,  50, 50.0f),                        /* 27: D_R -> jog_L_top (L90) */
-    ROUTE_ARC_RIGHT(   48.00f, 100, 55.0f),                        /* 28: jog_L_top -> jog_L_bot (R90) */
-    ROUTE_ARC_RIGHT(   65.00f, 105, 55.0f),                        /* 29: jog_L_bot -> v140_bot (R90) */
-    ROUTE_ARC_LEFT(   118.00f, 120, 55.0f),                        /* 30: v140_bot -> v140_top (L90) */
+    ROUTE_ARC_LEFT(    24.00f,  70, 55.0f),                        /* 27: D_R -> jog_L_top (L90) */
+    ROUTE_ARC_RIGHT(   48.00f, 150, 65.0f),                        /* 28: jog_L_top -> jog_L_bot (R90) */
+    ROUTE_ARC_RIGHT(   82.00f, 158, 65.0f),                        /* 29: jog_L_bot -> v140_bot (R90) */
+    ROUTE_ARC_LEFT(   145.00f, 240, 65.0f),                        /* 30: v140_bot -> v140_top (L90) */
     ROUTE_CUSTOM_TURN( 81.00f,  65, 45.0f, -150.0f, false, 18.0f), /* 31: v140_top -> U0 (L150紧凑枢轴入下环左侧U0->U1) */
     ROUTE_CUSTOM_TURN( 65.00f,  45, 45.0f,   10.0f, false,  6.0f), /* 32: U0->U1->U2->U3 八字中心 (门禁42cm, 见斜线锁航向ap=6即R10右偏对齐U3->L5) */
     ROUTE_CUSTOM_TURN( 32.00f,  45, 45.0f,  -72.0f, false,  4.0f), /* 33: U3->L5 环岛右上折角 (门禁9cm接ap=6已出U3, 15cm开尖角脱线, L72 ap=4.0) */
-    ROUTE_CUSTOM_TURN( 48.00f,  45, 45.0f,  -58.0f, false, 24.0f), /* 34: L5->L4->ret_R (纯惯导直冲25cm跨过八字顶边横线, 见顶边长直道即L58上200巡线) */
-    ROUTE_STOP(       700.00f, 200, 50.0f),                        /* 35: ret_R -> ret_L (720.29cm直道终点T杠停车) */
+    ROUTE_CUSTOM_TURN( 48.00f,  45, 45.0f,  -58.0f, false, 24.0f), /* 34: L5->L4->ret_R (纯惯导直冲25cm跨过八字顶边横线, 见顶边长直道即L58上240巡线) */
+    ROUTE_STOP(       700.00f, 240, 50.0f),                        /* 35: ret_R -> ret_L (720.29cm直道终点T杠停车) */
 };
 
 #elif (ROUTE_SCHEME_SELECT == 5) /* 方案 5: 赛道B · 九宫格349 (上下对称) */
@@ -211,14 +211,14 @@ const RouteStep route[] = {
     /* === 起点段、U型阶梯与60°等边三角形 (全镜像 L<->R) === */
     ROUTE_CUSTOM_TURN( 45.00f,  90, 45.0f,  -45.0f, false,  4.0f), /*  0: start_mid -> chamf_bot (-45°枢轴) */
     ROUTE_CUSTOM_TURN( 20.00f,  60, 45.0f,  -45.0f, false,  3.0f), /*  1: chamf_bot -> chamf_top (-45°枢轴) */
-    ROUTE_ARC_LEFT(    22.00f,  55, 55.0f),                        /*  2: chamf_top -> step_L_top (L90) */
-    ROUTE_ARC_RIGHT(   55.00f,  95, 55.0f),                        /*  3: step_L_top -> step_L_bot (R90) */
-    ROUTE_ARC_RIGHT(   55.00f,  95, 55.0f),                        /*  4: step_L_bot -> step_R_bot (R90) */
-    ROUTE_ARC_LEFT(    55.00f,  95, 55.0f),                        /*  5: step_R_bot -> step_R_top (L90) */
+    ROUTE_ARC_LEFT(    22.00f,  65, 55.0f),                        /*  2: chamf_top -> step_L_top (L90) */
+    ROUTE_ARC_RIGHT(   55.00f, 120, 65.0f),                        /*  3: step_L_top -> step_L_bot (R90) */
+    ROUTE_ARC_RIGHT(   55.00f, 120, 65.0f),                        /*  4: step_L_bot -> step_R_bot (R90) */
+    ROUTE_ARC_LEFT(    55.00f, 120, 65.0f),                        /*  5: step_R_bot -> step_R_top (L90) */
     ROUTE_CUSTOM_TURN(128.00f, 120, 45.0f,  120.0f, false,  8.0f), /*  6: step_R_top -> R (过60°交叉X, R120枢轴) */
     ROUTE_CUSTOM_TURN( 32.00f,  80, 45.0f,  120.0f, false,  8.0f), /*  7: R -> Apex (R120枢轴) */
     ROUTE_CUSTOM_TURN( 60.00f,  95, 45.0f,  120.0f, false,  8.0f), /*  8: Apex -> B (过60°交叉X, R120枢轴) */
-    ROUTE_CUSTOM_TURN(130.00f, 120, 55.0f,  -45.0f, true,   0.0f), /*  9: B -> D_L 入九宫格349 (L45圆弧) */
+    ROUTE_CUSTOM_TURN(130.00f, 160, 75.0f,  -45.0f, true,   0.0f), /*  9: B -> D_L 入九宫格349 (L45圆弧) */
     /* === 45° 3×3 菱形九宫格: 4 -> 3 -> 9 (镜像, 格内90°紧凑切点枢轴 c=45 ap=7.5, 直穿58 ap=7.5, 出口ap=10.0) === */
     ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 10: G(0,0) -> G(1,0) (R90) */
     ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 11: G(1,0) -> G(1,1) (L90) */
@@ -236,17 +236,17 @@ const RouteStep route[] = {
     ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 23: G(3,3) -> G(3,2) (L90) */
     ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 24: G(3,2) -> G(2,2) (L90) */
     ROUTE_PIVOT_LEFT(  23.50f,  50, 45.0f, 10.0f),                 /* 25: G(2,2) -> G(2,3) (L90) */
-    ROUTE_CUSTOM_TURN( 26.00f,  70, 50.0f,   45.0f, true,   0.0f), /* 26: G(2,3) -> D_R 出九宫格 (R45圆弧) */
+    ROUTE_CUSTOM_TURN( 26.00f,  90, 75.0f,   45.0f, true,   0.0f), /* 26: G(2,3) -> D_R 出九宫格 (R45圆弧) */
     /* === 中段阶梯、140cm竖直段、8字双复合多边形与顶边终点 (镜像) === */
-    ROUTE_ARC_LEFT(    24.00f,  50, 50.0f),                        /* 27: D_R -> jog_L_top (L90) */
-    ROUTE_ARC_RIGHT(   48.00f, 100, 55.0f),                        /* 28: jog_L_top -> jog_L_bot (R90) */
-    ROUTE_ARC_RIGHT(   65.00f, 105, 55.0f),                        /* 29: jog_L_bot -> v140_bot (R90) */
-    ROUTE_ARC_LEFT(   118.00f, 120, 55.0f),                        /* 30: v140_bot -> v140_top (L90) */
+    ROUTE_ARC_LEFT(    24.00f,  70, 55.0f),                        /* 27: D_R -> jog_L_top (L90) */
+    ROUTE_ARC_RIGHT(   48.00f, 150, 65.0f),                        /* 28: jog_L_top -> jog_L_bot (R90) */
+    ROUTE_ARC_RIGHT(   82.00f, 158, 65.0f),                        /* 29: jog_L_bot -> v140_bot (R90) */
+    ROUTE_ARC_LEFT(   145.00f, 240, 65.0f),                        /* 30: v140_bot -> v140_top (L90) */
     ROUTE_CUSTOM_TURN( 81.00f,  65, 45.0f, -150.0f, false, 18.0f), /* 31: v140_top -> U0 (L150紧凑枢轴入下环左侧U0->U1) */
     ROUTE_CUSTOM_TURN( 65.00f,  45, 45.0f,   10.0f, false,  6.0f), /* 32: U0->U1->U2->U3 八字中心 (门禁42cm, 见斜线锁航向ap=6即R10右偏对齐U3->L5) */
     ROUTE_CUSTOM_TURN( 32.00f,  45, 45.0f,  -72.0f, false,  4.0f), /* 33: U3->L5 环岛右上折角 (门禁9cm接ap=6已出U3, 15cm开尖角脱线, L72 ap=4.0) */
-    ROUTE_CUSTOM_TURN( 48.00f,  45, 45.0f,  -58.0f, false, 24.0f), /* 34: L5->L4->ret_R (纯惯导直冲25cm跨过八字顶边横线, 见顶边长直道即L58上200巡线) */
-    ROUTE_STOP(       700.00f, 150, 50.0f),                        /* 35: ret_R -> ret_L (720.29cm直道终点T杠停车) */
+    ROUTE_CUSTOM_TURN( 48.00f,  45, 45.0f,  -58.0f, false, 24.0f), /* 34: L5->L4->ret_R (纯惯导直冲25cm跨过八字顶边横线, 见顶边长直道即L58上240巡线) */
+    ROUTE_STOP(       700.00f, 240, 50.0f),                        /* 35: ret_R -> ret_L (720.29cm直道终点T杠停车) */
 };
 
 #elif (ROUTE_SCHEME_SELECT == 6) /* 方案 6: 赛道B · 九宫格248 (上下对称) */
@@ -254,14 +254,14 @@ const RouteStep route[] = {
     /* === 起点段、U型阶梯与60°等边三角形 (全镜像 L<->R) === */
     ROUTE_CUSTOM_TURN( 45.00f,  90, 45.0f,  -45.0f, false,  4.0f), /*  0: start_mid -> chamf_bot (-45°枢轴) */
     ROUTE_CUSTOM_TURN( 20.00f,  60, 45.0f,  -45.0f, false,  3.0f), /*  1: chamf_bot -> chamf_top (-45°枢轴) */
-    ROUTE_ARC_LEFT(    22.00f,  55, 55.0f),                        /*  2: chamf_top -> step_L_top (L90) */
-    ROUTE_ARC_RIGHT(   55.00f,  95, 55.0f),                        /*  3: step_L_top -> step_L_bot (R90) */
-    ROUTE_ARC_RIGHT(   55.00f,  95, 55.0f),                        /*  4: step_L_bot -> step_R_bot (R90) */
-    ROUTE_ARC_LEFT(    55.00f,  95, 55.0f),                        /*  5: step_R_bot -> step_R_top (L90) */
+    ROUTE_ARC_LEFT(    22.00f,  65, 55.0f),                        /*  2: chamf_top -> step_L_top (L90) */
+    ROUTE_ARC_RIGHT(   55.00f, 120, 65.0f),                        /*  3: step_L_top -> step_L_bot (R90) */
+    ROUTE_ARC_RIGHT(   55.00f, 120, 65.0f),                        /*  4: step_L_bot -> step_R_bot (R90) */
+    ROUTE_ARC_LEFT(    55.00f, 120, 65.0f),                        /*  5: step_R_bot -> step_R_top (L90) */
     ROUTE_CUSTOM_TURN(128.00f, 120, 45.0f,  120.0f, false,  8.0f), /*  6: step_R_top -> R (过60°交叉X, R120枢轴) */
     ROUTE_CUSTOM_TURN( 32.00f,  80, 45.0f,  120.0f, false,  8.0f), /*  7: R -> Apex (R120枢轴) */
     ROUTE_CUSTOM_TURN( 60.00f,  95, 45.0f,  120.0f, false,  8.0f), /*  8: Apex -> B (过60°交叉X, R120枢轴) */
-    ROUTE_CUSTOM_TURN(130.00f, 120, 55.0f,  -45.0f, true,   0.0f), /*  9: B -> D_L 入九宫格248 (L45圆弧) */
+    ROUTE_CUSTOM_TURN(130.00f, 160, 75.0f,  -45.0f, true,   0.0f), /*  9: B -> D_L 入九宫格248 (L45圆弧) */
     /* === 45° 3×3 菱形九宫格: 4 -> 2 -> 8 (镜像, 格内90°紧凑切点枢轴 c=45 ap=7.5, 直穿58 ap=7.5) === */
     ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 10: G(0,0) -> G(1,0) (R90) */
     ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 11: G(1,0) -> G(1,1) (L90) */
@@ -279,17 +279,17 @@ const RouteStep route[] = {
     ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 23: G(3,2) -> G(3,1) (L90) */
     ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 24: G(3,1) -> G(2,1) (L90) */
     ROUTE_PIVOT_LEFT(  58.00f,  95, 45.0f,  7.5f),                 /* 25: G(2,1) -> G(2,2)直穿 -> G(2,3) (L90) */
-    ROUTE_CUSTOM_TURN( 26.00f,  70, 50.0f,   45.0f, true,   0.0f), /* 26: G(2,3) -> D_R 出九宫格 (R45圆弧) */
+    ROUTE_CUSTOM_TURN( 26.00f,  90, 75.0f,   45.0f, true,   0.0f), /* 26: G(2,3) -> D_R 出九宫格 (R45圆弧) */
     /* === 中段阶梯、140cm竖直段、8字双复合多边形与顶边终点 (镜像) === */
-    ROUTE_ARC_LEFT(    24.00f,  50, 50.0f),                        /* 27: D_R -> jog_L_top (L90) */
-    ROUTE_ARC_RIGHT(   48.00f, 100, 55.0f),                        /* 28: jog_L_top -> jog_L_bot (R90) */
-    ROUTE_ARC_RIGHT(   65.00f, 105, 55.0f),                        /* 29: jog_L_bot -> v140_bot (R90) */
-    ROUTE_ARC_LEFT(   118.00f, 120, 55.0f),                        /* 30: v140_bot -> v140_top (L90) */
+    ROUTE_ARC_LEFT(    24.00f,  70, 55.0f),                        /* 27: D_R -> jog_L_top (L90) */
+    ROUTE_ARC_RIGHT(   48.00f, 150, 65.0f),                        /* 28: jog_L_top -> jog_L_bot (R90) */
+    ROUTE_ARC_RIGHT(   82.00f, 158, 65.0f),                        /* 29: jog_L_bot -> v140_bot (R90) */
+    ROUTE_ARC_LEFT(   145.00f, 240, 65.0f),                        /* 30: v140_bot -> v140_top (L90) */
     ROUTE_CUSTOM_TURN( 81.00f,  65, 45.0f, -150.0f, false, 18.0f), /* 31: v140_top -> U0 (L150紧凑枢轴入下环左侧U0->U1) */
     ROUTE_CUSTOM_TURN( 65.00f,  45, 45.0f,   10.0f, false,  6.0f), /* 32: U0->U1->U2->U3 八字中心 (门禁42cm, 见斜线锁航向ap=6即R10右偏对齐U3->L5) */
     ROUTE_CUSTOM_TURN( 32.00f,  45, 45.0f,  -72.0f, false,  4.0f), /* 33: U3->L5 环岛右上折角 (门禁9cm接ap=6已出U3, 15cm开尖角脱线, L72 ap=4.0) */
-    ROUTE_CUSTOM_TURN( 48.00f,  45, 45.0f,  -58.0f, false, 24.0f), /* 34: L5->L4->ret_R (纯惯导直冲25cm跨过八字顶边横线, 见顶边长直道即L58上200巡线) */
-    ROUTE_STOP(       700.00f, 150, 50.0f),                        /* 35: ret_R -> ret_L (720.29cm直道终点T杠停车) */
+    ROUTE_CUSTOM_TURN( 48.00f,  45, 45.0f,  -58.0f, false, 24.0f), /* 34: L5->L4->ret_R (纯惯导直冲25cm跨过八字顶边横线, 见顶边长直道即L58上240巡线) */
+    ROUTE_STOP(       700.00f, 240, 50.0f),                        /* 35: ret_R -> ret_L (720.29cm直道终点T杠停车) */
 };
 #else
 #error "Unsupported ROUTE_SCHEME_SELECT value"

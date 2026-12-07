@@ -16,6 +16,16 @@
 #error "ENCODER_CONTROL_ENABLED must be 0 or 1"
 #endif
 
+/* 禁止在非路口（纯直线）上提前打开转向门禁：
+ * 1 = 在纯直线上（未到段距且无明确交叉/横杠路口特征时）禁止提前打开转向门禁与放宽候选门槛；
+ * 0 = 允许按前瞻窗口提前打开转向门禁。 */
+#ifndef ROUTE_NO_EARLY_STRAIGHT_GATE
+#define ROUTE_NO_EARLY_STRAIGHT_GATE 1
+#endif
+#if ROUTE_NO_EARLY_STRAIGHT_GATE != 0 && ROUTE_NO_EARLY_STRAIGHT_GATE != 1
+#error "ROUTE_NO_EARLY_STRAIGHT_GATE must be 0 or 1"
+#endif
+
 /* 预设路径开关：0 仅沿白线巡线，1 按 route_table.c 执行距离/路口/STOP。
  * 当前默认 1（2026 决赛正式赛道预设路径，可通过 -DPRESET_ROUTE_ENABLED=0 切回纯巡线）。
  * 路径使用厘米定位，置 1 时必须同时开启 ENCODER_CONTROL_ENABLED。
@@ -47,7 +57,7 @@
 #define ROUTE_TRACK_A                 0
 #define ROUTE_TRACK_B                 1
 #ifndef ROUTE_TRACK_SIDE
-#define ROUTE_TRACK_SIDE              ROUTE_TRACK_A
+#define ROUTE_TRACK_SIDE              ROUTE_TRACK_B
 #endif
 #if ROUTE_TRACK_SIDE != ROUTE_TRACK_A && ROUTE_TRACK_SIDE != ROUTE_TRACK_B
 #error "ROUTE_TRACK_SIDE must be ROUTE_TRACK_A(0) or ROUTE_TRACK_B(1)"
@@ -571,7 +581,7 @@
 
 /* 正常巡线外轮目标最多领先较快实测轮速 45 cm/s：释放 200g 轻量化高推重比直道爆发力。 */
 #ifndef TRACKING_SPEED_LEAD_CM_S
-#define TRACKING_SPEED_LEAD_CM_S     45.0f
+#define TRACKING_SPEED_LEAD_CM_S     80.0f
 #endif
 #ifndef TARGET_RISE_CM_S2
 #define TARGET_RISE_CM_S2           1000.0f
@@ -843,7 +853,7 @@
 #ifndef BRAKING_SAFE_DECEL_CM_S2
 /* 轻量化 (<200g) + 无刷负压起调安全减速度（cm/s²）：
  * 实车按 g_diagnostics.braking_accel_min_cm_s2 实测标定后取 0.8×min（启用反刹后可上探 500~700）。 */
-#define BRAKING_SAFE_DECEL_CM_S2 350.0f
+#define BRAKING_SAFE_DECEL_CM_S2 450.0f
 #endif
 #define BRAKING_DISTANCE_MARGIN_CM 2.0f
 #define BRAKING_TARGET_JERK_CM_S3 12000.0f /* 包络加速度爬升率：0.08 s 内达 1000 cm/s² 满斜率。 */

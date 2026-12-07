@@ -1101,8 +1101,23 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
                              (uint32_t)(now - p->approach_center_ms) < JUNCTION_CENTER_MEMORY_MS &&
                              d >= p->approach_center_cm &&
                              d - p->approach_center_cm <= JUNCTION_CENTER_MEMORY_CM;
+        bool gate_ready = route_target_ready(p, d, true);
+#if ROUTE_NO_EARLY_STRAIGHT_GATE
+        /* 禁止在非路口即纯直线上提前打开转向门禁：
+         * 16 路下单条直线/斜摆仅 1~5 路，真实直角/十字必 >=6 路或跨区/全白；
+         * 纯直线上（未到段距且无明确路口宽度/多区特征）禁止开闸与放行候选。 */
+        uint8_t straight_max_bits = (GRAY_CHANNEL_COUNT == 16U) ? 5U : 3U;
+        bool pure_straight_obs = (o.region_count == 1U && o.white_count <= straight_max_bits &&
+                                  o.line_mask != GRAY_MASK_ALL);
+        if (gate_ready && s.segment_length_cm > 0.0f && pure_straight_obs &&
+            (((s.action == LEFT || s.action == RIGHT)) ||
+             (s.action == CUSTOM_TURN && fabsf(o.position) <= JUNCTION_CENTER_LIMIT &&
+              d - p->origin_cm < s.segment_length_cm - GRAY_FORWARD_OFFSET_CM))) {
+            gate_ready = false;
+        }
+#endif
         bool target_wide_history =
-            route_target_ready(p, d, true) && o.white_count >= GRAY_HISTORY_WIDE_MIN_BITS &&
+            gate_ready && o.white_count >= GRAY_HISTORY_WIDE_MIN_BITS &&
             ((o.region_count == 1U &&
               ((o.line_mask & GRAY_CENTER_MASK) != 0U || branch_sides(o) != 0U)) ||
              (o.region_count == 2U && (o.line_mask & GRAY_CENTER_MASK) != 0U) ||
@@ -1111,13 +1126,19 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         bool history = (p->state == ROUTE_CANDIDATE && d >= p->entry_cm) || recent_center ||
                        o.line_mask == GRAY_MASK_ALL || target_wide_history;
         if (((p->index > 0U && p->steps[p->index - 1U].action == HEXAGON) || s.action == HEXAGON) &&
-            route_target_ready(p, d, true) && o.white_count >= GRAY_PASS_BRANCH_MIN_WIDTH) {
+            gate_ready && o.white_count >= GRAY_PASS_BRANCH_MIN_WIDTH) {
             history = true;
             p->smooth_edge_sides = 0;
         }
         uint8_t sides = 0;
         JunctionEvidence kind = junction_shape(o, &sides);
-        if (GRAY_CHANNEL_COUNT == 16U && route_target_ready(p, d, true) &&
+#if ROUTE_NO_EARLY_STRAIGHT_GATE
+        if ((s.action == LEFT || s.action == RIGHT) && s.segment_length_cm > 0.0f && pure_straight_obs) {
+            kind = JUNCTION_EVIDENCE_NONE;
+            sides = 0;
+        }
+#endif
+        if (GRAY_CHANNEL_COUNT == 16U && gate_ready &&
             o.region_count >= 2U && o.white_count >= 10U &&
             (o.line_mask & GRAY_CENTER_MASK) != 0U) {
             /* 16 路十字/T 口若个别通道因反光/褶皱临界跌落拆成 2~3 区（总白路仍 >=10 路），
@@ -1128,11 +1149,11 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
                 sides = outer;
             }
         }
-        bool fork_ready = route_action_is_fork(s.action) && route_target_ready(p, d, true);
+        bool fork_ready = route_action_is_fork(s.action) && gate_ready;
         float bend_angle = (s.action == CUSTOM_TURN) ? fabsf(s.angle_deg) : 0.0f;
         bool bend_gate = s.action == CUSTOM_TURN && s.segment_length_cm > 0.0f &&
                          bend_angle >= 15.0f && bend_angle <= 90.0f &&
-                         route_target_ready(p, d, true);
+                         gate_ready;
         /* 仅 >=60° 尖锐折角（如 72° 环岛 L5）放宽偏位至 2.0 并启用尖端脱线触发；
          * 45° 折弯（如起点第 0 步）保持 3.0 偏位门槛，且非圆弧 45° 须待探头到达弯点
          *（d - origin >= segment_length - GRAY_FORWARD_OFFSET_CM）后才允许 bend_deflected，
@@ -1161,7 +1182,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             d - p->origin_cm >= s.segment_length_cm - GRAY_FORWARD_OFFSET_CM)
             history = true;
         bool sharp_fork_ready = s.action == CUSTOM_TURN && bend_angle > 90.0f &&
-                                bend_angle < 175.0f && route_target_ready(p, d, true);
+                                bend_angle < 175.0f && gate_ready;
         if ((fork_ready || sharp_fork_ready) && kind == JUNCTION_EVIDENCE_NONE) {
             if (o.region_count == 2U && o.white_count >= 2U) {
                 /* 对称 Y 型分叉或大锐角分叉折返（如 0x66 / 0x42）：门禁到达后接受无中心路双区域证据。 */
@@ -1178,7 +1199,8 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             /* 浅角纯折弯或锐角顶点脱线（15°~90° CUSTOM_TURN 无支线）：按目标方向作为折弯候选。 */
             kind = JUNCTION_EVIDENCE_CENTER_BRANCH;
             sides = s.angle_deg > 0.0f ? 2U : 1U;
-        } else if ((s.action == LEFT || s.action == RIGHT) && route_target_ready(p, d, true) &&
+        } else if ((s.action == LEFT || s.action == RIGHT) && gate_ready &&
+                   s.segment_length_cm <= 60.0f &&
                    kind == JUNCTION_EVIDENCE_NONE && o.region_count == 1U &&
                    o.white_count >= GRAY_JUNCTION_MIN_BITS &&
                    o.white_count > JUNCTION_EDGE_MAX_WIDTH) {
