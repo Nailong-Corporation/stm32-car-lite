@@ -21,7 +21,9 @@ static float wrap_angle_rad(float a)
 static bool route_owns_gray_loss(const RoutePlanner *p)
 {
     return p->state==ROUTE_BRAKING || p->state==ROUTE_RECOVERING ||
-        p->state==ROUTE_EXECUTING || p->state==ROUTE_CLEARING;
+        p->state==ROUTE_EXECUTING || p->state==ROUTE_CLEARING ||
+        ((p->state==ROUTE_FOLLOW || p->state==ROUTE_CANDIDATE) &&
+         route_is_ins_straight_push(p));
 }
 
 /* A front sensor may capture a perpendicular exit while the axle still yaws.
@@ -159,14 +161,15 @@ static bool compute_heading_hold_steering(LineFollow *f, float target_heading,
 }
 #endif
 
-/* 只记录请求结果，不排队、不放宽连续白线与故障门禁。 */
-static bool start_allowed(LineFollow *f, bool stable)
+/* 只记录请求结果，不排队、不放宽故障与灰度总线健康门禁；
+ * 比赛要求方框内发车，允许发车时未压在线上（进入 start_line_seeking 直行捕线）。 */
+static bool start_allowed(LineFollow *f)
 {
     if (locked(f->stop_reason)) {
         f->start_result = LINE_START_REJECTED_FAULT;
         return false;
     }
-    if (!stable) {
+    if (!f->gray_bus_healthy) {
         f->start_result = LINE_START_REJECTED_LINE;
         return false;
     }
@@ -272,6 +275,8 @@ void line_follow_stop(LineFollow *f, LineStopReason reason)
     f->post_turn_heading_rad = 0.0f;
     f->held_pwm_correction = 0.0f;
     f->have_reliable = f->abnormal = false;
+    f->start_line_seeking = false;
+    f->start_seek_distance_cm = 0.0f;
     f->valid_count = 0;
     f->single_line_count = 0;
     f->gray_fault_streak = 0U;
@@ -476,16 +481,43 @@ static void open_loop_update(LineFollow *f, GrayObservation obs, uint32_t now_ms
     bool stable = f->valid_count >= LINE_CONFIRM_SAMPLES && f->gray_bus_healthy;
     bool start_stable = f->single_line_count >= LINE_CONFIRM_SAMPLES && f->gray_bus_healthy;
     if (f->state == LINE_IDLE || f->state == LINE_STOPPED) {
-        if (!start_request || !start_allowed(f, start_stable)) return;
+        if (!start_request || !start_allowed(f)) return;
         f->start_result = LINE_START_ACCEPTED;
-        f->state = LINE_TRACKING;
+        f->start_line_seeking = !start_stable;
+        f->start_seek_ms = now_ms;
+        f->start_seek_distance_cm = 0.0f;
+        f->state = f->start_line_seeking ? LINE_GAP_HOLD : LINE_TRACKING;
         f->stop_reason = LINE_STOP_NONE;
         f->stop_snapshot = (LineStopSnapshot){0};
+        f->have_reliable = start_stable;
+        f->last_reliable_ms = now_ms;
+        f->abnormal = false;
         f->base = 0.0f;
         f->startup_elapsed_s = 0.0f;
         f->braking_slew = (BrakingSlew){0};
         f->braking_active=false;
         pid_reset(&f->pid);
+    }
+    if (f->start_line_seeking) {
+        if (narrow && stable) {
+            f->start_line_seeking = false;
+            f->have_reliable = true;
+            f->last_reliable_ms = now_ms;
+            f->reliable_position = obs.position;
+            f->abnormal = false;
+            pid_reset(&f->pid);
+        } else {
+            if ((LOST_LINE_STOP_ENABLED || PRESET_ROUTE_ENABLED) &&
+                (uint32_t)(now_ms - f->start_seek_ms) >= START_LINE_SEEK_TIMEOUT_MS) {
+                line_follow_stop(f, LINE_STOP_LOST);
+                return;
+            }
+            /* 方框内直行捕线：无线与方框边缘全白均不作为歧义处理，直行直到捕线。 */
+            f->state = LINE_GAP_HOLD;
+            f->abnormal = false;
+            pwm_output(f, OPEN_LOOP_BASE_PWM, 0.0f, dt);
+            return;
+        }
     }
     if ((LOST_LINE_STOP_ENABLED || PRESET_ROUTE_ENABLED) && f->abnormal &&
         (uint32_t)(now_ms - f->last_reliable_ms) >= INTERFERENCE_TIMEOUT_MS) {
@@ -639,6 +671,20 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         if (start_request) f->start_result = LINE_START_REJECTED_FAULT;
         return;
     }
+    if (f->start_line_seeking) {
+        /* 捕线前不计正式里程与位姿坐标，仅累计安全边界距离；轮速与航向继续正常更新。 */
+        f->start_seek_distance_cm += fabsf(f->odometry.distance_cm);
+        f->odometry.distance_cm = 0.0f;
+        f->odometry.left_distance_cm = 0.0f;
+        f->odometry.right_distance_cm = 0.0f;
+        f->odometry.sensor_distance_cm = 0.0f;
+        f->odometry.x_cm = 0.0f;
+        f->odometry.y_cm = 0.0f;
+        float s_h, c_h;
+        fast_sincosf(f->odometry.heading_rad, &s_h, &c_h);
+        f->odometry.sensor_x_cm = GRAY_FORWARD_OFFSET_CM * c_h;
+        f->odometry.sensor_y_cm = GRAY_FORWARD_OFFSET_CM * s_h;
+    }
     if (heading_primed) {
         float rate = (f->odometry.heading_rad - previous_heading) / dt;
         float alpha = dt / (JUNCTION_YAW_FILTER_TAU_S + dt);
@@ -675,7 +721,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
     bool stable = f->valid_count >= LINE_CONFIRM_SAMPLES && f->gray_bus_healthy;
     bool start_stable = f->single_line_count >= LINE_CONFIRM_SAMPLES && f->gray_bus_healthy;
     if (f->state == LINE_IDLE || f->state == LINE_STOPPED) {
-        if (!start_request || !start_allowed(f, start_stable)) return;
+        if (!start_request || !start_allowed(f)) return;
 #if PRESET_ROUTE_ENABLED
         if (!f->route.valid) {
             line_follow_stop(f, LINE_STOP_ROUTE);
@@ -698,14 +744,32 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         f->odometry.x_cm = f->odometry.y_cm = 0.0f;
         f->odometry.sensor_x_cm = GRAY_FORWARD_OFFSET_CM;
         f->odometry.sensor_y_cm = 0.0f;
+        if (!start_stable) {
+            f->odometry.distance_cm = 0.0f;
+            f->odometry.left_distance_cm = 0.0f;
+            f->odometry.right_distance_cm = 0.0f;
+            f->odometry.sensor_distance_cm = 0.0f;
+        }
         route_start(&f->route, f->odometry.distance_cm, now_ms);
+#else
+        if (!start_stable) {
+            f->odometry.distance_cm = 0.0f;
+            f->odometry.left_distance_cm = 0.0f;
+            f->odometry.right_distance_cm = 0.0f;
+            f->odometry.sensor_distance_cm = 0.0f;
+            f->odometry.x_cm = f->odometry.y_cm = 0.0f;
+        }
 #endif
         f->start_result = LINE_START_ACCEPTED;
-        f->state = LINE_TRACKING;
+        f->start_line_seeking = !start_stable;
+        f->start_seek_ms = now_ms;
+        f->start_seek_distance_cm = 0.0f;
+        f->hold_heading_rad = f->odometry.heading_rad;
+        f->state = f->start_line_seeking ? LINE_GAP_HOLD : LINE_TRACKING;
         f->stop_reason = LINE_STOP_NONE;
         f->stop_snapshot = (LineStopSnapshot){0};
         f->last_reliable_ms = now_ms;
-        f->have_reliable = true;
+        f->have_reliable = start_stable;
         f->abnormal = false;
         f->base = 0.0f;
         f->startup_elapsed_s = 0.0f;
@@ -729,6 +793,54 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         pid_reset(&f->pid);
         steer_inner_reset(&f->inner_yaw);
         speed_control_reset(&f->speed);
+    }
+    if (f->start_line_seeking) {
+        if (narrow && stable) {
+            /* 捕线成功：从此帧起归零里程/路径原点并切入正常巡线。 */
+            f->start_line_seeking = false;
+            f->have_reliable = true;
+            f->last_reliable_ms = now_ms;
+            f->reliable_position = obs.position;
+            f->abnormal = false;
+            f->braking_active = false;
+            f->braking_speed_primed = false;
+            f->braking_reverse_ms = 0;
+            f->braking_reverse_active = false;
+            heading_history_reset(f);
+            pid_reset(&f->pid);
+#if PRESET_ROUTE_ENABLED
+            route_start(&f->route, f->odometry.distance_cm, now_ms);
+#endif
+        } else {
+            if ((LOST_LINE_STOP_ENABLED || PRESET_ROUTE_ENABLED) &&
+                ((uint32_t)(now_ms - f->start_seek_ms) >= START_LINE_SEEK_TIMEOUT_MS ||
+                 f->start_seek_distance_cm >= START_LINE_SEEK_MAX_CM)) {
+                line_follow_stop(f, LINE_STOP_LOST);
+                return;
+            }
+            /* 方框内直行捕线：保持初始发车航向直行；无线及方框边缘全白不作为歧义处理。 */
+            f->state = LINE_GAP_HOLD;
+            f->abnormal = false;
+#if PRESET_ROUTE_ENABLED
+            float launch_speed = fminf(route_cruise_speed(&f->route), START_LINE_SEEK_SPEED_CM_S);
+#else
+            float launch_speed = fminf(LINE_FOLLOW_SPEED_CM_S, START_LINE_SEEK_SPEED_CM_S);
+#endif
+            float correction = 0.0f;
+            if (!compute_heading_hold_steering(f, f->hold_heading_rad, 0.0f,
+                                               launch_speed, dt, &correction)) {
+                line_follow_stop(f, LINE_STOP_FAULT);
+                return;
+            }
+            outer_targets(f, launch_speed, correction, dt);
+            f->speed.traction_accel_cm_s2 = PROFILE_TRACTION_ACCEL_CM_S2;
+            if (!speed_control_update_decel(&f->speed, f->left_target_cm_s, f->right_target_cm_s,
+                                            f->odometry.left_speed_cm_s, f->odometry.right_speed_cm_s,
+                                            dt, false, false, &f->command)) {
+                line_follow_stop(f, LINE_STOP_ENCODER);
+            }
+            return;
+        }
     }
 #if PRESET_ROUTE_ENABLED
     bool bar_hold_loss=f->route.bar_hold_state!=ROUTE_BAR_HOLD_NONE &&
@@ -1126,6 +1238,20 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             f->base=.5f*(f->left_target_cm_s+f->right_target_cm_s);
             f->correction=.5f*(f->left_target_cm_s-f->right_target_cm_s);
         }
+    } else if((f->route.state==ROUTE_FOLLOW || f->route.state==ROUTE_CANDIDATE) &&
+              route_is_ins_straight_push(&f->route)) {
+        /* 纯惯导直冲出八字：全程锁定上一步出弯航向直行，彻底免疫八字底边短横线拉偏，直至见到长直道再起转。 */
+        f->state=LINE_JUNCTION;
+        f->abnormal=false;
+        f->have_reliable=true;
+        f->last_reliable_ms=now_ms;
+        pid_reset(&f->pid);
+        float ins_speed=fminf(base_speed,fminf(step.turn_speed,WHEEL_TARGET_MAX_CM_S));
+        float correction=0.0f;
+        if(!compute_heading_hold_steering(f,f->route.line_exit_heading_rad,0.0f,ins_speed,dt,&correction)) {
+            line_follow_stop(f,LINE_STOP_FAULT);return;
+        }
+        straight_targets(f,ins_speed,correction,dt);
     } else if(fork_track_ok) {
         /* 分叉路口选边高速巡线：全程不停车、不做陀螺仪定点转向，直接沿左/右目标分支连续巡线。 */
         if (f->abnormal) {
@@ -1672,6 +1798,13 @@ void line_follow_update(LineFollow *f, GrayObservation obs, EncoderCounts counts
 float line_follow_recommended_esc_throttle(const LineFollow *f)
 {
     if (!f || f->state == LINE_IDLE || f->state == LINE_STOPPED) return 0.0f;
+    if (f->start_line_seeking) {
+#if PRESET_ROUTE_ENABLED
+        return ESC_CRUISE_THROTTLE;
+#else
+        return PROFILE_ESC_CRUISE_THROTTLE;
+#endif
+    }
 #if PRESET_ROUTE_ENABLED
     if (f->route.state == ROUTE_BRAKING || f->braking_reverse_active)
         return ESC_BRAKE_THROTTLE;

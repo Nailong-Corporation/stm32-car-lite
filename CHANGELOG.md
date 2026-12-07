@@ -6,6 +6,58 @@
 
 ---
 
+## 2026-12-07
+
+### 环岛右下折角（L5）拆分显式 ±72° 紧凑切点枢轴步，并补齐锐角尖端脱线 `bend_line_end` 触发
+- **根因**：拆分八字中心（U3）后，原第 33 行（`U3->L5->L4`）在 `L5` 处无显式转向步；拆分 `L5` 为 `±72°` 紧凑枢轴后，`L5` 为无直行续线的尖角，探头高速越过顶点会直接从居中/小偏位跌入 `GRAY_NONE (0x0000)`，未满足原 `bend_deflected`（`o.kind == GRAY_VALID && |position| >= 3.0`）而被重置回 `ROUTE_FOLLOW`，随后落入 `LINE_GAP_HOLD` 笔直冲出赛道。
+- **固件改动**：
+  - [`src/route.c`](src/route.c)：对 `45°~90°` `CUSTOM_TURN`（`bend_gate`）将 `bend_deflected` 偏位门槛由 `3.0` 降至 `2.0`；并对非圆弧 `45°<=|angle|<90°` `CUSTOM_TURN` 新增 `bend_line_end`（本段确认过中心线 `have_approach_center` 且过门禁后探头越过尖角进入 `GRAY_NONE` 即按目标方向触发，不再因 1.5 cm `recent_center` 过期失效，同时杜绝全程无线盲转）。
+  - [`include/route.h`](include/route.h) / [`src/route.c`](src/route.c) / [`src/line_follow.c`](src/line_follow.c)：
+    - 新增 `route_is_ins_straight_push()` 纯惯导直冲出八字模式（`CUSTOM_TURN && !arc && turn_approach_cm >= 20`）：前段（`< segment_length - LOOKAHEAD`）全程冻结灰度外环、按上步出弯航向 `line_exit_heading_rad` 纯陀螺仪直行（同时托管丢线保护，免疫八字底边短横线拉偏与跨间隙误停），越过 `25 cm` 门禁后一见底边长直道（`>= 2` 路白线连续 2 帧）或达满段距即直行 `8 cm` 对准轴心并做 `±58°` 枢轴切入终点直道；
+    - `update_bar_hold()` 对小角度直穿交叉口（`CUSTOM_TURN && |angle| < 15°`，即八字中心 `U3`）在门禁已开后一见斜交叉双区或加宽分支即刻锁直航向，防止外侧斜线拉偏灰度外环。
+  - [`src/route_table.c`](src/route_table.c)：全 6 套方案（共 36 行，A/B 严格镜像）第 32 行（`U3`）调整为 `65.00f / ∓10.0f / ap=6.0f`（DAP 证实第 32 行已准确于 `U3` 触发，增大左偏角由 `5°` 到 `10°` 并缩短直行由 `10 cm` 到 `6 cm`，消除出 `U3` 车头偏右、白线在左的偏差）、第 33 行（`U3->L5`）对应设为 `32.00f`、第 34 行（`L5->L4->ret_R`）保持 `ROUTE_CUSTOM_TURN(48.00f, 45, 45.0f, 58.0f / -58.0f, false, 24.0f)`。
+  - [`test/test_finals_routes.c`](test/test_finals_routes.c) / [`test/run_finals_routes_tests.sh`](test/run_finals_routes_tests.sh)：更新 36 行与 A/B 镜像校验，新增 `test_sharp_bend_line_end_trigger()` 验证 `±72°` 尖角脱线在门禁前不误触、过门禁后立即触发 `ROUTE_EXECUTING`。
+
+### 修复 16 路九宫格短段路口漏检（偏心外侧分支、宽分支历史门槛与横移误杀）
+- **根因**：九宫格单格 `40 cm`，90° 紧凑切点枢轴（`ap = 7.5 cm`）出弯后仅余约 `15–18 cm` 即遇下一路口，车体常带着轻微偏心/余摆进路口，在 16 路（`0.8 cm` 间距）下同时触发三处过严门槛导致漏检：
+  1. [`include/motion_config.h`](include/motion_config.h)：16 路 `JUNCTION_EDGE_MAX_WIDTH = 6U`（`4.8 cm`，约 2 倍单线宽），导致出弯收敛锁存 `smooth_edge_sides` 后将 5~6 路真实 L/T 分支误杀为 `JUNCTION_REJECT_SMOOTH_EDGE`。
+  2. [`include/gray_bus_config.h`](include/gray_bus_config.h)：16 路 `GRAY_HISTORY_WIDE_MIN_BITS = 9U`（`7.2 cm`），偏心进 L/T 路口仅点亮 6~8 路且 `recent_center` 未命中时直接报 `JUNCTION_REJECT_HISTORY` 丢弃。
+  3. [`src/route.c`](src/route.c)：`LEFT`/`RIGHT` 门禁已开时缺少外侧偏心宽分支兜底（偏心 `> 1.6 cm` 未触及中心 4 路 `GRAY_CENTER_MASK` 时 `junction_shape()` 返回 `NONE`），且 1 路 ADC 临界断裂成 2 区域（`region_count == 2`）时未纳入 `history` 宽分支放行。
+- **固件改动**：
+  - [`include/motion_config.h`](include/motion_config.h)：16 路 `JUNCTION_EDGE_MAX_WIDTH` 由 `6U` 收紧至 `4U`（2~4 路单线仍受横移抑制，≥5 路真实分支不再被误杀）。
+  - [`include/gray_bus_config.h`](include/gray_bus_config.h)：16 路 `GRAY_HISTORY_WIDE_MIN_BITS` 由 `9U` 降至 `6U`。
+  - [`src/route.c`](src/route.c)：门禁已开（`route_target_ready`）时，`history` 放行 `>= GRAY_HISTORY_WIDE_MIN_BITS` 的外侧单区宽分支与触及中心的双区宽分支；`LEFT`/`RIGHT` 目标方向同侧单区宽分支（`>= GRAY_JUNCTION_MIN_BITS` 且 `> JUNCTION_EDGE_MAX_WIDTH`）即使未触及中心 4 路也按 `JUNCTION_EVIDENCE_CENTER_BRANCH` 确认。
+  - [`src/route_table.c`](src/route_table.c)：全 6 套方案九宫格单格枢轴行（不含 80 cm 直穿行 `58.00f` 与出口 `±45°` 圆弧行）`segment_length_cm` 由 `26.00f` 降至 `23.50f`（开门由 `3.0 cm` 提前至 `0.5 cm`，`ROUTE_CLEAR_POSE_CM = 2.0 cm` 退出后即立即可授权，杜绝单格行因前弯滑行/晚锚定导致 `route_target_ready == false` 而被判 `passing_junction` 正中直穿漏口）。
+  - [`test/test_finals_routes.c`](test/test_finals_routes.c)：新增 `test_nine_grid_offcenter_junctions()` 覆盖偏心 6 路外侧 L/T 分支（含横移锁存 + 单线负例）、7 路无 `recent_center` T 口及单路断裂 2 区域交叉口。
+- **验证**：`sh test/run_finals_routes_tests.sh`、`sh test/run_smooth_center_branch_tests.sh` 通过；`pio run` 通过（RAM `7648 B / 37.3%`，Flash `61948 B / 94.5%`）；尚未烧录实车验证。
+
+### 八字中心（U3）拆分小角度偏转步，消除 24 cm `bar_hold` 直穿偏右丢线
+- **根因**：原第 32 行将 `U0->U1->U2->U3(直穿)->L5->L4` 合并为单段 `188 cm` 且 `turn_approach_cm = 24.0f`（供 `L4` 冲到底边直道用）；过 `U3` 八字中心交叉口时，`update_bar_hold()` 触发并按 `24 cm` 盲走锁死入弯航向，而 `U3->L5` 相对 `U2->U3` 存在左偏折角，导致车头持续偏右直至探头脱线。
+- **固件改动**：
+  - [`src/route_table.c`](src/route_table.c)：全 6 套方案（赛道 A `1..3` 与赛道 B 镜像 `4..6`）将原第 32 行拆分为：
+    - 第 32 行（`U0->U1->U2->U3` 八字中心）：`ROUTE_CUSTOM_TURN(105.00f, 45, 45.0f, -12.0f / +12.0f, false, 10.0f)`（`|angle| < 15°` 不触发 `bend_gate`，仅在 `U3` 真实交叉口授权；短 `ap=10 cm` 并向左/镜像向右偏转 `12°` 对齐 `U3->L5`）。
+    - 第 33 行（`U3->L5->L4`）：`ROUTE_CUSTOM_TURN(72.00f, 45, 45.0f, 58.0f / -58.0f, false, 24.0f)`（门禁开在 `49 cm` 避开 `L5`，保持 `L4->ret_R` 的 `±58°` 枢轴与 `ap=24 cm`）。
+    - 方案 4 末行 `ROUTE_STOP` 同步镜像方案 1 的 `200 cm/s`，保持 A/B 35 行严格镜像。
+  - [`src/route.c`](src/route.c)：`route_turn_threshold_rad()` 对 `threshold > JUNCTION_TURN_TARGET_RAD` 增加小角度下限 `target + JUNCTION_WRONG_WAY_RAD`，确保 `±12°` 等小角 `CUSTOM_TURN` 在清口阶段保留至少 `20°` 超调裕量而不误报 `ROUTE_FAILURE_TURN_LIMIT`。
+  - [`test/test_finals_routes.c`](test/test_finals_routes.c) / [`test/run_finals_routes_tests.sh`](test/run_finals_routes_tests.sh)：更新 35 行与 A/B 镜像校验，新增 `test_figure8_center_small_turn()` 验证 `±12°` 枢轴与清口微超调。
+- **验证**：`sh test/run_finals_routes_tests.sh` 与 `sh test/run_host_tests.sh` 通过；`pio run` 通过（RAM `7648 B / 37.3%`，Flash `61820 B / 94.3%`）；尚未烧录实车验证。
+
+### 方框内发车直行捕线（保持姿态直行、忽略方框边缘全白、捕线后开始计距并巡线）
+- **固件改动**：
+  - [`include/motion_config.h`](include/motion_config.h)：新增 `START_LINE_SEEK_SPEED_CM_S`（默认 `HOLD_SPEED_CM_S`）、`START_LINE_SEEK_TIMEOUT_MS = 3000U`、`START_LINE_SEEK_MAX_CM = 80.0f`（均支持 `-D` 覆盖）。
+  - [`include/line_follow.h`](include/line_follow.h) / [`src/line_follow.c`](src/line_follow.c)：
+    - `start_allowed()` 不再要求发车瞬间已压在线上，仍严格保留故障锁存、标定、路径表与灰度总线健康（`gray_bus_healthy`）门禁。
+    - 收到发车信号时若未见连续 `LINE_CONFIRM_SAMPLES` 帧可靠窄线，立即进入 `start_line_seeking`（`LINE_GAP_HOLD`）保持初始发车航向直行（编码器模式调用 `compute_heading_hold_steering` + 速度闭环，开环模式直行输出）。
+    - 捕线前每周期清零正式里程/位姿坐标（`odometry.distance_cm = 0`, `x_cm = y_cm = 0`，内部累计 `start_seek_distance_cm` 仅作有界安全上限）且不推进路径；方框内无白线（`GRAY_NONE`）及方框边缘全白（`0xFFFF`/`0xFF`、`GRAY_AMBIGUOUS`）均不作为歧义处理、不触发 `bar_hold`/路口计数。
+    - 捕到连续 3 帧可靠窄线后退出 `start_line_seeking`，调用 `route_start(&f->route, 0.0f, now_ms)` 归零路径原点并平滑切入 `LINE_TRACKING`（不复位速度环与启动斜坡，避免速度跳变）。
+  - [`include/main.h`](include/main.h) / [`src/main.c`](src/main.c)：诊断新增 `g_diagnostics.start_line_seeking`；`timing_guard` 重置条件改为 `start_this_cycle && follow.start_result == LINE_START_ACCEPTED`。
+- **测试与构建验证**：
+  - 新增 [`test/test_gray_16ch.c`](test/test_gray_16ch.c) 16 路方框内发车闭环测试（`0x0000` → `0xFFFF` 全白方框边缘 → `0x0180` 捕线 + 航向扰动纠偏 + 捕线后起算里程），并同步更新 [`test/test_configured_start.c`](test/test_configured_start.c)、[`test/test_line_only.c`](test/test_line_only.c)、[`test/test_open_loop.c`](test/test_open_loop.c)、[`test/test_loss_stop.c`](test/test_loss_stop.c)、[`test/test_floor_seam.c`](test/test_floor_seam.c) 全部通过。
+  - ARM 交叉编译：`pio run` 通过（RAM `7648 B / 37.3%`，Flash `61756 B / 94.2%`）。
+  - 硬件状态：未烧录、未复位、未驱动真实电机/电调。
+
+---
+
 ## 2026-12-05
 
 ### 适配 AM32 3-6S 带 BEC 无刷电调信号配置（400 Hz PWM + 双向中位 1500 µs 解锁，BEC 红线不接）

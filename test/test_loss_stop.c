@@ -16,11 +16,16 @@ int main(void)
         1.0f/(3.14159265359f*ODOMETRY_DISTANCE_SCALE),100,100,10,1,1,true};
     LineFollow f; EncoderCounts c={0}; uint32_t now=0;
     line_follow_init(&f,cal,route_steps,1,NULL,NULL);
-    /* 无线启动仍拒绝，开关不能引入盲启动。 */
-    tick(&f,&c,&now,0,true); assert(!f.command.enabled);
+    /* 灰度总线故障仍拒绝启动；方框内无线发车进入直行捕线并保持距离为 0。 */
+    line_follow_set_gray_health(&f,false);
+    tick(&f,&c,&now,0,true); assert(!f.command.enabled && f.state==LINE_IDLE);
+    line_follow_set_gray_health(&f,true);
+    tick(&f,&c,&now,0,true);
+    assert(f.command.enabled && f.start_line_seeking && f.state==LINE_GAP_HOLD);
+    assert(f.odometry.distance_cm==0.0f);
     for (unsigned i=0;i<LINE_CONFIRM_SAMPLES;++i)
-        tick(&f,&c,&now,0x18,i==LINE_CONFIRM_SAMPLES-1);
-    assert(f.state==LINE_TRACKING);
+        tick(&f,&c,&now,0x18,false);
+    assert(f.state==LINE_TRACKING && !f.start_line_seeking);
     for (unsigned i=0;i<210;++i) tick(&f,&c,&now,0x18,false);
     #if !ENCODER_CONTROL_ENABLED
     f.correction=10.0f; /* 超时后历史差值必须衰减至零，不可变成负值。 */

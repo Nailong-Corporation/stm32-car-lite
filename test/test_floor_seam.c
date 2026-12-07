@@ -57,9 +57,9 @@ static void test_start_and_tracking(void)
         line_follow_update(&f,sample(&sensor,0x04),(EncoderCounts){0},now,.005f,i==9);
     }
 #if FLOOR_SEAM_FILTER_ENABLED
-    CHECK(f.state!=LINE_TRACKING && !f.command.enabled && f.start_result==LINE_START_REJECTED_LINE);
+    CHECK(f.state==LINE_GAP_HOLD && f.start_line_seeking && f.command.enabled && f.start_result==LINE_START_ACCEPTED);
 #else
-    CHECK(f.state==LINE_TRACKING && f.start_result==LINE_START_ACCEPTED);
+    CHECK(f.state==LINE_TRACKING && !f.start_line_seeking && f.start_result==LINE_START_ACCEPTED);
 #endif
     line_follow_init(&f,c,route,route_count,NULL,NULL); gray_sensor_init(&sensor);
     for (unsigned i=0;i<10;++i) {

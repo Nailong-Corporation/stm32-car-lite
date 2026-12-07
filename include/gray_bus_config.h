@@ -61,7 +61,7 @@
 #define GRAY_JUNCTION_MIN_BITS        5U
 #define GRAY_JUNCTION_WIDE_MIN_BITS   7U
 #define GRAY_PASS_BRANCH_MIN_WIDTH    7U
-#define GRAY_HISTORY_WIDE_MIN_BITS    9U
+#define GRAY_HISTORY_WIDE_MIN_BITS    6U /* 16 路 >=6 路(4.8 cm)即明显宽于单线，允许九宫格偏心进路口免 recent_center 误拒。 */
 #define GRAY_FORK_WIDE_MIN_BITS       5U
 #define GRAY_FORK_NARROW_MAX_WIDTH    3U
 #define GRAY_CENTER_CLEAR_MAX_WIDTH   4U

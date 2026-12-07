@@ -93,6 +93,7 @@ typedef struct {
     float esc_throttle;
     bool start_delay_active;
     uint32_t start_delay_remaining_ms;
+    bool start_line_seeking;
     uint16_t phase_gray_us, phase_imu_us, phase_follow_us, phase_tail_us;
     uint16_t phase_gray_peak_us, phase_imu_peak_us, phase_follow_peak_us, phase_tail_peak_us;
 } ControlDiagnostics;

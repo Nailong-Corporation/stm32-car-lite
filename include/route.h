@@ -248,6 +248,7 @@ bool route_action_is_fork(Action action);
 int route_fork_bias_dir(const RoutePlanner *planner, float distance_cm);
 /* Effective LEFT/RIGHT above includes CUSTOM_TURN direction; signed target stays unwrapped. */
 bool route_uses_corner_arc(const RoutePlanner *planner);
+bool route_is_ins_straight_push(const RoutePlanner *planner);
 float route_corner_arc_settle_rad(float target_rad, float axle_speed_cm_s);
 float route_turn_target_rad(const RoutePlanner *planner);
 float route_turn_threshold_rad(const RoutePlanner *planner, float right_angle_threshold);

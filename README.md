@@ -420,10 +420,11 @@ stateDiagram-v2
         运行期每秒复查一次
     end note
     IMU_INIT --> IDLE: 成功用 IMU / 失败降级编码器
-    IDLE --> TRACKING: 人工 START(校验灰度总线) + 5s延时 + 可选ESC预增压 + 连续有效线
+    IDLE --> GAP_HOLD: 人工 START(校验灰度总线) + 5s延时 + 可选ESC预增压 (方框内未压线: 保持初始姿态直行捕线, 不计距、忽略方框边缘全白)
+    IDLE --> TRACKING: 人工 START(校验灰度总线) + 5s延时 + 可选ESC预增压 + 已压连续有效线
     TRACKING --> GAP_HOLD: 全白0x00 / 全黑0xFF / 多区域斑马线 (锁20ms前历史航向或锐角搜线)
-    GAP_HOLD --> TRACKING: 连续3帧可靠窄线恢复
-    GAP_HOLD --> STOPPED: LOST_LINE_STOP_ENABLED=1且超400ms/15cm(或纯巡线搜线超1200ms/40cm)
+    GAP_HOLD --> TRACKING: 连续3帧可靠窄线恢复(方框发车捕线后起算距离)
+    GAP_HOLD --> STOPPED: LOST_LINE_STOP_ENABLED=1且超400ms/15cm(方框捕线超3000ms/80cm; 纯巡线搜线超1200ms/40cm)
     TRACKING --> ROUTE_MANEUVER: PRESET_ROUTE_ENABLED=1 门禁+节点确认(制动/圆弧/枢轴/离口)
     ROUTE_MANEUVER --> TRACKING: 过弯离口稳定解锁
     ROUTE_MANEUVER --> STOPPED: 终点STOP完成或动作超时故障

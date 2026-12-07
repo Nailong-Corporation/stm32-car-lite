@@ -427,10 +427,95 @@ static void test_closed_loop_16ch(void)
 #endif
 }
 
+static void test_box_launch_16ch(void)
+{
+    OdometryCalibration cal = {
+        LEFT_WHEEL_DIAMETER_CM, RIGHT_WHEEL_DIAMETER_CM,
+        LEFT_COUNTS_PER_WHEEL_REV, RIGHT_COUNTS_PER_WHEEL_REV,
+        WHEEL_TRACK_CM, 1, 1, true
+    };
+    const float dt = 0.002f;
+    const float cm_per_cnt = (3.14159265359f * LEFT_WHEEL_DIAMETER_CM / LEFT_COUNTS_PER_WHEEL_REV) *
+                             ODOMETRY_DISTANCE_SCALE;
+#if PRESET_ROUTE_ENABLED
+    const RouteStep steps[] = {
+        { 50.0f, 1, STOP, 120.0f, 60.0f, 0.0f, false, 0.0f }
+    };
+    LineFollow f;
+    line_follow_init(&f, cal, steps, 1U, NULL, NULL);
+#else
+    LineFollow f;
+    line_follow_init(&f, cal, NULL, 0U, NULL, NULL);
+#endif
+    GraySensor gs;
+    gray_sensor_init(&gs);
+    float l_cm = 0.0f, r_cm = 0.0f, h = 0.0f;
+    bool saw_full_white_seek = false;
+    bool captured = false;
+    float capture_travel_cm = 0.0f;
+
+    /* 模拟方框内发车：
+     * 0..12 cm: 方框内无白线 (0x0000)
+     * 12..16 cm: 压过方框前边缘全白 (0xFFFF) —— 不作为歧义处理，不触发 bar_hold/路口计数
+     * >16 cm: 捕到 16 路居中窄线 (0x0180) —— 从此开始计距并正常巡线 */
+    for (int step = 0; step < 600; ++step) {
+        uint32_t now_ms = (uint32_t)(step * 2);
+        float vl = (f.state == LINE_IDLE || f.state == LINE_STOPPED) ? 0.0f : f.left_target_cm_s;
+        float vr = (f.state == LINE_IDLE || f.state == LINE_STOPPED) ? 0.0f : f.right_target_cm_s;
+        l_cm += vl * dt;
+        r_cm += vr * dt;
+        /* 在第 20 步注入一次右偏扰动，验证直行捕线期间姿态闭环纠偏。 */
+        float disturb = (step == 20) ? 0.08f : 0.0f;
+        h += (vl - vr) * dt / WHEEL_TRACK_CM * ODOMETRY_HEADING_SCALE + disturb;
+        EncoderCounts ec = {
+            (uint16_t)((int32_t)(l_cm / cm_per_cnt)),
+            (uint16_t)((int32_t)(r_cm / cm_per_cnt))
+        };
+        float d_avg = 0.5f * (l_cm + r_cm);
+        uint16_t line = 0x0000U;
+        if (d_avg >= 12.0f && d_avg < 16.0f) line = 0xFFFFU;
+        else if (d_avg >= 16.0f) line = 0x0180U;
+        GrayObservation obs = gray_sensor_update(&gs, raw_for_line(line),
+            line_follow_have_recent_position(&f, now_ms), f.reliable_position);
+        line_follow_update_heading_sample(&f, obs, ec, now_ms, dt, step == 2,
+                                          HEADING_SAMPLE_OK, h);
+        if (step >= 2 && !captured) {
+            assert(f.start_result == LINE_START_ACCEPTED);
+            assert(f.state != LINE_STOPPED);
+            if (!f.start_line_seeking) {
+                captured = true;
+                capture_travel_cm = d_avg;
+                assert(d_avg >= 16.0f);
+                assert(f.state == LINE_TRACKING);
+                assert(fabsf(f.odometry.distance_cm) < 0.001f);
+#if PRESET_ROUTE_ENABLED
+                assert(f.route.origin_cm == 0.0f && f.route.junctions_seen == 0);
+                assert(f.route.bar_hold_state == ROUTE_BAR_HOLD_NONE);
+#endif
+            } else {
+                assert(f.state == LINE_GAP_HOLD);
+                assert(f.odometry.distance_cm == 0.0f);
+                if (line == 0xFFFFU && obs.line_mask == 0xFFFFU) saw_full_white_seek = true;
+#if PRESET_ROUTE_ENABLED
+                assert(f.route.bar_hold_state == ROUTE_BAR_HOLD_NONE);
+                assert(f.route.junctions_seen == 0);
+#endif
+            }
+        }
+        if (captured && d_avg >= capture_travel_cm + 10.0f) break;
+    }
+    assert(saw_full_white_seek && captured);
+    assert(fabsf(h) < 0.05f);
+    assert(f.odometry.distance_cm >= 9.0f && f.odometry.distance_cm <= 11.5f);
+    printf("  [PASS] 16-ch box launch (straight hold + full-white 0xFFFF ignore + capture-origin, invert=%d)\n",
+           GRAY_INVERT_ENABLED);
+}
+
 int main(void)
 {
     test_sensor_16ch();
     test_closed_loop_16ch();
+    test_box_launch_16ch();
     return 0;
 }
 

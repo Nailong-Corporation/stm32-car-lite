@@ -141,6 +141,7 @@
   位姿离口 `ROUTE_CLEAR_POSE_CM = 2`，过口后要保留真实中心走廊（3 帧 / 20 ms / 0.3 cm）。
 - `LOST_LINE_STOP_ENABLED=0` 只在非路径实验生效；`PRESET_ROUTE_ENABLED=1` 时路径模式强制有界停车。
 - 明确 START 才启动，`STOPPED` 不自动恢复；`ROUTE_AUTO_RESUME_ENABLED` 保留但始终拒绝。
+- **方框内发车直行捕线**（比赛规则禁止压线发车）：START 仅校验故障锁存、标定、路径表与灰度总线健康（`gray_bus_healthy`），**不再要求发车时已压在线上**。若发车瞬间未见连续 `LINE_CONFIRM_SAMPLES` 帧可靠窄线，则立即进入 `start_line_seeking`（`LINE_GAP_HOLD`）保持初始发车姿态直行（速度上限 `START_LINE_SEEK_SPEED_CM_S`，有界保护 `START_LINE_SEEK_TIMEOUT_MS = 3000 ms` / `START_LINE_SEEK_MAX_CM = 80 cm`）；期间里程与位姿坐标保持 `0` 且不推进路径，方框内无白线与方框边缘全白（`0xFFFF`/`0xFF`）均不作为歧义处理、不触发 `bar_hold`/路口计数；捕到连续 3 帧可靠窄线后方才归零路径原点、开始计距并切入 `LINE_TRACKING`（诊断 `g_diagnostics.start_line_seeking`）。
 - 硬保护不放宽：编码器计数跳变 / 堵转 / 确认反向 / 速度 PID / 输入非法 / 控制时序 / 俯仰锁存 / 看门狗。
   反向反馈用左右独立确认（50 ms 或 0.1 cm；-5 cm/s 立即锁存），确认期间只撤输出不进入 STOPPED。
 

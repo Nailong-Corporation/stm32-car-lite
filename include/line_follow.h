@@ -139,6 +139,11 @@ typedef struct {
     SteerInnerLoop inner_yaw; /* 内环陀螺仪角速度环（LADRC 默认 / 高速 PID 备选）。 */
     MotorCommand command; /* Final PWM output in either mode. */
     bool have_reliable, abnormal;
+    /* 方框内发车直行捕线阶段：收到 START 后立即保持初始姿态直行，
+     * 忽略无线/全白方框边缘，直到捕到稳定窄线才归零距离/路径原点并开始巡线。 */
+    bool start_line_seeking;
+    uint32_t start_seek_ms;
+    float start_seek_distance_cm;
     uint8_t valid_count;
     uint8_t single_line_count;
     float reliable_position, base, correction, left_target_cm_s, right_target_cm_s;

@@ -59,10 +59,23 @@ int main(void)
     CHECK(f.stop_reason == LINE_STOP_CALIBRATION);
     CHECK(f.start_result == LINE_START_REJECTED_CALIBRATION);
 
+    /* 方框内发车（无线 0x00 及全白 0xFF 边缘）立即直行捕线，捕线前距离保持为 0。 */
     line_follow_init(&f,calibration(),NULL,0,callback,NULL);
-    for (unsigned i=0; i<10; ++i) tick(&f,&c,&now,0,0,0,true);
-    CHECK(f.state == LINE_IDLE);
-    CHECK(f.start_result == LINE_START_REJECTED_LINE);
+    tick(&f,&c,&now,0,0,0,true);
+    CHECK(f.state == LINE_GAP_HOLD && f.start_line_seeking && f.command.enabled);
+    CHECK(f.start_result == LINE_START_ACCEPTED);
+    for (unsigned i=0; i<10; ++i) tick(&f,&c,&now,3,3,i<5 ? 0 : 0xff,false);
+    CHECK(f.state == LINE_GAP_HOLD && f.start_line_seeking && f.odometry.distance_cm == 0.0f);
+    for (unsigned i=0; i<LINE_CONFIRM_SAMPLES; ++i) tick(&f,&c,&now,3,3,0x18,false);
+    CHECK(f.state == LINE_TRACKING && !f.start_line_seeking);
+    tick(&f,&c,&now,3,3,0x18,false);
+    CHECK(f.odometry.distance_cm > 0.0f);
+    /* 灰度总线故障仍拒绝发车且不排队。 */
+    line_follow_init(&f,calibration(),NULL,0,callback,NULL);
+    line_follow_set_gray_health(&f,false);
+    tick(&f,&c,&now,0,0,0x18,true);
+    CHECK(f.state == LINE_IDLE && f.start_result == LINE_START_REJECTED_LINE);
+    line_follow_set_gray_health(&f,true);
     for (unsigned i=0; i<5; ++i) tick(&f,&c,&now,0,0,0x18,false);
     CHECK(f.state == LINE_IDLE); /* Rejected start is not queued. */
     start(&f,&c,&now,NULL,0); /* A missing route must not block closed-loop tracking. */

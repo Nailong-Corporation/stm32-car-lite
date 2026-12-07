@@ -58,7 +58,7 @@ static void raw_start_cases(void)
             line_follow_update(&f, obs, (EncoderCounts){0}, i * CONTROL_PERIOD_MS,
                                .005f, i == 10);
         }
-        if (line[n] == 0x18 || n >= 4) { /* S3/S4 目标线居中，两种原始极性均可启动。 */
+        if (line[n] == 0x18 || n >= 4) { /* S3/S4 目标线居中，两种原始极性均可直接巡线。 */
             CHECK(f.state == LINE_TRACKING && f.command.enabled);
             CHECK(f.start_result == LINE_START_ACCEPTED);
             CHECK(fmaxf(f.command.left, f.command.right) == OPEN_LOOP_BASE_PWM);
@@ -68,16 +68,17 @@ static void raw_start_cases(void)
             /* 居中并完成加速后 255/255，CCR=ARR+1，达到满占空比。 */
             CHECK(motor_command_to_ccr(fmaxf(f.command.left, f.command.right), 1, 0, 6399) == 6400);
         } else {
-            CHECK(f.state == LINE_IDLE && !f.command.enabled);
-            CHECK(f.start_result == LINE_START_REJECTED_LINE);
-            CHECK(f.command.left == 0 && f.command.right == 0);
-            /* 拒绝结果保留，随后有白线也不能自行启动。 */
+            /* 方框内无线/全白/多区域均立即接受 START 并保持直行捕线（不作为歧义处理）。 */
+            CHECK(f.state == LINE_GAP_HOLD && f.start_line_seeking && f.command.enabled);
+            CHECK(f.start_result == LINE_START_ACCEPTED);
+            NEAR(f.command.left, f.command.right);
+            /* 捕到连续窄线后自动切入正常巡线。 */
             for (unsigned i = 301; i <= 310; ++i) {
                 GrayObservation obs = gray_sensor_update(&sensor, raw_for_line(0x18), false, 0);
                 line_follow_update(&f, obs, (EncoderCounts){0}, i * CONTROL_PERIOD_MS,
                                    .005f, false);
             }
-            CHECK(f.state == LINE_IDLE && f.start_result == LINE_START_REJECTED_LINE);
+            CHECK(f.state == LINE_TRACKING && !f.start_line_seeking && f.command.enabled);
         }
     }
 }
@@ -85,12 +86,20 @@ int main(void)
 {
     raw_start_cases();
     LineFollow f; uint32_t now=0;
+    /* 灰度总线故障仍拒绝发车且不排队；方框内无线发车超限时有界停车。 */
     line_follow_init(&f, (OdometryCalibration){0}, NULL, 0, callback, NULL);
-    for (unsigned i=0; i<10; ++i) tick(&f,&now,0,true);
+    line_follow_set_gray_health(&f, false);
+    tick(&f,&now,0x18,true);
     CHECK(f.state==LINE_IDLE);
     CHECK(f.start_result==LINE_START_REJECTED_LINE);
+    line_follow_set_gray_health(&f, true);
     for (unsigned i=0; i<5; ++i) tick(&f,&now,0x18,false);
     CHECK(f.state==LINE_IDLE); /* rejected start never queues */
+    line_follow_init(&f, (OdometryCalibration){0}, NULL, 0, callback, NULL);
+    tick(&f,&now,0,true);
+    CHECK(f.state==LINE_GAP_HOLD && f.start_line_seeking && f.command.enabled);
+    for (unsigned i=0; i<700 && f.state!=LINE_STOPPED; ++i) tick(&f,&now,i%2 ? 0 : 0xff,false);
+    CHECK(f.state==LINE_STOPPED && f.stop_reason==LINE_STOP_LOST);
     start(&f,&now);
     for (unsigned i=1; i<=200; ++i) {
         NEAR(f.base,OPEN_LOOP_BASE_PWM*(float)i/200.0f);

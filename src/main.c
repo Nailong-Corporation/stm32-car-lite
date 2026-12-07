@@ -383,7 +383,7 @@ int main(void)
                                heading_sample, imu_heading_rad);
             /* 接受 START 的这一轮会做一次路线/位姿初始化，耗时高于稳态；只清空
              * 耗时统计，不做“首周期豁免”，避免掩盖真正失控的周期。 */
-            if (start_this_cycle && follow.state == LINE_TRACKING) {
+            if (start_this_cycle && follow.start_result == LINE_START_ACCEPTED) {
                 timing_guard_reset(&timing_guard);
                 g_diagnostics.phase_gray_peak_us = 0U;
                 g_diagnostics.phase_imu_peak_us = 0U;
@@ -438,6 +438,7 @@ int main(void)
             g_diagnostics.esc_throttle = esc_ramp.throttle;
             g_diagnostics.start_delay_active = start_delay.armed;
             g_diagnostics.start_delay_remaining_ms = start_delay_remaining_ms(&start_delay, now_ms);
+            g_diagnostics.start_line_seeking = follow.start_line_seeking;
             uint32_t duration_us = cycle_counter_ready
                 ? cycle_microseconds(work_start_cycles)
                 : (uint32_t)(HAL_GetTick() - now_ms) * 1000U;

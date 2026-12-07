@@ -690,6 +690,18 @@
 #ifndef INTERFERENCE_MAX_DISTANCE_CM
 #define INTERFERENCE_MAX_DISTANCE_CM 15.0f /* 仅编码器模式：进入异常后允许的里程偏移上限，单位 cm。 */
 #endif
+/* 方框内发车直行捕线（比赛规则禁止压线发车）：
+ * 收到 START 后立即保持初始姿态直行，忽略方框内无白线与方框边缘全白（不作为歧义处理），
+ * 直到捕到连续 LINE_CONFIRM_SAMPLES 帧可靠窄线后才归零里程/路径原点并开始巡线。 */
+#ifndef START_LINE_SEEK_SPEED_CM_S
+#define START_LINE_SEEK_SPEED_CM_S  HOLD_SPEED_CM_S
+#endif
+#ifndef START_LINE_SEEK_TIMEOUT_MS
+#define START_LINE_SEEK_TIMEOUT_MS  3000U
+#endif
+#ifndef START_LINE_SEEK_MAX_CM
+#define START_LINE_SEEK_MAX_CM      80.0f
+#endif
 
 /* ==================== 九、方向无关路口候选与动作 ====================
  * 近期中心历史 + 任意侧分支，连续帧/位移联合确认。失线与单帧骤变不触发。
@@ -702,7 +714,7 @@
 #define JUNCTION_EDGE_CONFIRM_CM        0.15f
 #ifndef JUNCTION_EDGE_MAX_WIDTH
 #if GRAY_CHANNEL_COUNT == 16U
-#define JUNCTION_EDGE_MAX_WIDTH           6U
+#define JUNCTION_EDGE_MAX_WIDTH           4U /* 16 路 0.8 cm 间距下单条 2.0~2.5 cm 线宽为 2~4 路，>=5 路为真实分支，避免九宫格横移误杀。 */
 #else
 #define JUNCTION_EDGE_MAX_WIDTH           3U
 #endif
