@@ -2,9 +2,9 @@
 
 /* 2026 决赛正式赛道预设路径表（840 × 280 cm 场地，上下对称 A/B 双赛道 × 138/349/248 三种 45° 九宫格走法）
  *
- * 字段顺序（8 列，与 include/route.h 完全一致）：
+ * 字段顺序（9 列，与 include/route.h 完全一致）：
  *   { segment_length_cm, junction_count, action, cruise_speed, turn_speed,
- *     angle_deg, corner_arc_enabled, turn_approach_cm }
+ *     angle_deg, corner_arc_enabled, turn_approach_cm, arc_radius_cm }
  *
  * 编译期选择（include/motion_config.h 或 -D 编译参数覆盖）：
  *   ROUTE_TRACK_SIDE = ROUTE_TRACK_A (0, 默认) | ROUTE_TRACK_B (1, 上下对称镜像)
@@ -21,8 +21,8 @@
  * 几何与调参说明（已通过 72/72 闭环仿真验证：A/B × 138/349/248 × ESC 0/1 × 理想/零负压弱摩擦 × 线宽 2.0/2.5/3.0 cm）：
  *   - 起点倒角 50->15->30 cm：使用紧凑切点枢轴 +45°/+45°（赛道B -45°/-45°），段2取 20 cm 紧贴倒角转点；
  *   - 60° 等边三角形三处 120° 锐角折弯：使用紧凑切点枢轴（corner_arc_enabled=false, turn_approach_cm=8.0f）；
- *   - 45° 3×3 菱形九宫格（40 cm/格）：单处直穿交叉合并为 80 cm 直段（门禁 58 cm, ap=7.5f），
- *     格内 10~24 行统一采用巡航 45 cm/s, ap=7.5f 零制动滑移紧凑切点枢轴（全格出弯 |pos| <= 1.4 cm），出口衔接行 25 为 50/10.0f；
+ *   - 45° 3×3 菱形九宫格（40 cm/格）：单处直穿交叉合并为 80 cm 直段（门禁 58 cm, c=110, t=55），
+ *     格内 10~25 行统一采用局部 INS 小半径滚动圆弧（R=CORNER_ARC_GRID_RADIUS_CM=11.5 cm，单格 28 cm / c=55 / t=55，无负压全程内轮正转）；
  *   - 右侧 8 字双复合多边形：采用“上环逆时针→下环顺时针”路径 B（v140_top -> U0(±150°紧凑枢轴入上环左侧) ->
  *     U1 -> U2 -> U3(八字中心 ∓5° 紧凑枢轴 ap=4 微调对齐 U3->L5) ->
  *     L5(右下折角 ±72° 紧凑枢轴 ap=4) -> L4/ret_R(门禁7cm于L4锁航向直行ap=24跨过底边横线至长直道再做±58°枢轴)），最终于 10 cm 终点 T 杠停车。
@@ -47,23 +47,23 @@ const RouteStep route[] = {
     ROUTE_CUSTOM_TURN( 32.00f,  80, 45.0f, -120.0f, false,  8.0f), /*  7: R -> Apex (L120枢轴) */
     ROUTE_CUSTOM_TURN( 60.00f,  95, 45.0f, -120.0f, false,  8.0f), /*  8: Apex -> B (过60°交叉X, L120枢轴) */
     ROUTE_CUSTOM_TURN(130.00f, 160, 75.0f,  -45.0f, true,   0.0f), /*  9: B -> D_L 入九宫格138 (L45圆弧) */
-    /* === 45° 3×3 菱形九宫格: 1 -> 3 -> 8 (格内90°紧凑切点枢轴 c=45 ap=7.5, 直穿58 ap=7.5, 出口ap=10.0) === */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 10: G(0,0) -> G(0,1) (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 11: G(0,1) -> G(1,1) (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 12: G(1,1) -> G(1,0) (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 13: G(1,0) -> G(0,0) 重访D_L (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 14: G(0,0) -> G(0,1) (R90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 15: G(0,1) -> G(1,1) (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 16: G(1,1) -> G(1,2) (L90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 17: G(1,2) -> G(0,2) (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 18: G(0,2) -> G(0,3) (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 19: G(0,3) -> G(1,3) (R90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 20: G(1,3) -> G(1,2) (L90) */
-    ROUTE_PIVOT_RIGHT( 58.00f,  95, 45.0f,  7.5f),                 /* 21: G(1,2) -> G(2,2)直穿 -> G(3,2) (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 22: G(3,2) -> G(3,1) (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 23: G(3,1) -> G(2,1) (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 24: G(2,1) -> G(2,2) (R90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  50, 45.0f, 10.0f),                 /* 25: G(2,2) -> G(3,2) (L90) */
+    /* === 45° 3×3 菱形九宫格: 1 -> 3 -> 8 (格内90°局部INS小半径滚动圆弧 R=11.5, 单格28/55/55, 直穿58/110/55) === */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 10: G(0,0) -> G(0,1) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 11: G(0,1) -> G(1,1) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 12: G(1,1) -> G(1,0) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 13: G(1,0) -> G(0,0) 重访D_L (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 14: G(0,0) -> G(0,1) (R90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 15: G(0,1) -> G(1,1) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 16: G(1,1) -> G(1,2) (L90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 17: G(1,2) -> G(0,2) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 18: G(0,2) -> G(0,3) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 19: G(0,3) -> G(1,3) (R90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 20: G(1,3) -> G(1,2) (L90圆弧) */
+    ROUTE_ARC_RIGHT_R( 58.00f, 110, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 21: G(1,2) -> G(2,2)直穿 -> G(3,2) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 22: G(3,2) -> G(3,1) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 23: G(3,1) -> G(2,1) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 24: G(2,1) -> G(2,2) (R90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 25: G(2,2) -> G(3,2) (L90圆弧) */
     ROUTE_CUSTOM_TURN( 26.00f,  90, 75.0f,   45.0f, true,   0.0f), /* 26: G(3,2) -> D_R 出九宫格 (R45圆弧) */
     /* === 中段阶梯、140cm竖直段、8字双复合多边形与底边终点 === */
     ROUTE_ARC_RIGHT(   24.00f,  70, 55.0f),                        /* 27: D_R -> jog_L_top (R90) */
@@ -90,23 +90,23 @@ const RouteStep route[] = {
     ROUTE_CUSTOM_TURN( 32.00f,  80, 45.0f, -120.0f, false,  8.0f), /*  7: R -> Apex (L120枢轴) */
     ROUTE_CUSTOM_TURN( 60.00f,  95, 45.0f, -120.0f, false,  8.0f), /*  8: Apex -> B (过60°交叉X, L120枢轴) */
     ROUTE_CUSTOM_TURN(130.00f, 160, 75.0f,   45.0f, true,   0.0f), /*  9: B -> D_L 入九宫格349 (R45圆弧) */
-    /* === 45° 3×3 菱形九宫格: 4 -> 3 -> 9 (格内90°紧凑切点枢轴 c=45 ap=7.5, 直穿58 ap=7.5, 出口ap=10.0) === */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 10: G(0,0) -> G(1,0) (L90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 11: G(1,0) -> G(1,1) (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 12: G(1,1) -> G(2,1) (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 13: G(2,1) -> G(2,0) (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 14: G(2,0) -> G(1,0) (R90) */
-    ROUTE_PIVOT_LEFT(  58.00f,  95, 45.0f,  7.5f),                 /* 15: G(1,0) -> G(1,1)直穿 -> G(1,2) (L90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 16: G(1,2) -> G(0,2) (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 17: G(0,2) -> G(0,3) (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 18: G(0,3) -> G(1,3) (R90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 19: G(1,3) -> G(1,2) (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 20: G(1,2) -> G(2,2) (L90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 21: G(2,2) -> G(2,3) (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 22: G(2,3) -> G(3,3) 首访D_R (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 23: G(3,3) -> G(3,2) (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 24: G(3,2) -> G(2,2) (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  50, 45.0f, 10.0f),                 /* 25: G(2,2) -> G(2,3) (R90) */
+    /* === 45° 3×3 菱形九宫格: 4 -> 3 -> 9 (格内90°局部INS小半径滚动圆弧 R=11.5, 单格28/55/55, 直穿58/110/55) === */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 10: G(0,0) -> G(1,0) (L90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 11: G(1,0) -> G(1,1) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 12: G(1,1) -> G(2,1) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 13: G(2,1) -> G(2,0) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 14: G(2,0) -> G(1,0) (R90圆弧) */
+    ROUTE_ARC_LEFT_R(  58.00f, 110, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 15: G(1,0) -> G(1,1)直穿 -> G(1,2) (L90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 16: G(1,2) -> G(0,2) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 17: G(0,2) -> G(0,3) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 18: G(0,3) -> G(1,3) (R90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 19: G(1,3) -> G(1,2) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 20: G(1,2) -> G(2,2) (L90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 21: G(2,2) -> G(2,3) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 22: G(2,3) -> G(3,3) 首访D_R (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 23: G(3,3) -> G(3,2) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 24: G(3,2) -> G(2,2) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 25: G(2,2) -> G(2,3) (R90圆弧) */
     ROUTE_CUSTOM_TURN( 26.00f,  90, 75.0f,  -45.0f, true,   0.0f), /* 26: G(2,3) -> D_R 出九宫格 (L45圆弧) */
     /* === 中段阶梯、140cm竖直段、8字双复合多边形与底边终点 === */
     ROUTE_ARC_RIGHT(   24.00f,  70, 55.0f),                        /* 27: D_R -> jog_L_top (R90) */
@@ -133,23 +133,23 @@ const RouteStep route[] = {
     ROUTE_CUSTOM_TURN( 32.00f,  80, 45.0f, -120.0f, false,  8.0f), /*  7: R -> Apex (L120枢轴) */
     ROUTE_CUSTOM_TURN( 60.00f,  95, 45.0f, -120.0f, false,  8.0f), /*  8: Apex -> B (过60°交叉X, L120枢轴) */
     ROUTE_CUSTOM_TURN(130.00f, 160, 75.0f,   45.0f, true,   0.0f), /*  9: B -> D_L 入九宫格248 (R45圆弧) */
-    /* === 45° 3×3 菱形九宫格: 4 -> 2 -> 8 (格内90°紧凑切点枢轴 c=45 ap=7.5, 直穿58 ap=7.5) === */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 10: G(0,0) -> G(1,0) (L90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 11: G(1,0) -> G(1,1) (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 12: G(1,1) -> G(2,1) (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 13: G(2,1) -> G(2,0) (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 14: G(2,0) -> G(1,0) (R90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 15: G(1,0) -> G(1,1) (L90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 16: G(1,1) -> G(0,1) (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 17: G(0,1) -> G(0,2) (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 18: G(0,2) -> G(1,2) (R90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 19: G(1,2) -> G(1,1) (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 20: G(1,1) -> G(2,1) (L90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 21: G(2,1) -> G(2,2) (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 22: G(2,2) -> G(3,2) (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 23: G(3,2) -> G(3,1) (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 24: G(3,1) -> G(2,1) (R90) */
-    ROUTE_PIVOT_RIGHT( 58.00f,  95, 45.0f,  7.5f),                 /* 25: G(2,1) -> G(2,2)直穿 -> G(2,3) (R90) */
+    /* === 45° 3×3 菱形九宫格: 4 -> 2 -> 8 (格内90°局部INS小半径滚动圆弧 R=11.5, 单格28/55/55, 直穿58/110/55) === */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 10: G(0,0) -> G(1,0) (L90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 11: G(1,0) -> G(1,1) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 12: G(1,1) -> G(2,1) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 13: G(2,1) -> G(2,0) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 14: G(2,0) -> G(1,0) (R90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 15: G(1,0) -> G(1,1) (L90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 16: G(1,1) -> G(0,1) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 17: G(0,1) -> G(0,2) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 18: G(0,2) -> G(1,2) (R90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 19: G(1,2) -> G(1,1) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 20: G(1,1) -> G(2,1) (L90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 21: G(2,1) -> G(2,2) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 22: G(2,2) -> G(3,2) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 23: G(3,2) -> G(3,1) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 24: G(3,1) -> G(2,1) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 58.00f, 110, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 25: G(2,1) -> G(2,2)直穿 -> G(2,3) (R90圆弧) */
     ROUTE_CUSTOM_TURN( 26.00f,  90, 75.0f,  -45.0f, true,   0.0f), /* 26: G(2,3) -> D_R 出九宫格 (L45圆弧) */
     /* === 中段阶梯、140cm竖直段、8字双复合多边形与底边终点 === */
     ROUTE_ARC_RIGHT(   24.00f,  70, 55.0f),                        /* 27: D_R -> jog_L_top (R90) */
@@ -176,23 +176,23 @@ const RouteStep route[] = {
     ROUTE_CUSTOM_TURN( 32.00f,  80, 45.0f,  120.0f, false,  8.0f), /*  7: R -> Apex (R120枢轴) */
     ROUTE_CUSTOM_TURN( 60.00f,  95, 45.0f,  120.0f, false,  8.0f), /*  8: Apex -> B (过60°交叉X, R120枢轴) */
     ROUTE_CUSTOM_TURN(130.00f, 160, 75.0f,   45.0f, true,   0.0f), /*  9: B -> D_L 入九宫格138 (R45圆弧) */
-    /* === 45° 3×3 菱形九宫格: 1 -> 3 -> 8 (镜像, 格内90°紧凑切点枢轴 c=45 ap=7.5, 直穿58 ap=7.5, 出口ap=10.0) === */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 10: G(0,0) -> G(0,1) (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 11: G(0,1) -> G(1,1) (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 12: G(1,1) -> G(1,0) (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 13: G(1,0) -> G(0,0) 重访D_L (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 14: G(0,0) -> G(0,1) (L90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 15: G(0,1) -> G(1,1) (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 16: G(1,1) -> G(1,2) (R90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 17: G(1,2) -> G(0,2) (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 18: G(0,2) -> G(0,3) (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 19: G(0,3) -> G(1,3) (L90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 20: G(1,3) -> G(1,2) (R90) */
-    ROUTE_PIVOT_LEFT(  58.00f,  95, 45.0f,  7.5f),                 /* 21: G(1,2) -> G(2,2)直穿 -> G(3,2) (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 22: G(3,2) -> G(3,1) (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 23: G(3,1) -> G(2,1) (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 24: G(2,1) -> G(2,2) (L90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  50, 45.0f, 10.0f),                 /* 25: G(2,2) -> G(3,2) (R90) */
+    /* === 45° 3×3 菱形九宫格: 1 -> 3 -> 8 (镜像, 格内90°局部INS小半径滚动圆弧 R=11.5, 单格28/55/55, 直穿58/110/55) === */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 10: G(0,0) -> G(0,1) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 11: G(0,1) -> G(1,1) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 12: G(1,1) -> G(1,0) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 13: G(1,0) -> G(0,0) 重访D_L (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 14: G(0,0) -> G(0,1) (L90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 15: G(0,1) -> G(1,1) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 16: G(1,1) -> G(1,2) (R90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 17: G(1,2) -> G(0,2) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 18: G(0,2) -> G(0,3) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 19: G(0,3) -> G(1,3) (L90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 20: G(1,3) -> G(1,2) (R90圆弧) */
+    ROUTE_ARC_LEFT_R(  58.00f, 110, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 21: G(1,2) -> G(2,2)直穿 -> G(3,2) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 22: G(3,2) -> G(3,1) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 23: G(3,1) -> G(2,1) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 24: G(2,1) -> G(2,2) (L90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 25: G(2,2) -> G(3,2) (R90圆弧) */
     ROUTE_CUSTOM_TURN( 26.00f,  90, 75.0f,  -45.0f, true,   0.0f), /* 26: G(3,2) -> D_R 出九宫格 (L45圆弧) */
     /* === 中段阶梯、140cm竖直段、8字双复合多边形与顶边终点 (镜像) === */
     ROUTE_ARC_LEFT(    24.00f,  70, 55.0f),                        /* 27: D_R -> jog_L_top (L90) */
@@ -219,23 +219,23 @@ const RouteStep route[] = {
     ROUTE_CUSTOM_TURN( 32.00f,  80, 45.0f,  120.0f, false,  8.0f), /*  7: R -> Apex (R120枢轴) */
     ROUTE_CUSTOM_TURN( 60.00f,  95, 45.0f,  120.0f, false,  8.0f), /*  8: Apex -> B (过60°交叉X, R120枢轴) */
     ROUTE_CUSTOM_TURN(130.00f, 160, 75.0f,  -45.0f, true,   0.0f), /*  9: B -> D_L 入九宫格349 (L45圆弧) */
-    /* === 45° 3×3 菱形九宫格: 4 -> 3 -> 9 (镜像, 格内90°紧凑切点枢轴 c=45 ap=7.5, 直穿58 ap=7.5, 出口ap=10.0) === */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 10: G(0,0) -> G(1,0) (R90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 11: G(1,0) -> G(1,1) (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 12: G(1,1) -> G(2,1) (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 13: G(2,1) -> G(2,0) (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 14: G(2,0) -> G(1,0) (L90) */
-    ROUTE_PIVOT_RIGHT( 58.00f,  95, 45.0f,  7.5f),                 /* 15: G(1,0) -> G(1,1)直穿 -> G(1,2) (R90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 16: G(1,2) -> G(0,2) (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 17: G(0,2) -> G(0,3) (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 18: G(0,3) -> G(1,3) (L90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 19: G(1,3) -> G(1,2) (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 20: G(1,2) -> G(2,2) (R90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 21: G(2,2) -> G(2,3) (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 22: G(2,3) -> G(3,3) 首访D_R (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 23: G(3,3) -> G(3,2) (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 24: G(3,2) -> G(2,2) (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  50, 45.0f, 10.0f),                 /* 25: G(2,2) -> G(2,3) (L90) */
+    /* === 45° 3×3 菱形九宫格: 4 -> 3 -> 9 (镜像, 格内90°局部INS小半径滚动圆弧 R=11.5, 单格28/55/55, 直穿58/110/55) === */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 10: G(0,0) -> G(1,0) (R90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 11: G(1,0) -> G(1,1) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 12: G(1,1) -> G(2,1) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 13: G(2,1) -> G(2,0) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 14: G(2,0) -> G(1,0) (L90圆弧) */
+    ROUTE_ARC_RIGHT_R( 58.00f, 110, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 15: G(1,0) -> G(1,1)直穿 -> G(1,2) (R90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 16: G(1,2) -> G(0,2) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 17: G(0,2) -> G(0,3) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 18: G(0,3) -> G(1,3) (L90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 19: G(1,3) -> G(1,2) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 20: G(1,2) -> G(2,2) (R90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 21: G(2,2) -> G(2,3) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 22: G(2,3) -> G(3,3) 首访D_R (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 23: G(3,3) -> G(3,2) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 24: G(3,2) -> G(2,2) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 25: G(2,2) -> G(2,3) (L90圆弧) */
     ROUTE_CUSTOM_TURN( 26.00f,  90, 75.0f,   45.0f, true,   0.0f), /* 26: G(2,3) -> D_R 出九宫格 (R45圆弧) */
     /* === 中段阶梯、140cm竖直段、8字双复合多边形与顶边终点 (镜像) === */
     ROUTE_ARC_LEFT(    24.00f,  70, 55.0f),                        /* 27: D_R -> jog_L_top (L90) */
@@ -262,23 +262,23 @@ const RouteStep route[] = {
     ROUTE_CUSTOM_TURN( 32.00f,  80, 45.0f,  120.0f, false,  8.0f), /*  7: R -> Apex (R120枢轴) */
     ROUTE_CUSTOM_TURN( 60.00f,  95, 45.0f,  120.0f, false,  8.0f), /*  8: Apex -> B (过60°交叉X, R120枢轴) */
     ROUTE_CUSTOM_TURN(130.00f, 160, 75.0f,  -45.0f, true,   0.0f), /*  9: B -> D_L 入九宫格248 (L45圆弧) */
-    /* === 45° 3×3 菱形九宫格: 4 -> 2 -> 8 (镜像, 格内90°紧凑切点枢轴 c=45 ap=7.5, 直穿58 ap=7.5) === */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 10: G(0,0) -> G(1,0) (R90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 11: G(1,0) -> G(1,1) (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 12: G(1,1) -> G(2,1) (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 13: G(2,1) -> G(2,0) (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 14: G(2,0) -> G(1,0) (L90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 15: G(1,0) -> G(1,1) (R90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 16: G(1,1) -> G(0,1) (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 17: G(0,1) -> G(0,2) (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 18: G(0,2) -> G(1,2) (L90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 19: G(1,2) -> G(1,1) (R90) */
-    ROUTE_PIVOT_RIGHT( 23.50f,  45, 45.0f,  7.5f),                 /* 20: G(1,1) -> G(2,1) (R90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 21: G(2,1) -> G(2,2) (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 22: G(2,2) -> G(3,2) (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 23: G(3,2) -> G(3,1) (L90) */
-    ROUTE_PIVOT_LEFT(  23.50f,  45, 45.0f,  7.5f),                 /* 24: G(3,1) -> G(2,1) (L90) */
-    ROUTE_PIVOT_LEFT(  58.00f,  95, 45.0f,  7.5f),                 /* 25: G(2,1) -> G(2,2)直穿 -> G(2,3) (L90) */
+    /* === 45° 3×3 菱形九宫格: 4 -> 2 -> 8 (镜像, 格内90°局部INS小半径滚动圆弧 R=11.5, 单格28/55/55, 直穿58/110/55) === */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 10: G(0,0) -> G(1,0) (R90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 11: G(1,0) -> G(1,1) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 12: G(1,1) -> G(2,1) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 13: G(2,1) -> G(2,0) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 14: G(2,0) -> G(1,0) (L90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 15: G(1,0) -> G(1,1) (R90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 16: G(1,1) -> G(0,1) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 17: G(0,1) -> G(0,2) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 18: G(0,2) -> G(1,2) (L90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 19: G(1,2) -> G(1,1) (R90圆弧) */
+    ROUTE_ARC_RIGHT_R( 28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 20: G(1,1) -> G(2,1) (R90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 21: G(2,1) -> G(2,2) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 22: G(2,2) -> G(3,2) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 23: G(3,2) -> G(3,1) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  28.00f,  55, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 24: G(3,1) -> G(2,1) (L90圆弧) */
+    ROUTE_ARC_LEFT_R(  58.00f, 110, 55.0f, CORNER_ARC_GRID_RADIUS_CM), /* 25: G(2,1) -> G(2,2)直穿 -> G(2,3) (L90圆弧) */
     ROUTE_CUSTOM_TURN( 26.00f,  90, 75.0f,   45.0f, true,   0.0f), /* 26: G(2,3) -> D_R 出九宫格 (R45圆弧) */
     /* === 中段阶梯、140cm竖直段、8字双复合多边形与顶边终点 (镜像) === */
     ROUTE_ARC_LEFT(    24.00f,  70, 55.0f),                        /* 27: D_R -> jog_L_top (L90) */

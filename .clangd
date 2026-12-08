@@ -1,0 +1,11 @@
+If:
+  PathMatch: test/.*
+CompileFlags:
+  Add:
+    - -Itest/fakes
+    - -Iinclude
+    - -std=gnu11
+  Remove:
+    - -I*
+    - -DSTM32F1*
+    - -DUSE_HAL_DRIVER

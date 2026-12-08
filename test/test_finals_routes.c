@@ -23,6 +23,26 @@ static void check_selected_scheme_table(void)
         float gate_31_cm = route[31].segment_length_cm - ROUTE_GATE_LOOKAHEAD_CM;
         assert(gate_31_cm >= 50.0f && gate_31_cm <= 65.0f);
     }
+    /* All 16 9-grid steps (rows 10..25) must use small-radius rolling arcs cleanly
+     * with route_uses_corner_arc()==true and arc_disabled_reason==CORNER_ARC_ENABLED_OK;
+     * non-9-grid rows (0..9, 26..35) must keep default arc_radius_cm == 0.0f. */
+    for (size_t i = 0U; i < route_count; ++i) {
+        if (i >= 10U && i <= 25U) {
+            assert(route[i].corner_arc_enabled);
+            assert(fabsf(route[i].arc_radius_cm - CORNER_ARC_GRID_RADIUS_CM) < 1e-4f);
+            assert(fabsf(route_step_arc_radius_cm(&route[i]) - CORNER_ARC_GRID_RADIUS_CM) < 1e-4f);
+            RouteStep window[3] = { route[i], route[i + 1U], route[route_count - 1U] };
+            RoutePlanner sub;
+            route_init(&sub, window, 3U, NULL, NULL);
+            assert(sub.valid);
+            assert(route_uses_corner_arc(&sub));
+            assert(sub.arc_disabled_reason == CORNER_ARC_ENABLED_OK);
+            assert(fabsf(route_arc_radius_cm(&sub) - CORNER_ARC_GRID_RADIUS_CM) < 1e-4f);
+        } else {
+            assert(route[i].arc_radius_cm == 0.0f);
+            assert(fabsf(route_step_arc_radius_cm(&route[i]) - CORNER_ARC_RADIUS_CM) < 1e-4f);
+        }
+    }
 #if ROUTE_SCHEME_SELECT >= 4
     assert(fabsf(ROUTE_START_HEADING_RAD - 0.5f * PI_F) < 1e-4f);
     assert(fabsf(ROUTE_START_Y_CM - 121.7934f) < 1e-3f);

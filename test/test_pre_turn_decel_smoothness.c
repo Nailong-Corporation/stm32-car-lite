@@ -108,8 +108,8 @@ static void verify_closed_loop_pre_junction_hold(int cruise_speed, float turn_sp
                                                  bool corner_arc, float init_y_cm)
 {
     RouteStep steps[2] = {
-        { 175.0f, 3U, CUSTOM_TURN, cruise_speed, turn_speed, 90.0f, corner_arc, 9.0f },
-        { 105.0f, 1U, STOP, 80, turn_speed, 0.0f, false, 0.0f },
+        { 175.0f, 3U, CUSTOM_TURN, cruise_speed, turn_speed, 90.0f, corner_arc, 9.0f, 0.0f },
+        { 105.0f, 1U, STOP, 80, turn_speed, 0.0f, false, 0.0f, 0.0f },
     };
     OdometryCalibration cal = {
         LEFT_WHEEL_DIAMETER_CM, RIGHT_WHEEL_DIAMETER_CM,

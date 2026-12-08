@@ -176,8 +176,8 @@ static void test_speed_control_steer_priority(void)
 static void test_lite_corner_arc_and_esc_coordination(void)
 {
     static const RouteStep steps[] = {
-        { 90.0f, 1, CUSTOM_TURN, 200, 80.0f, 90.0f, true, 5.5f },
-        { 80.0f, 1, STOP, 140, 60.0f, 0.0f, false, 0.0f }
+        { 90.0f, 1, CUSTOM_TURN, 200, 80.0f, 90.0f, true, 5.5f, 0.0f },
+        { 80.0f, 1, STOP, 140, 60.0f, 0.0f, false, 0.0f, 0.0f }
     };
     OdometryCalibration cal = {
         LEFT_WHEEL_DIAMETER_CM, RIGHT_WHEEL_DIAMETER_CM,

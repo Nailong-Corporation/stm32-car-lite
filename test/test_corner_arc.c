@@ -561,11 +561,124 @@ static void run_closed_loop_case(const ClosedLoopSpec *sp)
 }
 #endif
 
+static void test_per_step_arc_radius_and_cache(void)
+{
+    /* 1) Validation: 0.0f falls back to global CORNER_ARC_RADIUS_CM;
+     *    explicit R > W/2 accepted; <= W/2, negative, or NaN rejected. */
+    {
+        RouteStep ok_default[] = {
+            ROUTE_ARC_RIGHT(60.0f, 80, 55.0f),
+            ROUTE_STOP(60.0f, 80, 50.0f),
+        };
+        RoutePlanner p;
+        route_init(&p, ok_default, 2U, NULL, NULL);
+        CHECK(p.valid && route_uses_corner_arc(&p));
+        CHECK(p.arc_disabled_reason == CORNER_ARC_ENABLED_OK);
+        CHECK(fabsf(route_arc_radius_cm(&p) - CORNER_ARC_RADIUS_CM) < 1e-4f);
+    }
+    {
+        const float custom_r = CORNER_ARC_RADIUS_CM - 2.0f;
+        RouteStep ok_custom[] = {
+            ROUTE_ARC_RIGHT_R(60.0f, 80, 55.0f, custom_r),
+            ROUTE_STOP(60.0f, 80, 50.0f),
+        };
+        RoutePlanner p;
+        route_init(&p, ok_custom, 2U, NULL, NULL);
+        CHECK(p.valid && route_uses_corner_arc(&p));
+        CHECK(p.arc_disabled_reason == CORNER_ARC_ENABLED_OK);
+        CHECK(fabsf(route_arc_radius_cm(&p) - custom_r) < 1e-4f);
+        /* Smaller radius produces higher nominal omega -> larger dynamic settle band
+         * (50 cm/s keeps R=11..15 cm strictly inside (CORNER_ARC_SETTLE_RAD, 0.65*pi/2)). */
+        float s_small = route_corner_arc_settle_rad_r(0.5f * (float)M_PI, 50.0f, custom_r);
+        float s_large = route_corner_arc_settle_rad_r(0.5f * (float)M_PI, 50.0f, CORNER_ARC_RADIUS_CM + 2.0f);
+        CHECK(s_small > s_large);
+        CHECK(fabsf(route_corner_arc_settle_rad(0.5f * (float)M_PI, 50.0f) -
+                    route_corner_arc_settle_rad_r(0.5f * (float)M_PI, 50.0f, CORNER_ARC_RADIUS_CM)) < 1e-5f);
+    }
+    {
+        const float bad_radii[] = {
+            WHEEL_TRACK_CM * 0.5f,
+            WHEEL_TRACK_CM * 0.5f - 1.0f,
+            -5.0f,
+            NAN,
+        };
+        for (size_t i = 0U; i < sizeof(bad_radii) / sizeof(bad_radii[0]); ++i) {
+            RouteStep bad[] = {
+                ROUTE_ARC_RIGHT_R(60.0f, 80, 55.0f, bad_radii[i]),
+                ROUTE_STOP(60.0f, 80, 50.0f),
+            };
+            RoutePlanner p;
+            route_init(&p, bad, 2U, NULL, NULL);
+            CHECK(!p.valid && p.failure == ROUTE_FAILURE_INVALID);
+        }
+        /* Negative/NaN radius must be rejected even when corner_arc_enabled == false. */
+        RouteStep bad_pivot[] = {
+            { 60.0f, 1U, RIGHT, 80, 55.0f, 0.0f, false, 7.5f, -1.0f },
+            ROUTE_STOP(60.0f, 80, 50.0f),
+        };
+        RoutePlanner p;
+        route_init(&p, bad_pivot, 2U, NULL, NULL);
+        CHECK(!p.valid && p.failure == ROUTE_FAILURE_INVALID);
+    }
+    /* 2) Regression for corner_arc_update() static cache invalidation across differing R
+     *    with identical (target, wh0, dir). */
+    {
+        const float r1 = CORNER_ARC_RADIUS_CM;
+        const float r2 = CORNER_ARC_RADIUS_CM - 3.0f; /* 10.0 cm under test W=14, R=13 */
+        RouteStep s1[] = {
+            ROUTE_ARC_RIGHT_R(60.0f, 80, 50.0f, r1),
+            ROUTE_STOP(60.0f, 80, 50.0f),
+        };
+        RouteStep s2[] = {
+            ROUTE_ARC_RIGHT_R(60.0f, 80, 50.0f, r2),
+            ROUTE_STOP(60.0f, 80, 50.0f),
+        };
+        RoutePlanner p[2];
+        const RouteStep *tabs[2] = { s1, s2 };
+        float roll_at_exec[2] = { 0.0f, 0.0f };
+        for (int k = 0; k < 2; ++k) {
+            route_init(&p[k], tabs[k], 2U, NULL, NULL);
+            CHECK(p[k].valid && route_uses_corner_arc(&p[k]));
+            p[k].repeat_count = 1U;
+            p[k].start_x_cm = 0.0f;
+            p[k].start_y_cm = 110.0f;
+            p[k].start_heading_rad = -0.5f * (float)M_PI;
+            route_start(&p[k], 0.0f, 0U);
+            route_set_speed(&p[k], 45.0f, 45.0f);
+            float d = 0.0f;
+            uint32_t ms = 0U;
+            for (int i = 0; i < 80; ++i) {
+                d += 0.5f;
+                ms += 5U;
+                route_update_pose(&p[k], gray_classify(0x18U, true, 0.0f), d, 0.0f, ms,
+                                  0.0f, 110.0f - d);
+            }
+            for (int i = 0; i < 8 && p[k].state != ROUTE_EXECUTING; ++i) {
+                d += 0.1f;
+                ms += 5U;
+                route_update_pose(&p[k], gray_classify(0xf8U, true, 0.0f), d, 0.0f, ms,
+                                  0.0f, 110.0f - d);
+            }
+            CHECK(p[k].state == ROUTE_EXECUTING);
+            /* Run one corner_arc_update step with identical (target, wh0, dir) and different R. */
+            d += 0.2f;
+            ms += 5U;
+            route_update_pose(&p[k], gray_classify(0x18U, true, 0.0f), d, 0.0f, ms,
+                              0.0f, 110.0f - d);
+            roll_at_exec[k] = p[k].arc_roll_cm;
+        }
+        /* For 90 deg, tan(45 deg) = 1.0 -> smaller R2 reduces tan_len by (r1 - r2),
+         * so roll_cm = proj - tan_len increases by exactly (r1 - r2). */
+        CHECK(fabsf((roll_at_exec[1] - roll_at_exec[0]) - (r1 - r2)) < 0.05f);
+    }
+}
+
 int main(void)
 {
     test_no_turn_approach_when_arc_enabled();
     test_braking_coast_preserves_confirm_anchor();
     test_post_turn_stability_before_fast_accel();
+    test_per_step_arc_radius_and_cache();
 #if POSE_NAV_ENABLED
     test_skewed_entry_must_not_exit_early();
     /* 1) Scheme 1 Row 0 -> Row 1 (30 cm) -> Row 2 (135 cm STOP) verifying

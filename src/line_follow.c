@@ -1381,6 +1381,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             f->abnormal=false;
             f->have_reliable=true;
             f->last_reliable_ms=now_ms;
+            float arc_r=route_arc_radius_cm(&f->route);
             float v_nom=fminf(step.turn_speed,WHEEL_TARGET_MAX_CM_S);
             float axle=v_nom;
             if(f->route.arc_active && f->route.arc_radius_err_cm>0.5f) {
@@ -1390,8 +1391,8 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             float yaw_scale=(ODOMETRY_HEADING_SCALE>0.1f) ? ODOMETRY_HEADING_SCALE : 1.0f;
             float exit_heading=f->route.arc_base_heading_rad+target;
             float rem_err=(exit_heading-f->odometry.heading_rad)*direction;
-            float omega_nom=axle/CORNER_ARC_RADIUS_CM;
-            float settle_rad=route_corner_arc_settle_rad(target, axle);
+            float omega_nom=axle/arc_r;
+            float settle_rad=route_corner_arc_settle_rad_r(target, axle, arc_r);
             bool in_settle=f->route.arc_active && rem_err<settle_rad;
             float blend=!f->route.arc_active ? 0.0f
                 : (!in_settle ? 1.0f : sqrtf(fmaxf(0.0f,rem_err/settle_rad)));
@@ -1409,8 +1410,12 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                 float min_diff=fminf(CORNER_ARC_SETTLE_MIN_DIFF_CM_S,0.4f*axle);
                 if(direction*differential<min_diff) differential=direction*min_diff;
             }
-            float nom_ff=(axle*WHEEL_TRACK_CM)/(2.0f*CORNER_ARC_RADIUS_CM*yaw_scale);
-            float max_pos_diff=fminf(CORNER_ARC_MAX_DIFF_RATIO*axle,
+            float nom_ff=(axle*WHEEL_TRACK_CM)/(2.0f*arc_r*yaw_scale);
+            float max_diff_ratio=(arc_r<CORNER_ARC_RADIUS_CM-0.05f)
+                ? fmaxf(CORNER_ARC_MAX_DIFF_RATIO,
+                        fminf(0.92f,(WHEEL_TRACK_CM/(2.0f*arc_r*yaw_scale))+0.12f))
+                : CORNER_ARC_MAX_DIFF_RATIO;
+            float max_pos_diff=fminf(max_diff_ratio*axle,
                                      nom_ff+CORNER_ARC_MAX_EXTRA_DIFF_CM_S);
             float max_neg_diff=in_settle ? 0.45f*axle : max_pos_diff;
             float signed_diff=direction*differential;

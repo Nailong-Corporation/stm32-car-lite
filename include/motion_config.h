@@ -756,6 +756,9 @@
 #ifndef CORNER_ARC_RADIUS_CM
 #define CORNER_ARC_RADIUS_CM        11.5f
 #endif
+#ifndef CORNER_ARC_GRID_RADIUS_CM
+#define CORNER_ARC_GRID_RADIUS_CM   11.5f
+#endif
 #ifndef CORNER_ARC_SPEED_CM_S
 #define CORNER_ARC_SPEED_CM_S       80.0f
 #endif
