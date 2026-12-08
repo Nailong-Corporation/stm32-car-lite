@@ -23,7 +23,7 @@ static bool route_owns_gray_loss(const RoutePlanner *p)
     return p->state==ROUTE_BRAKING || p->state==ROUTE_RECOVERING ||
         p->state==ROUTE_EXECUTING || p->state==ROUTE_CLEARING ||
         ((p->state==ROUTE_FOLLOW || p->state==ROUTE_CANDIDATE) &&
-         route_is_ins_straight_push(p));
+         (route_is_ins_straight_push(p) || route_is_ins_hexagon_arc(p)));
 }
 
 /* A front sensor may capture a perpendicular exit while the axle still yaws.
@@ -1016,7 +1016,14 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         if(f->route.state==ROUTE_FOLLOW &&
            !route_bar_hold_active(&f->route,f->odometry.distance_cm)) {
             float ref_h=post_turn_expected_heading(f,false);
-            if(post_turn_frame_aligned(f,obs,ref_h)) {
+            bool settled_straight=
+                (f->odometry.distance_cm-f->route.origin_cm>=30.0f) &&
+                route_is_narrow_line(obs) &&
+                obs.white_count<=JUNCTION_STRAIGHT_EXIT_MAX_WIDTH &&
+                !route_gray_shows_branch(obs) &&
+                fabsf(obs.position)<=POST_TURN_CENTER_LIMIT &&
+                fabsf(f->yaw_rate_rad_s)<=POST_TURN_ALIGNED_YAW_RATE_RAD_S;
+            if(post_turn_frame_aligned(f,obs,ref_h) || settled_straight) {
                 if(f->post_turn_align_samples<LINE_CONFIRM_SAMPLES)
                     ++f->post_turn_align_samples;
                 if(f->post_turn_align_samples>=LINE_CONFIRM_SAMPLES) {
@@ -1243,8 +1250,8 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             f->correction=.5f*(f->left_target_cm_s-f->right_target_cm_s);
         }
     } else if((f->route.state==ROUTE_FOLLOW || f->route.state==ROUTE_CANDIDATE) &&
-              route_is_ins_straight_push(&f->route)) {
-        /* 纯惯导直冲出八字：全程锁定上一步出弯航向直行，彻底免疫八字底边短横线拉偏，直至见到长直道再起转。 */
+              (route_is_ins_straight_push(&f->route) || route_is_ins_hexagon_arc(&f->route))) {
+        /* 纯惯导直冲出八字 / INS 即时圆弧过渡：锁定上一步出弯航向直行，免疫短横线或尖角脱线拉偏。 */
         f->state=LINE_JUNCTION;
         f->abnormal=false;
         f->have_reliable=true;
@@ -1322,14 +1329,28 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         float axle=next_base(f,fminf(WHEEL_TARGET_MAX_CM_S,requested),target_rise(f),dt);
         float diff;
         if(f->route.state==ROUTE_EXECUTING && x->turning) {
-            float dir=route_turn_target_rad(&f->route)>=0.0f?1.0f:-1.0f;
-            float R=HEXAGON_ARC_RADIUS_CM;
+            float target=route_turn_target_rad(&f->route);
+            float dir=target>=0.0f?1.0f:-1.0f;
+            float R=route_step_hexagon_radius_cm(&step);
             float yaw_scale=(ODOMETRY_HEADING_SCALE>0.1f) ? ODOMETRY_HEADING_SCALE : 1.0f;
-            float ff=dir*axle*(WHEEL_TRACK_CM/(2.0f*R));
-            float omega_ref=dir*(axle/R);
+            float exit_heading=f->route.entry_heading+target;
+            float rem_err=(exit_heading-f->odometry.heading_rad)*dir;
+            float settle_rad=route_corner_arc_settle_rad_r(target, axle, R);
+            bool tight_hex=(R<=CORNER_ARC_RADIUS_CM+4.0f);
+            bool in_settle=tight_hex && (rem_err<settle_rad);
+            float blend=!in_settle ? 1.0f : sqrtf(fmaxf(0.0f, rem_err/settle_rad));
+            float ff=dir*axle*(WHEEL_TRACK_CM/(2.0f*R))*blend;
+            float omega_ref=dir*(axle/R)*blend;
             float err=fast_wrap_rad(x->target_heading-f->odometry.heading_rad);
+            if(in_settle && dir*err>0.0f) err*=blend;
+            float damping=in_settle ? CORNER_ARC_SETTLE_DAMPING : HEXAGON_ARC_YAW_DAMPING;
             diff=(ff+HEXAGON_ARC_HEADING_KP*err-
-                  HEXAGON_ARC_YAW_DAMPING*(f->yaw_rate_rad_s-omega_ref))/yaw_scale;
+                  damping*(f->yaw_rate_rad_s-omega_ref))/yaw_scale;
+            if(tight_hex && rem_err>0.0f && dir*f->yaw_rate_rad_s<0.8f) {
+                float min_diff=fminf(CORNER_ARC_SETTLE_MIN_DIFF_CM_S, 0.4f*axle);
+                if(dir*diff<min_diff) diff=dir*min_diff;
+            }
+            arc_settle_decel=in_settle;
             diff=fmaxf(-0.9f*axle,fminf(0.9f*axle,diff));
         } else {
             float ref_h=(f->route.state==ROUTE_CLEARING)

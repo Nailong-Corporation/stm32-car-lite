@@ -189,7 +189,7 @@
 
 ## 11. 路径表与预设路径状态
 
-- **`PRESET_ROUTE_ENABLED` 默认 `1`**（2026-12-05）：已内置 **2026 决赛正式赛道**（`840 × 280 cm` 场地，上下对称 A/B 双赛道 × `138`/`349`/`248` 三种 45° 菱形 3×3 九宫格走法，每方案 36 行；格内 10~25 行统一采用 `ROUTE_ARC_{LEFT,RIGHT}_R` 局部 INS 滚动圆弧，半径 `CORNER_ARC_GRID_RADIUS_CM = 11.5 cm`，单格 `28/55/55`、80 cm 直穿 `58/110/55`）；仍可通过 `-DPRESET_ROUTE_ENABLED=0` 切回纯高速巡线。
+- **`PRESET_ROUTE_ENABLED` 默认 `1`**（2026-12-08）：已内置 **2026 决赛正式赛道**（`840 × 280 cm` 场地，上下对称 A/B 双赛道 × `138`/`349`/`248` 三种 45° 菱形 3×3 九宫格走法，每方案 37 行；第 2~5 行走 U 型阶梯中腰 `60 cm` 同宽密集虚线抄近道：`ROUTE_ARC_RIGHT/LEFT` + 局部 INS `ROUTE_HEXAGON_R(R=11.5 cm, ∓90°/±90°)`，配合 `corner_arc_check` 豁免 INS `HEXAGON_R` 短触发后继、`HEXAGON` 小半径 `R <= 15.5 cm` 收尾阻尼与 16 路单侧密集虚线 T 口 `dashed_branch` 识别；格内 10~25 行统一采用 `ROUTE_ARC_{LEFT,RIGHT}_R` 局部 INS 小半径滚动圆弧 `R = CORNER_ARC_GRID_RADIUS_CM = 9.5 cm`；右侧 8 字环岛 31~35 行采用 `U0` `±150°` 枢轴 `ap=10` + `ROUTE_HEXAGON_R` 局部 INS 圆弧 `R=28.5 cm / 95 cm/s / ∓120°` 绕过 `U1`/`U2` 两处 60° 尖角 + `U3` `24 cm` 门禁 `1 cm` `±6°` 过口 + `L5` `50 cm` `ROUTE_CUSTOM_TURN_R` `R=14.0 cm / 80 cm/s / ±72°` 滚动圆弧 + `L4->ret_R` 纯惯导直冲 `±72°` 枢轴）；仍可通过 `-DPRESET_ROUTE_ENABLED=0` 切回纯高速巡线。
 - **二轴编译期选择（`include/motion_config.h`）与统一方案号 `ROUTE_SCHEME_SELECT (0..6)`**：
   - `ROUTE_TRACK_SIDE`：`ROUTE_TRACK_A (0)`（上赛道，起点 `(51.8128, 158.2066)` 朝北 `-π/2`）/ `ROUTE_TRACK_B (1)`（当前默认，上下对称，起点 `(51.8128, 121.7934)` 朝南 `+π/2`，全路线左右与转角严格镜像）。
   - `ROUTE_GRID_MODE`：`138`（默认）/ `349` / `248`（45° 3×3 九宫格必经格序列）。
@@ -217,7 +217,7 @@
 | `motion_config.h` | `PRESET_ROUTE_ENABLED` / `ROUTE_TRACK_SIDE` / `ROUTE_GRID_MODE` / `ROUTE_SCHEME_SELECT` | 默认 `PRESET_ROUTE_ENABLED=1`、`ROUTE_TRACK_SIDE=0(A)`、`ROUTE_GRID_MODE=138`（方案 1）；设 `PRESET_ROUTE_ENABLED=0` 切回纯巡线 |
 | `motion_config.h` | `ROUTE_START_X_CM/Y_CM/HEADING_RAD` | 按 `ROUTE_SCHEME_SELECT` 自动切赛道 A `(51.8128, 158.2066, -π/2)` / 赛道 B `(51.8128, 121.7934, +π/2)`，支持 `-D` 覆盖 |
 | 同上 | `HEXAGON_ARC_RADIUS_CM`、`HEXAGON_ARC_APPROACH_CM` | 环岛圆弧半径/入环接近距与新赛道不符 |
-| 同上 | `CORNER_ARC_RADIUS_CM` / `CORNER_ARC_GRID_RADIUS_CM` | 全局默认圆弧半径（`11.5 cm`）与九宫格单步半径（`11.5 cm`，支持表内 `arc_radius_cm` 单步覆盖） |
+| 同上 | `CORNER_ARC_RADIUS_CM` / `CORNER_ARC_GRID_RADIUS_CM` | 全局默认圆弧半径（`11.5 cm`）与九宫格单步半径（`9.5 cm`，支持表内 `arc_radius_cm` 单步覆盖） |
 | 同上 | `ROUTE_MAX_STEPS` | 超限直接判表非法 |
 | `route_table.c` | `junction_count` / `segment_length_cm` / `turn_approach_cm` | 转早/转晚；段距为 0 退化成“只按计数” |
 | `motion_config.h` | `WHEEL_TRACK_CM`(12)、`GRAY_FORWARD_OFFSET_CM`(17)、`COUNTS_PER_WHEEL_REV`(10000)、`ODOMETRY_DISTANCE_SCALE`(1.0)、`ODOMETRY_HEADING_SCALE`(0.748) | 里程/速度/转角/枢轴中心全偏 |

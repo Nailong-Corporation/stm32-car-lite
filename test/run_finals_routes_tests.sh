@@ -76,22 +76,25 @@ flip_macro = {
     "ROUTE_FORK_LEFT": "ROUTE_FORK_RIGHT",
     "ROUTE_FORK_RIGHT": "ROUTE_FORK_LEFT",
     "ROUTE_CUSTOM_TURN": "ROUTE_CUSTOM_TURN",
+    "ROUTE_CUSTOM_TURN_R": "ROUTE_CUSTOM_TURN_R",
+    "ROUTE_HEXAGON": "ROUTE_HEXAGON",
+    "ROUTE_HEXAGON_R": "ROUTE_HEXAGON_R",
     "ROUTE_STRAIGHT": "ROUTE_STRAIGHT",
     "ROUTE_STOP": "ROUTE_STOP",
 }
 
 for a, b in [(1, 4), (2, 5), (3, 6)]:
-    assert len(blocks[a]) == len(blocks[b]) == 36, f"Scheme {a}/{b} length mismatch"
+    assert len(blocks[a]) == len(blocks[b]) == 37, f"Scheme {a}/{b} length mismatch"
     for idx, ((ma, aa), (mb, ab)) in enumerate(zip(blocks[a], blocks[b])):
         assert flip_macro[ma] == mb, f"Scheme {a}/{b} row {idx}: {ma} vs {mb}"
         assert len(aa) == len(ab), f"Scheme {a}/{b} row {idx}: arg count mismatch"
         for j, (va, vb) in enumerate(zip(aa, ab)):
-            if ma == "ROUTE_CUSTOM_TURN" and j == 3:
+            if ma in ("ROUTE_CUSTOM_TURN", "ROUTE_CUSTOM_TURN_R", "ROUTE_HEXAGON", "ROUTE_HEXAGON_R") and j == 3:
                 assert abs(float(va.rstrip("f")) + float(vb.rstrip("f"))) < 1e-6, (
                     f"Scheme {a}/{b} row {idx} angle not negated: {va} vs {vb}"
                 )
             else:
                 assert va == vb, f"Scheme {a}/{b} row {idx} arg {j}: {va} vs {vb}"
 
-print("PASS finals_routes mirror check (Track A schemes 1..3 <-> Track B schemes 4..6 exact 36-row mirror)")
+print("PASS finals_routes mirror check (Track A schemes 1..3 <-> Track B schemes 4..6 exact 37-row mirror)")
 EOF
