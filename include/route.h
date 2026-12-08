@@ -53,8 +53,12 @@ typedef struct {
     { (len), 0U, STOP,       (cruise), (stop_spd), 0.0f, false, 0.0f, 0.0f }
 #define ROUTE_CUSTOM_TURN(len, cruise, turn_spd, deg, arc, approach) \
     { (len), 0U, CUSTOM_TURN, (cruise), (turn_spd), (deg), (arc), (approach), 0.0f }
+#define ROUTE_CUSTOM_TURN_R(len, cruise, turn_spd, deg, arc, approach, radius_cm) \
+    { (len), 0U, CUSTOM_TURN, (cruise), (turn_spd), (deg), (arc), (approach), (radius_cm) }
 #define ROUTE_HEXAGON(len, cruise, turn_spd, deg, approach) \
     { (len), 0U, HEXAGON,     (cruise), (turn_spd), (deg), false, (approach), 0.0f }
+#define ROUTE_HEXAGON_R(len, cruise, turn_spd, deg, approach, radius_cm) \
+    { (len), 0U, HEXAGON,     (cruise), (turn_spd), (deg), false, (approach), (radius_cm) }
 typedef enum {
     ROUTE_FOLLOW, ROUTE_CANDIDATE, ROUTE_EXECUTING, ROUTE_CLEARING,
     ROUTE_FINISHED, ROUTE_FAILED, ROUTE_DISABLED, ROUTE_BRAKING, ROUTE_RECOVERING
@@ -256,7 +260,9 @@ int route_fork_bias_dir(const RoutePlanner *planner, float distance_cm);
 /* Effective LEFT/RIGHT above includes CUSTOM_TURN direction; signed target stays unwrapped. */
 bool route_uses_corner_arc(const RoutePlanner *planner);
 bool route_is_ins_straight_push(const RoutePlanner *planner);
+bool route_is_ins_hexagon_arc(const RoutePlanner *planner);
 float route_step_arc_radius_cm(const RouteStep *step);
+float route_step_hexagon_radius_cm(const RouteStep *step);
 float route_arc_radius_cm(const RoutePlanner *planner);
 float route_corner_arc_settle_rad(float target_rad, float axle_speed_cm_s);
 float route_corner_arc_settle_rad_r(float target_rad, float axle_speed_cm_s, float radius_cm);

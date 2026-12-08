@@ -64,7 +64,7 @@
 #endif
 
 #ifndef ROUTE_GRID_MODE
-#define ROUTE_GRID_MODE               349
+#define ROUTE_GRID_MODE               248
 #endif
 #if ROUTE_GRID_MODE != 138 && ROUTE_GRID_MODE != 349 && ROUTE_GRID_MODE != 248
 #error "ROUTE_GRID_MODE must be 138, 349, or 248"
