@@ -26,29 +26,35 @@ typedef struct {
     /* 非圆弧枢轴前保持航向的直走距离（cm，0 用 TURN_PIVOT_APPROACH_CM）；
      * HEXAGON 用其设定入环直走至切点的距离（0 用 HEXAGON_ARC_APPROACH_CM）。 */
     float turn_approach_cm;
+    /* 滚动圆弧单步半径（cm）：0 表示沿用全局 CORNER_ARC_RADIUS_CM。 */
+    float arc_radius_cm;
 } RouteStep;
 
 /* 路径表便捷构造宏（段内低角度缓弯不建项，直接并入 segment_length_cm 连续巡线）。 */
 #define ROUTE_FORK_LEFT(len, cruise, fork_spd) \
-    { (len), 0U, FORK_LEFT,  (cruise), (fork_spd), 0.0f, false, 0.0f }
+    { (len), 0U, FORK_LEFT,  (cruise), (fork_spd), 0.0f, false, 0.0f, 0.0f }
 #define ROUTE_FORK_RIGHT(len, cruise, fork_spd) \
-    { (len), 0U, FORK_RIGHT, (cruise), (fork_spd), 0.0f, false, 0.0f }
+    { (len), 0U, FORK_RIGHT, (cruise), (fork_spd), 0.0f, false, 0.0f, 0.0f }
 #define ROUTE_ARC_LEFT(len, cruise, turn_spd) \
-    { (len), 0U, LEFT,       (cruise), (turn_spd), 0.0f, true,  0.0f }
+    { (len), 0U, LEFT,       (cruise), (turn_spd), 0.0f, true,  0.0f, 0.0f }
 #define ROUTE_ARC_RIGHT(len, cruise, turn_spd) \
-    { (len), 0U, RIGHT,      (cruise), (turn_spd), 0.0f, true,  0.0f }
+    { (len), 0U, RIGHT,      (cruise), (turn_spd), 0.0f, true,  0.0f, 0.0f }
+#define ROUTE_ARC_LEFT_R(len, cruise, turn_spd, radius_cm) \
+    { (len), 0U, LEFT,       (cruise), (turn_spd), 0.0f, true,  0.0f, (radius_cm) }
+#define ROUTE_ARC_RIGHT_R(len, cruise, turn_spd, radius_cm) \
+    { (len), 0U, RIGHT,      (cruise), (turn_spd), 0.0f, true,  0.0f, (radius_cm) }
 #define ROUTE_PIVOT_LEFT(len, cruise, turn_spd, approach) \
-    { (len), 0U, LEFT,       (cruise), (turn_spd), 0.0f, false, (approach) }
+    { (len), 0U, LEFT,       (cruise), (turn_spd), 0.0f, false, (approach), 0.0f }
 #define ROUTE_PIVOT_RIGHT(len, cruise, turn_spd, approach) \
-    { (len), 0U, RIGHT,      (cruise), (turn_spd), 0.0f, false, (approach) }
+    { (len), 0U, RIGHT,      (cruise), (turn_spd), 0.0f, false, (approach), 0.0f }
 #define ROUTE_STRAIGHT(len, cruise, pass_spd) \
-    { (len), 0U, STRAIGHT,   (cruise), (pass_spd), 0.0f, false, 0.0f }
+    { (len), 0U, STRAIGHT,   (cruise), (pass_spd), 0.0f, false, 0.0f, 0.0f }
 #define ROUTE_STOP(len, cruise, stop_spd) \
-    { (len), 0U, STOP,       (cruise), (stop_spd), 0.0f, false, 0.0f }
+    { (len), 0U, STOP,       (cruise), (stop_spd), 0.0f, false, 0.0f, 0.0f }
 #define ROUTE_CUSTOM_TURN(len, cruise, turn_spd, deg, arc, approach) \
-    { (len), 0U, CUSTOM_TURN, (cruise), (turn_spd), (deg), (arc), (approach) }
+    { (len), 0U, CUSTOM_TURN, (cruise), (turn_spd), (deg), (arc), (approach), 0.0f }
 #define ROUTE_HEXAGON(len, cruise, turn_spd, deg, approach) \
-    { (len), 0U, HEXAGON,     (cruise), (turn_spd), (deg), false, (approach) }
+    { (len), 0U, HEXAGON,     (cruise), (turn_spd), (deg), false, (approach), 0.0f }
 typedef enum {
     ROUTE_FOLLOW, ROUTE_CANDIDATE, ROUTE_EXECUTING, ROUTE_CLEARING,
     ROUTE_FINISHED, ROUTE_FAILED, ROUTE_DISABLED, ROUTE_BRAKING, ROUTE_RECOVERING
@@ -250,7 +256,10 @@ int route_fork_bias_dir(const RoutePlanner *planner, float distance_cm);
 /* Effective LEFT/RIGHT above includes CUSTOM_TURN direction; signed target stays unwrapped. */
 bool route_uses_corner_arc(const RoutePlanner *planner);
 bool route_is_ins_straight_push(const RoutePlanner *planner);
+float route_step_arc_radius_cm(const RouteStep *step);
+float route_arc_radius_cm(const RoutePlanner *planner);
 float route_corner_arc_settle_rad(float target_rad, float axle_speed_cm_s);
+float route_corner_arc_settle_rad_r(float target_rad, float axle_speed_cm_s, float radius_cm);
 float route_turn_target_rad(const RoutePlanner *planner);
 float route_turn_threshold_rad(const RoutePlanner *planner, float right_angle_threshold);
 uint32_t route_action_timeout_ms(const RoutePlanner *planner);

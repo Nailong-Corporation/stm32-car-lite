@@ -8,6 +8,21 @@
 
 ## 2026-12-07
 
+### 九宫格 16 步升级为局部 INS 滚动圆弧（无负压 `ESC_ENABLED=0`），并新增单步圆弧半径支持（`opt/arc_9grid`）
+- **源码与文档改动**：
+  - [`include/motion_config.h`](include/motion_config.h)：新增 `CORNER_ARC_GRID_RADIUS_CM = 11.5f`（九宫格单步半径，经无负压扫参锁定），保持全局 `CORNER_ARC_RADIUS_CM = 11.5f` 与 `ESC_ENABLED = 0` 不变。
+  - [`include/route.h`](include/route.h)：`RouteStep` 末尾新增第 9 字段 `float arc_radius_cm`（`0.0f` 沿用全局半径），补齐现有 `ROUTE_*` 宏尾参数并新增 `ROUTE_ARC_LEFT_R` / `ROUTE_ARC_RIGHT_R`，声明 `route_step_arc_radius_cm()`、`route_arc_radius_cm()` 与 `route_corner_arc_settle_rad_r()`。
+  - [`src/route.c`](src/route.c)：实现单步半径解析、`route_init()` 合法性校验（`isfinite && >= 0` 且圆弧行 `R > WHEEL_TRACK_CM * 0.5f`）与 `route_corner_arc_settle_rad_r()`；将 `corner_arc_check` / `begin_action` / `anchor_next_segment` / `corner_arc_update` 全部切换至单步半径，并修复 `corner_arc_update()` 静态缓存键缺漏 `c_R` 导致的切线长陈旧隐患。
+  - [`src/line_follow.c`](src/line_follow.c)：圆弧执行分支改用单步 `arc_r = route_arc_radius_cm()` 与 `route_corner_arc_settle_rad_r()`；当单步 `arc_r < CORNER_ARC_RADIUS_CM - 0.05f` 时动态抬升 `max_diff_ratio` 至 `clamp(W/(2·arc_r·yaw_scale)+0.12, 0.86, 0.92)`（`R = 11.5 cm` 零变化，小半径保留内轮 `>= 0.08·axle > 0`）。
+  - [`src/route_table.c`](src/route_table.c)：全 6 套方案（赛道 A/B × `138`/`349`/`248`，严格镜像）仅改造九宫格第 `10..25` 行（15 处单格 `ROUTE_ARC_{LEFT,RIGHT}_R(28.00f, 55, 55.0f, CORNER_ARC_GRID_RADIUS_CM)` + 1 处 80 cm 直穿 `ROUTE_ARC_{LEFT,RIGHT}_R(58.00f, 110, 55.0f, CORNER_ARC_GRID_RADIUS_CM)`）；非九宫格第 `0..9` 与 `26..35` 行（含既有 `de0a89e` Row 30/32 边界）完全未改动。
+  - 测试与文档：更新 [`test/run_finals_routes_tests.sh`](test/run_finals_routes_tests.sh)（`flip_macro`）、[`test/test_finals_routes.c`](test/test_finals_routes.c)（校验全 6 方案第 `10..25` 行 `route_uses_corner_arc()==true` 且 `arc_disabled_reason==0`、非九宫格 `arc_radius_cm==0`）、[`test/test_corner_arc.c`](test/test_corner_arc.c)（单步半径合法性、`settle_rad_r`、`c_R` 缓存失效回归）、[`test/test_lite_refactor.c`](test/test_lite_refactor.c)、[`test/test_pre_turn_decel_smoothness.c`](test/test_pre_turn_decel_smoothness.c)，同步 [`AGENTS.md`](AGENTS.md) 与 [`README.md`](README.md)。
+- **主机回归与 ARM 交叉构建结果**：
+  - `git diff --check` 零错误；`sh test/run_host_tests.sh` 端到端全绿 PASS（退出码 `0`）。
+  - `pio run`（禁用 `-flto`）全 4 组构建通过：默认（赛道 B · 138）、`-DROUTE_TRACK_SIDE=0 -DROUTE_GRID_MODE=138`、`-DROUTE_TRACK_SIDE=1 -DROUTE_GRID_MODE=248` 均为 Flash `63,616 / 65,536 B (97.1%，余量 1,920 B)` / RAM `7,680 / 20,480 B (37.5%)`，`arm-none-eabi-nm` 核对 `SysTick_Handler (0x0800ece0)` 与 `HardFault_Handler (0x0800ecf2)` 均独立于 `Default_Handler (0x0800f3f0)`；纯巡线（`-DPRESET_ROUTE_ENABLED=0`）Flash `39,152 B (59.7%)` / RAM `7,608 B (37.1%)`。
+- **仿真验证结果（无负压 `ESC=0`，1:1 同步至 `stm32car_simulator`）**：
+  - 全 6 方案（A/B × 138/349/248）均 `ROUTE_FINISHED` 完赛且 A↔B 严格对称：九宫格 `[10..25]` 耗时由基线 `16.688–16.880 s` 降至 `10.484–10.696 s`（提速 `6.18–6.20 s`），单圈由 `43.790–43.848 s` 降至 `37.506–37.612 s`（提速 `6.18–6.32 s`）；全九宫格 `route_arc_disabled_reason == 0`、`arc_brake_fallback_pivot == 0`、`navigation_recoveries == 0`，内轮实测最低 `10.6 cm/s > 0`，33/33 九宫格扰动应力（含 `-25%` 摩擦）通过。
+- **实车验证状态**：尚未烧录、未复位、未驱动电机或实车验证（待后续上车实测复核九宫格滚动圆弧与既有 Row 30/32 裕量）。
+
 ### 环岛右下折角（L5）拆分显式 ±72° 紧凑切点枢轴步，并补齐锐角尖端脱线 `bend_line_end` 触发
 - **根因**：拆分八字中心（U3）后，原第 33 行（`U3->L5->L4`）在 `L5` 处无显式转向步；拆分 `L5` 为 `±72°` 紧凑枢轴后，`L5` 为无直行续线的尖角，探头高速越过顶点会直接从居中/小偏位跌入 `GRAY_NONE (0x0000)`，未满足原 `bend_deflected`（`o.kind == GRAY_VALID && |position| >= 3.0`）而被重置回 `ROUTE_FOLLOW`，随后落入 `LINE_GAP_HOLD` 笔直冲出赛道。
 - **固件改动**：

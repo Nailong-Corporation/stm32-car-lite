@@ -261,7 +261,7 @@ right_pwm = base_pwm - correction_pwm
 
 | 类型 | 识别 | 过弯方式 |
 |---|---|---|
-| **主模式：局部 INS 滚动圆弧** | `corner_arc_enabled = true` | 确认路口瞬间锁存局部 INS 锚点，按转角最小直道 `2·R·tan(|target|/2) + 4 cm` 启用检查（不满足时置 `arc_disabled_reason`），以 `CORNER_ARC_RADIUS_CM = 11.5 cm` 滚动圆弧切入（含制动滑过 `E` 的重锚/降级枢轴处理与单调 `arc_progress_rad`），内轮全程正转，统一通过 `route_corner_arc_settle_rad()` 收尾并回退下段原点 `extra_out` |
+| **主模式：局部 INS 滚动圆弧** | `corner_arc_enabled = true` | 确认路口瞬间锁存局部 INS 锚点，按单步 `arc_radius_cm`（`0` 用全局 `CORNER_ARC_RADIUS_CM = 11.5 cm`，九宫格用 `CORNER_ARC_GRID_RADIUS_CM = 11.5 cm`）检查最小直道 `2·R·tan(|target|/2) + 4 cm`（不满足时置 `arc_disabled_reason`），滚动圆弧切入（含制动滑过 `E` 的重锚/降级枢轴处理、单调 `arc_progress_rad` 及小半径 `max_diff_ratio` 保护），内轮全程正转，统一通过 `route_corner_arc_settle_rad_r()` 收尾并回退下段原点 `extra_out` |
 | **备用：紧凑切点枢轴** | `corner_arc_enabled = false` | 确认后直走表内 `turn_approach_cm`（默认 `5.5 cm`），由陀螺仪零滞后角速度闭环沿动态缩放后的 `JUNCTION_SETTLE_BAND_RAD` 平滑平方根收敛到设定角，再切入 `ROUTE_CLEARING` |
 
 ### 7.4 全排横线保持（`bar_hold`）与干扰穿越
@@ -322,7 +322,7 @@ SysTick 只做 1 ms 计数 + 置标志，判定与相位在控制循环 `status_
 
 ## 9. 路径表（默认 `PRESET_ROUTE_ENABLED=1`，2026 决赛正式赛道）
 
-`src/route_table.c` 内置 **2026 决赛正式赛道（840 × 280 cm）** 上下对称 A/B 双赛道 × `138 / 349 / 248` 三种 45° 菱形 3×3 九宫格走法共 6 套 38 行路径表（外加方案 0 纯巡线占位表），与仿真器 `stm32car_simulator` 逐字同步：
+`src/route_table.c` 内置 **2026 决赛正式赛道（840 × 280 cm）** 上下对称 A/B 双赛道 × `138 / 349 / 248` 三种 45° 菱形 3×3 九宫格走法共 6 套 36 行路径表（外加方案 0 纯巡线占位表；九宫格 10~25 行统一采用局部 INS 滚动圆弧 `ROUTE_ARC_{LEFT,RIGHT}_R`，`R = CORNER_ARC_GRID_RADIUS_CM = 11.5 cm`），与仿真器 `stm32car_simulator` 逐字同步：
 
 | 编译期宏 | 可选值 | 说明 |
 |---|---|---|
@@ -334,10 +334,10 @@ SysTick 只做 1 ms 计数 + 置标志，判定与相位在控制循环 `status_
 
 ```c
 {segment_length_cm, junction_count, action, cruise_speed, turn_speed,
- angle_deg, corner_arc_enabled, turn_approach_cm}
+ angle_deg, corner_arc_enabled, turn_approach_cm, arc_radius_cm}
 ```
 
-- 便捷宏（`include/route.h`）：`ROUTE_FORK_LEFT/RIGHT`、`ROUTE_ARC_LEFT/RIGHT`、`ROUTE_PIVOT_LEFT/RIGHT`、`ROUTE_STRAIGHT`、`ROUTE_STOP`、`ROUTE_CUSTOM_TURN`、`ROUTE_HEXAGON`。
+- 便捷宏（`include/route.h`）：`ROUTE_FORK_LEFT/RIGHT`、`ROUTE_ARC_LEFT/RIGHT`、`ROUTE_ARC_LEFT_R/RIGHT_R`、`ROUTE_PIVOT_LEFT/RIGHT`、`ROUTE_STRAIGHT`、`ROUTE_STOP`、`ROUTE_CUSTOM_TURN`、`ROUTE_HEXAGON`。
 - **低角度缓弯不单独建项**：直接将沿弯道/斜线的弧长并入 `segment_length_cm`，由高速串级巡线自然通过；段内已取消全局直线 `waypoint` 强绑，避免斜向行驶时被旧直线航向拉偏。
 - **分叉路口（`FORK_LEFT` / `FORK_RIGHT`）**：到达段距门禁后自动靠左/靠右选边继续高速巡线（双区域选最左/最右分支，单区域加宽带选最左/最右 2 路），不触发急停、不做陀螺仪定点转向，过口回到单条窄线后切换下一段。
 - **大角度急弯（`LEFT` / `RIGHT` / `CUSTOM_TURN`）**：在节点确认瞬间按当前实际斜向到达航向动态锚定局部 INS 滚动圆弧或切点枢轴。
@@ -353,7 +353,7 @@ SysTick 只做 1 ms 计数 + 置标志，判定与相位在控制循环 `status_
 | `motion_config.h` | `PRESET_ROUTE_ENABLED` / `ROUTE_TRACK_SIDE` / `ROUTE_GRID_MODE` / `STEER_INNER_MODE` / `ESC_ENABLED` | 默认 `PRESET_ROUTE_ENABLED=1`（赛道 A · 九宫格 138，`-DPRESET_ROUTE_ENABLED=0` 切纯巡线）+ `1` 一阶 LADRC + `ESC_ENABLED=1` |
 | `motion_config.h` | `OUTER_KP1/KP2/EDGE_KP2/KD_RAD_S` / `LADRC_B0/WC/WO` | 外环二次项 PD 与内环 500 Hz LADRC 核心整定参数 |
 | `motion_config.h` | `ROUTE_START_X_CM/Y_CM/HEADING_RAD` | 随 `ROUTE_SCHEME_SELECT` 自动切换赛道 A `(51.8128, 158.2066, -π/2)` / 赛道 B `(51.8128, 121.7934, +π/2)` |
-| 同上 | `CORNER_ARC_RADIUS_CM`、`HEXAGON_ARC_*` | 统一过弯圆弧半径（默认 `11.5 cm`）及环岛几何 |
+| 同上 | `CORNER_ARC_RADIUS_CM`、`CORNER_ARC_GRID_RADIUS_CM`、`HEXAGON_ARC_*` | 全局圆弧半径（`11.5 cm`）、九宫格单步半径（`11.5 cm`，支持表内 `arc_radius_cm` 覆盖）及环岛几何 |
 | 同上 | `WHEEL_TRACK_CM` / `COUNTS_PER_WHEEL_REV` / `ODOMETRY_*` | 里程、速度、转角与角速度前馈比例（`PULSE_DIR` 默认 `10000` 计数/圈） |
 | `route_table.c` | `junction_count` / `segment_length_cm` / `turn_approach_cm` | 填入新赛道路径表（置 `PRESET_ROUTE_ENABLED=1`） |
 

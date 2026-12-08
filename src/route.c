@@ -30,14 +30,28 @@ static void fail(RoutePlanner *p, RouteFailure reason)
     p->state = ROUTE_FAILED;
 }
 
+float route_step_arc_radius_cm(const RouteStep *step)
+{
+    if (step && isfinite(step->arc_radius_cm) && step->arc_radius_cm > 0.0f)
+        return step->arc_radius_cm;
+    return CORNER_ARC_RADIUS_CM;
+}
+
+float route_arc_radius_cm(const RoutePlanner *p)
+{
+    if (!p || !p->steps || p->index >= p->count) return CORNER_ARC_RADIUS_CM;
+    return route_step_arc_radius_cm(&p->steps[p->index]);
+}
+
 static bool corner_arc_check(const RouteStep *s, const RouteStep *next, uint8_t *reason_out)
 {
     uint8_t reason = CORNER_ARC_ENABLED_OK;
     bool ok = true;
+    float R = route_step_arc_radius_cm(s);
     if (!s || !s->corner_arc_enabled) {
         reason = CORNER_ARC_DISABLED_CONFIG;
         ok = false;
-    } else if (!(CORNER_ARC_RADIUS_CM > WHEEL_TRACK_CM * 0.5f)) {
+    } else if (!(R > WHEEL_TRACK_CM * 0.5f)) {
         reason = CORNER_ARC_DISABLED_RADIUS;
         ok = false;
     } else {
@@ -52,7 +66,7 @@ static bool corner_arc_check(const RouteStep *s, const RouteStep *next, uint8_t 
             ok = false;
         }
         if (ok) {
-            float leg = 2.0f * CORNER_ARC_RADIUS_CM * fast_tanf(0.5f * fminf(turn_rad, 2.6f));
+            float leg = 2.0f * R * fast_tanf(0.5f * fminf(turn_rad, 2.6f));
             if (next && next->segment_length_cm > 0.0f &&
                 next->segment_length_cm + ROUTE_WAYPOINT_MARGIN_CM <
                     leg + CORNER_ARC_MIN_LEG_MARGIN_CM) {
@@ -79,15 +93,22 @@ static void update_arc_disabled_reason(RoutePlanner *p)
     p->arc_disabled_reason = reason;
 }
 
-float route_corner_arc_settle_rad(float target_rad, float axle_speed_cm_s)
+float route_corner_arc_settle_rad_r(float target_rad, float axle_speed_cm_s, float radius_cm)
 {
     float target = fabsf(target_rad);
     if (target <= 0.0f) return CORNER_ARC_SETTLE_RAD;
     float yaw_scale = (ODOMETRY_HEADING_SCALE > 0.1f) ? ODOMETRY_HEADING_SCALE : 1.0f;
-    float R = CORNER_ARC_RADIUS_CM > 0.1f ? CORNER_ARC_RADIUS_CM : 11.5f;
+    float R = (isfinite(radius_cm) && radius_cm > 0.1f)
+                  ? radius_cm
+                  : (CORNER_ARC_RADIUS_CM > 0.1f ? CORNER_ARC_RADIUS_CM : 11.5f);
     float omega_nom = fmaxf(0.0f, axle_speed_cm_s) / R;
     float dyn = (omega_nom * omega_nom) / (2.0f * CORNER_ARC_SETTLE_ACCEL_RAD_S2 * yaw_scale);
     return fminf(0.65f * target, fmaxf(CORNER_ARC_SETTLE_RAD, dyn));
+}
+
+float route_corner_arc_settle_rad(float target_rad, float axle_speed_cm_s)
+{
+    return route_corner_arc_settle_rad_r(target_rad, axle_speed_cm_s, CORNER_ARC_RADIUS_CM);
 }
 
 float route_turn_exit_heading_rad(const RoutePlanner *p)
@@ -320,11 +341,13 @@ void route_init(RoutePlanner *p, const RouteStep *steps, size_t count,
     float max_cruise = fminf(VEHICLE_MAX_SPEED_CM_S, WHEEL_TARGET_MAX_CM_S);
     for (size_t i = 0; p->valid && i < count; ++i) {
         RouteStep s = steps[i];
+        float arc_r = route_step_arc_radius_cm(&s);
         p->valid = (s.junction_count > 0U || s.segment_length_cm > 0.0f) &&
                    (unsigned)s.action <= (unsigned)FORK_RIGHT &&
                    s.cruise_speed > 0 && (float)s.cruise_speed <= max_cruise &&
                    isfinite(s.turn_speed) && s.turn_speed > 0.0f && s.turn_speed <= s.cruise_speed &&
                    isfinite(s.turn_approach_cm) && s.turn_approach_cm >= 0.0f &&
+                   isfinite(s.arc_radius_cm) && s.arc_radius_cm >= 0.0f &&
                    isfinite(s.segment_length_cm) && s.segment_length_cm >= 0.0f &&
                    (s.segment_length_cm == 0.0f ||
                     (BRAKING_CALIBRATION_CONFIRMED && isfinite(BRAKING_SAFE_DECEL_CM_S2) &&
@@ -337,7 +360,7 @@ void route_init(RoutePlanner *p, const RouteStep *steps, size_t count,
                    (!route_action_is_fork(s.action) || !s.corner_arc_enabled) &&
                    (s.action != STOP || i == count - 1U) &&
                    (!s.corner_arc_enabled ||
-                    (isfinite(CORNER_ARC_RADIUS_CM) && CORNER_ARC_RADIUS_CM > WHEEL_TRACK_CM * 0.5f));
+                    (isfinite(arc_r) && arc_r > WHEEL_TRACK_CM * 0.5f));
     }
     if (p->valid &&
         (steps[count - 1U].action != STOP || (count == 1U && p->repeat_count == 0U)))
@@ -511,14 +534,15 @@ static void begin_action(RoutePlanner *p, float d, float h, uint32_t now)
     }
     reset_evidence(p, now);
     if (uses_arc) {
+        float arc_r = route_arc_radius_cm(p);
         float hbase = p->entry_heading;
-        float corner_lead_cm = fmaxf(CORNER_ARC_RADIUS_CM,
+        float corner_lead_cm = fmaxf(arc_r,
                                      GRAY_FORWARD_OFFSET_CM - CORNER_ARC_CONFIRM_LAG_CM);
         float base_confirm_cm = have_confirm ? confirm_cm : d;
         float target_abs = fabsf(route_turn_target_rad(p));
-        float tan_len = CORNER_ARC_RADIUS_CM * fast_tanf(0.5f * fminf(target_abs, 2.6f));
+        float tan_len = arc_r * fast_tanf(0.5f * fminf(target_abs, 2.6f));
         float v_turn = fminf(p->steps[p->index].turn_speed, WHEEL_TARGET_MAX_CM_S);
-        float enter_tol = fminf(0.5f * target_abs * CORNER_ARC_RADIUS_CM,
+        float enter_tol = fminf(0.5f * target_abs * arc_r,
                                 fmaxf(CORNER_ARC_ENTER_TOL_CM, v_turn * CORNER_ARC_ENTRY_LEAD_S));
         float e_confirm_cm = base_confirm_cm + corner_lead_cm - tan_len;
         float k_confirm_cm = base_confirm_cm + corner_lead_cm;
@@ -605,7 +629,7 @@ static void anchor_next_segment(RoutePlanner *p, float d, uint32_t now)
     p->next_segment_origin_cm = d;
     p->next_segment_ms = now;
     if (!p->passing_junction && route_uses_corner_arc(p)) {
-        float R = CORNER_ARC_RADIUS_CM;
+        float R = route_arc_radius_cm(p);
         float half_t = 0.5f * fminf(fabsf(route_turn_target_rad(p)), 2.6f);
         float arc_out = (p->pose_valid && p->arc_anchor_valid) ? p->arc_along_cm : (R * fast_tanf(half_t));
         float extra_out = fminf(R + 4.0f, fmaxf(0.0f, arc_out - WHEEL_TRACK_CM * 0.5f));
@@ -846,14 +870,14 @@ static void corner_arc_update(RoutePlanner *p, float d, float h, float px, float
 {
     float dir = route_turn_target_rad(p) < 0.0f ? -1.0f : 1.0f;
     float target = fabsf(route_turn_target_rad(p));
-    const float R = CORNER_ARC_RADIUS_CM, track = WHEEL_TRACK_CM;
+    const float R = route_arc_radius_cm(p), track = WHEEL_TRACK_CM;
     float v = fminf(p->steps[p->index].turn_speed, WHEEL_TARGET_MAX_CM_S);
     float h0 = p->arc_base_heading_rad;
     float wh0 = h0 + p->start_heading_rad;
     static bool arc_sc_valid = false;
-    static float c_target = 0.0f, c_wh0 = 0.0f, c_dir = 0.0f;
+    static float c_target = 0.0f, c_wh0 = 0.0f, c_dir = 0.0f, c_R = 0.0f;
     static float tan_len = 0.0f, ux = 1.0f, uy = 0.0f, ox = 1.0f, oy = 0.0f;
-    if (!arc_sc_valid || target != c_target || wh0 != c_wh0 || dir != c_dir) {
+    if (!arc_sc_valid || target != c_target || wh0 != c_wh0 || dir != c_dir || R != c_R) {
         tan_len = R * fast_tanf(0.5f * fminf(target, 2.6f));
         fast_sincosf(wh0, &uy, &ux);
         float out_w = wh0 + dir * target;
@@ -861,6 +885,7 @@ static void corner_arc_update(RoutePlanner *p, float d, float h, float px, float
         c_target = target;
         c_wh0 = wh0;
         c_dir = dir;
+        c_R = R;
         arc_sc_valid = true;
     }
     float nx = dir > 0.0f ? -uy : uy, ny = dir > 0.0f ? ux : -ux;
@@ -929,7 +954,7 @@ static void corner_arc_update(RoutePlanner *p, float d, float h, float px, float
         p->arc_across_cm = 0.0f;
     }
     float arc_turn = (h - h0) * dir;
-    float settle_rad = route_corner_arc_settle_rad(target, v);
+    float settle_rad = route_corner_arc_settle_rad_r(target, v, R);
     p->arc_settle_rad = settle_rad;
     float rem_rad = fmaxf(0.0f, target - fmaxf(p->arc_progress_rad, arc_turn));
     float radial_trim = 0.0f;
@@ -1121,7 +1146,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             ((o.region_count == 1U &&
               ((o.line_mask & GRAY_CENTER_MASK) != 0U || branch_sides(o) != 0U)) ||
              (o.region_count == 2U && (o.line_mask & GRAY_CENTER_MASK) != 0U) ||
-             (GRAY_CHANNEL_COUNT == 16U && o.region_count >= 2U && o.white_count >= 10U &&
+             (GRAY_CHANNEL_COUNT == 16U && o.region_count >= 2U && o.white_count >= 8U &&
               (o.line_mask & GRAY_CENTER_MASK) != 0U && branch_sides(o) != 0U));
         bool history = (p->state == ROUTE_CANDIDATE && d >= p->entry_cm) || recent_center ||
                        o.line_mask == GRAY_MASK_ALL || target_wide_history;
@@ -1139,9 +1164,9 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         }
 #endif
         if (GRAY_CHANNEL_COUNT == 16U && gate_ready &&
-            o.region_count >= 2U && o.white_count >= 10U &&
+            o.region_count >= 2U && o.white_count >= 8U &&
             (o.line_mask & GRAY_CENTER_MASK) != 0U) {
-            /* 16 路十字/T 口若个别通道因反光/褶皱临界跌落拆成 2~3 区（总白路仍 >=10 路），
+            /* 16 路十字/T 口若个别通道因反光/褶皱临界跌落拆成 2~3 区（总白路仍 >=8 路且含中心 4 路），
              * 保持强中心分支判定而不降级为弱证据或被判 NONE，避免九宫格交叉口漏检。 */
             uint8_t outer = branch_sides(o);
             if (outer != 0U) {

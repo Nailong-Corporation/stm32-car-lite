@@ -76,14 +76,14 @@
 
 | 类型 | 识别依据 | 过弯方式 |
 |---|---|---|
-| **主模式：局部 INS 滚动圆弧** | `corner_arc_enabled = true` | 节点确认瞬间锁存局部 INS，直接按 `CORNER_ARC_RADIUS_CM = 11.5 cm` 圆弧切入，内轮全程正转，陀螺仪达设定角退出并按 `extra_out` 回退下一段原点 |
+| **主模式：局部 INS 滚动圆弧** | `corner_arc_enabled = true` | 节点确认瞬间锁存局部 INS，按本行 `arc_radius_cm`（`0` 用全局 `CORNER_ARC_RADIUS_CM = 11.5 cm`，九宫格用 `CORNER_ARC_GRID_RADIUS_CM = 11.5 cm`）圆弧切入，内轮全程正转，陀螺仪达设定角退出并按 `extra_out` 回退下一段原点 |
 | **备用：紧凑切点枢轴** | `corner_arc_enabled = false` | 确认后直走表内 `turn_approach_cm`（默认 `5.5 cm`），再由陀螺仪闭环精准转到设定角退出 |
 
 - 旧版重车/24 cm 探头与旧赛道遗留的显式短连接特例（`short_link`）、紧接电阻角点特例（`close_corner`）、虚线行特例（`route_scenario_dashed_row`）、三极管提前量特例（`TRANSISTOR_PIVOT_APPROACH_MIN_CM`）、盲行搜口（`turn_exit_search`）、回拨（`turn_rewind`）与 `component_recovery` 均已移除。
 - 滚动圆弧（局部 INS）：
-  - 适用：`corner_arc_enabled=true` 的 `LEFT`/`RIGHT`/`15°~180° CUSTOM_TURN`（出弯段已知正长度时按转角切线长检验：`>= 2·R·tan(|target|/2) + CORNER_ARC_MIN_LEG_MARGIN_CM(4)`）；不支持时在 `arc_disabled_reason`（诊断 `route_arc_disabled_reason`）显式记录 `CORNER_ARC_DISABLED_*` 原因而非静默失效。
-  - 几何与入弧：确认路口瞬间锁存局部 INS 状态（`arc_confirm_*`：里程/2D 轮轴位姿 + 航向，不受全局 `waypoint` 漂移影响）；`route_uses_corner_arc()` 为真时在 `begin_action()` 跳过 `turn_approaching`（`turn_approach_cm=0`），定位角点 `K` 与切线距 `L_tan = R·tan(|target|/2)`，按速度前瞻门限 `arc_roll_cm <= max(CORNER_ARC_ENTER_TOL_CM(2.0), v·CORNER_ARC_ENTRY_LEAD_S(0.080))` 切入圆弧；若 `ROUTE_BRAKING` 滑过 `E`：越过 `<= enter_tol` 时在当前轮轴重锚定 `arc_entry_override` 启动圆弧，`enter_tol < overrun <= K + enter_tol` 自动降级枢轴 (`arc_brake_fallback_pivot`)，超出 `K + enter_tol` 报 `ROUTE_FAILURE_ENTRY_SPEED`。入弧锁存 `arc_entry_lead_rad` 保证 `arc_progress_rad` 跨越 `E` 时严格单调递增不倒退。
-  - 内轮不停转与收尾：圆弧轴速取本行 `turn_speed`（外偏 `arc_radius_err_cm > 0.5 cm` 时按 `v_nom / (1 + 0.12·(err - 0.5))` 适度收轴速至不低于 `0.55·v_nom` 以收紧曲率）；**无论 IMU 还是编码器模式，圆弧、`HEXAGON` 与枢轴均统一按物理转向比例 `ODOMETRY_HEADING_SCALE` 缩放曲率前馈与角速度阻尼**，并使用**零低通滞后 `yaw_rate_rad_s`**（`bar_hold` 仍用 30 ms 滤波 `turn_yaw_rate_rad_s`）；正向转向半差受 `min(CORNER_ARC_MAX_DIFF_RATIO(0.86)·axle, nom_ff + CORNER_ARC_MAX_EXTRA_DIFF_CM_S(18.0))` 限制并清除减速轮负积分饱和，确保内轮全程正转不停止；圆弧末段统一调用 `route_corner_arc_settle_rad()`（含 `ODOMETRY_HEADING_SCALE` 缩放与 `CORNER_ARC_SETTLE_RAD=0.45` 下限）按平方根衰减前馈并激活 `decel_engaged`；备用紧凑切点枢轴改为沿动态缩放后的 `JUNCTION_SETTLE_BAND_RAD`（下限 `0.12 rad`）平滑平方根收敛并配合抗低速堵转兜底，消除 `3.4°` 阶跃。
+  - 适用：`corner_arc_enabled=true` 的 `LEFT`/`RIGHT`/`15°~180° CUSTOM_TURN`，每步通过 `route_step_arc_radius_cm()` / `route_arc_radius_cm()` 解析单步半径 `arc_radius_cm`（`0` 用全局 `CORNER_ARC_RADIUS_CM`，`route_init()` 校验 `isfinite && >= 0` 且圆弧行 `R > WHEEL_TRACK_CM * 0.5f`；出弯段已知正长度时按转角切线长检验：`>= 2·R·tan(|target|/2) + CORNER_ARC_MIN_LEG_MARGIN_CM(4)`）；不支持时在 `arc_disabled_reason`（诊断 `route_arc_disabled_reason`）显式记录 `CORNER_ARC_DISABLED_*` 原因而非静默失效。`corner_arc_update()` 静态几何缓存键含 `c_R`，确保不同半径步骤切换即时重算切线长。
+  - 几何与入弧：确认路口瞬间锁存局部 INS 状态（`arc_confirm_*`：里程/2D 轮轴位姿 + 航向，不受全局 `waypoint` 漂移影响）；`route_uses_corner_arc()` 为真时在 `begin_action()` 跳过 `turn_approaching`（`turn_approach_cm=0`），定位角点 `K` 与切线距 `L_tan = R·tan(|target|/2)`，按速度前瞻门限 `arc_roll_cm <= max(CORNER_ARC_ENTER_TOL_CM(2.0), v·CORNER_ARC_ENTRY_LEAD_S(0.045))` 切入圆弧；若 `ROUTE_BRAKING` 滑过 `E`：越过 `<= enter_tol` 时在当前轮轴重锚定 `arc_entry_override` 启动圆弧，`enter_tol < overrun <= K + enter_tol` 自动降级枢轴 (`arc_brake_fallback_pivot`)，超出 `K + enter_tol` 报 `ROUTE_FAILURE_ENTRY_SPEED`。入弧锁存 `arc_entry_lead_rad` 保证 `arc_progress_rad` 跨越 `E` 时严格单调递增不倒退。
+  - 内轮不停转与收尾：圆弧轴速取本行 `turn_speed`（外偏 `arc_radius_err_cm > 0.5 cm` 时按 `v_nom / (1 + 0.12·(err - 0.5))` 适度收轴速至不低于 `0.55·v_nom` 以收紧曲率）；**无论 IMU 还是编码器模式，圆弧、`HEXAGON` 与枢轴均统一按物理转向比例 `ODOMETRY_HEADING_SCALE` 缩放曲率前馈与角速度阻尼**，并使用**零低通滞后 `yaw_rate_rad_s`**（`bar_hold` 仍用 30 ms 滤波 `turn_yaw_rate_rad_s`）；正向转向半差受 `min(max_diff_ratio·axle, nom_ff + CORNER_ARC_MAX_EXTRA_DIFF_CM_S(18.0))` 限制（默认 `R=11.5` 保持 `CORNER_ARC_MAX_DIFF_RATIO(0.86)`，当单步 `arc_r < CORNER_ARC_RADIUS_CM - 0.05` 时动态抬高至 `clamp(W/(2·arc_r·yaw_scale)+0.12, 0.86, 0.92)` 以保留小半径转向余量并确保内轮 `>= 0.08·axle > 0`）并清除减速轮负积分饱和，确保内轮全程正转不停止；圆弧末段统一调用 `route_corner_arc_settle_rad_r()`（含单步 `R` 与 `ODOMETRY_HEADING_SCALE` 缩放及 `CORNER_ARC_SETTLE_RAD=0.45` 下限）按平方根衰减前馈并激活 `decel_engaged`；备用紧凑切点枢轴改为沿动态缩放后的 `JUNCTION_SETTLE_BAND_RAD`（下限 `0.12 rad`）平滑平方根收敛并配合抗低速堵转兜底，消除 `3.4°` 阶跃。
   - 退出与原点补偿：统一由陀螺仪累计转角达到设定角（`arc_turn >= target - CORNER_ARC_EXIT_TOL_RAD(0.02)` 且弧长 `>= 0.55·R·target`）判完成进入 `ROUTE_CLEARING`；`ROUTE_CLEARING` 暂未见线时叠加局部 INS 出弯轴横偏收敛（`JUNCTION_CROSS_KP * across`），防止与白线平行偏走；`anchor_next_segment()` 回退下一段原点 `extra_out = clamp(arc_out - track/2, 0, R + 4)` 对齐枢轴段距基准；出弯对准稳定后清零 `arc_just_exited`，出弯保持不套用 `JUNCTION_EXIT_REWIND_RAD`。
   - 紧凑切点枢轴未折叠航向差：`src/line_follow.c` 枢轴误差直接使用未折叠 `target_heading - heading_rad`（不经 `fast_wrap_rad`），避免 `±180°` 发卡弯（如 8 字出口 `15 cm` 折返）在 `±π` 边界反号误报 `ROUTE_FAILURE_WRONG_WAY`。
 
@@ -189,17 +189,17 @@
 
 ## 11. 路径表与预设路径状态
 
-- **`PRESET_ROUTE_ENABLED` 默认 `1`**（2026-12-05）：已内置 **2026 决赛正式赛道**（`840 × 280 cm` 场地，上下对称 A/B 双赛道 × `138`/`349`/`248` 三种 45° 菱形 3×3 九宫格走法，每方案 38 行）；仍可通过 `-DPRESET_ROUTE_ENABLED=0` 切回纯高速巡线。
+- **`PRESET_ROUTE_ENABLED` 默认 `1`**（2026-12-05）：已内置 **2026 决赛正式赛道**（`840 × 280 cm` 场地，上下对称 A/B 双赛道 × `138`/`349`/`248` 三种 45° 菱形 3×3 九宫格走法，每方案 36 行；格内 10~25 行统一采用 `ROUTE_ARC_{LEFT,RIGHT}_R` 局部 INS 滚动圆弧，半径 `CORNER_ARC_GRID_RADIUS_CM = 11.5 cm`，单格 `28/55/55`、80 cm 直穿 `58/110/55`）；仍可通过 `-DPRESET_ROUTE_ENABLED=0` 切回纯高速巡线。
 - **二轴编译期选择（`include/motion_config.h`）与统一方案号 `ROUTE_SCHEME_SELECT (0..6)`**：
-  - `ROUTE_TRACK_SIDE`：`ROUTE_TRACK_A (0)`（默认，上赛道，起点 `(51.8128, 158.2066)` 朝北 `-π/2`）/ `ROUTE_TRACK_B (1)`（上下对称，起点 `(51.8128, 121.7934)` 朝南 `+π/2`，全路线左右与转角严格镜像）。
+  - `ROUTE_TRACK_SIDE`：`ROUTE_TRACK_A (0)`（上赛道，起点 `(51.8128, 158.2066)` 朝北 `-π/2`）/ `ROUTE_TRACK_B (1)`（当前默认，上下对称，起点 `(51.8128, 121.7934)` 朝南 `+π/2`，全路线左右与转角严格镜像）。
   - `ROUTE_GRID_MODE`：`138`（默认）/ `349` / `248`（45° 3×3 九宫格必经格序列）。
   - 未显式传 `-DROUTE_SCHEME_SELECT=N` 时自动映射：`0` 纯巡线占位、`1..3` = 赛道 A `138/349/248`、`4..6` = 赛道 B `138/349/248`，与仿真器 `src/sim/route_parser.ts` 1:1 逐字同步。
-- `src/route_table.c` 字段顺序（已删除废弃 `short_link_cm`）：
+- `src/route_table.c` 字段顺序（9 列，新增末尾 `arc_radius_cm`，0 表示默认 `CORNER_ARC_RADIUS_CM`）：
   ```c
   {segment_length_cm, junction_count, action, cruise_speed, turn_speed,
-   angle_deg, corner_arc_enabled, turn_approach_cm}
+   angle_deg, corner_arc_enabled, turn_approach_cm, arc_radius_cm}
   ```
-  - 便捷构造宏（`include/route.h`）：`ROUTE_FORK_LEFT/RIGHT`、`ROUTE_ARC_LEFT/RIGHT`、`ROUTE_PIVOT_LEFT/RIGHT`、`ROUTE_STRAIGHT`、`ROUTE_STOP`、`ROUTE_CUSTOM_TURN`、`ROUTE_HEXAGON`。
+  - 便捷构造宏（`include/route.h`）：`ROUTE_FORK_LEFT/RIGHT`、`ROUTE_ARC_LEFT/RIGHT`、`ROUTE_ARC_LEFT_R/RIGHT_R`、`ROUTE_PIVOT_LEFT/RIGHT`、`ROUTE_STRAIGHT`、`ROUTE_STOP`、`ROUTE_CUSTOM_TURN`、`ROUTE_HEXAGON`。
   - **低角度缓弯不建项**：直接将缓弯与斜向行驶的弧长并入本段 `segment_length_cm`，由外环二次项 PD + 500 Hz LADRC/PID 内环连续高速巡线自然通过。
   - **分叉选边高速巡线（`FORK_LEFT` / `FORK_RIGHT`）**：到达段距门禁后自动启用 `gray_select_fork_position()`（双区域 Y 型分叉选最左/最右分支，单区域 `>=3` 路合流加宽带取最左/最右 2 路质心），不触发 `ROUTE_BRAKING` 急停、不做陀螺仪定点转向，越过 `FORK_PASS_MIN_CM`（4 cm）并连续 3 帧回到干净窄线即切换下一段。
   - **取消段内全局直线航点绑定**：删除 `waypoint_x_cm/y_cm` 全局直线链与 `pose_cross_cm`/`pose_seg_heading_rad` 强绑；段内巡航与弯前减速包络统一按编码器 **1D 弧长里程**执行，干扰保持用 **20 ms 历史陀螺航向**；大角度急弯（`LEFT`/`RIGHT`/`CUSTOM_TURN`/`HEXAGON`）保留**局部 INS 相对位姿**，在节点确认瞬间从当前斜向到达航向动态锚定圆弧/枢轴。
@@ -217,7 +217,7 @@
 | `motion_config.h` | `PRESET_ROUTE_ENABLED` / `ROUTE_TRACK_SIDE` / `ROUTE_GRID_MODE` / `ROUTE_SCHEME_SELECT` | 默认 `PRESET_ROUTE_ENABLED=1`、`ROUTE_TRACK_SIDE=0(A)`、`ROUTE_GRID_MODE=138`（方案 1）；设 `PRESET_ROUTE_ENABLED=0` 切回纯巡线 |
 | `motion_config.h` | `ROUTE_START_X_CM/Y_CM/HEADING_RAD` | 按 `ROUTE_SCHEME_SELECT` 自动切赛道 A `(51.8128, 158.2066, -π/2)` / 赛道 B `(51.8128, 121.7934, +π/2)`，支持 `-D` 覆盖 |
 | 同上 | `HEXAGON_ARC_RADIUS_CM`、`HEXAGON_ARC_APPROACH_CM` | 环岛圆弧半径/入环接近距与新赛道不符 |
-| 同上 | `CORNER_ARC_RADIUS_CM` | 所有开启圆弧的弯共用同一滚动半径 |
+| 同上 | `CORNER_ARC_RADIUS_CM` / `CORNER_ARC_GRID_RADIUS_CM` | 全局默认圆弧半径（`11.5 cm`）与九宫格单步半径（`11.5 cm`，支持表内 `arc_radius_cm` 单步覆盖） |
 | 同上 | `ROUTE_MAX_STEPS` | 超限直接判表非法 |
 | `route_table.c` | `junction_count` / `segment_length_cm` / `turn_approach_cm` | 转早/转晚；段距为 0 退化成“只按计数” |
 | `motion_config.h` | `WHEEL_TRACK_CM`(12)、`GRAY_FORWARD_OFFSET_CM`(17)、`COUNTS_PER_WHEEL_REV`(10000)、`ODOMETRY_DISTANCE_SCALE`(1.0)、`ODOMETRY_HEADING_SCALE`(0.748) | 里程/速度/转角/枢轴中心全偏 |

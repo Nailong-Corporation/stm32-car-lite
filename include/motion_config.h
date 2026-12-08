@@ -57,14 +57,14 @@
 #define ROUTE_TRACK_A                 0
 #define ROUTE_TRACK_B                 1
 #ifndef ROUTE_TRACK_SIDE
-#define ROUTE_TRACK_SIDE              ROUTE_TRACK_B
+#define ROUTE_TRACK_SIDE              ROUTE_TRACK_A
 #endif
 #if ROUTE_TRACK_SIDE != ROUTE_TRACK_A && ROUTE_TRACK_SIDE != ROUTE_TRACK_B
 #error "ROUTE_TRACK_SIDE must be ROUTE_TRACK_A(0) or ROUTE_TRACK_B(1)"
 #endif
 
 #ifndef ROUTE_GRID_MODE
-#define ROUTE_GRID_MODE               138
+#define ROUTE_GRID_MODE               349
 #endif
 #if ROUTE_GRID_MODE != 138 && ROUTE_GRID_MODE != 349 && ROUTE_GRID_MODE != 248
 #error "ROUTE_GRID_MODE must be 138, 349, or 248"
@@ -557,14 +557,14 @@
 #error "Turn speed switches must be 0 or 1"
 #endif
 #ifndef TURN_EXIT_ACCEL_CM_S2
-#define TURN_EXIT_ACCEL_CM_S2        1000.0f /* 轻量化+负压：出口确认对齐后全油门弹射提速斜率。 */
+#define TURN_EXIT_ACCEL_CM_S2        1350.0f /* 轻量化+负压：出口确认对齐后全油门弹射提速斜率。 */
 #endif
 /* 出弯对准缓冲：轻量化车身回正极快，提高未完全对齐前的下限避免出弯拖泥带水。 */
 #ifndef POST_TURN_SLOW_ACCEL_CM_S2
-#define POST_TURN_SLOW_ACCEL_CM_S2       250.0f
+#define POST_TURN_SLOW_ACCEL_CM_S2       380.0f
 #endif
 #ifndef POST_TURN_UNALIGNED_SPEED_CM_S
-#define POST_TURN_UNALIGNED_SPEED_CM_S   90.0f
+#define POST_TURN_UNALIGNED_SPEED_CM_S   115.0f
 #endif
 #ifndef POST_TURN_CENTER_LIMIT
 #define POST_TURN_CENTER_LIMIT            1.5f
@@ -584,7 +584,7 @@
 #define TRACKING_SPEED_LEAD_CM_S     80.0f
 #endif
 #ifndef TARGET_RISE_CM_S2
-#define TARGET_RISE_CM_S2           1000.0f
+#define TARGET_RISE_CM_S2           1350.0f
 #endif
 /* ==================== 物理抓地模型与三档速度配置（可移植、赛道无关） ====================
  * 设计期物理参数（均可通过 -D 编译宏覆盖）：200 g 车重、1~5 N 负压、静摩擦 0.75 / 动摩擦 0.55。
@@ -756,6 +756,9 @@
 #ifndef CORNER_ARC_RADIUS_CM
 #define CORNER_ARC_RADIUS_CM        11.5f
 #endif
+#ifndef CORNER_ARC_GRID_RADIUS_CM
+#define CORNER_ARC_GRID_RADIUS_CM   9.5f
+#endif
 #ifndef CORNER_ARC_SPEED_CM_S
 #define CORNER_ARC_SPEED_CM_S       80.0f
 #endif
@@ -793,10 +796,10 @@
 #define CORNER_ARC_MAX_EXTRA_DIFF_CM_S 18.0f /* 允许相对名义曲率前馈的最大正超调差速，防外轮失控拉高。 */
 #endif
 #ifndef CORNER_ARC_SETTLE_RAD
-#define CORNER_ARC_SETTLE_RAD       0.45f /* 收尾带下限，实际按角速度平方包络自适应扩展。 */
+#define CORNER_ARC_SETTLE_RAD       0.20f /* 收尾带下限，实际按角速度平方包络自适应扩展。 */
 #endif
 #ifndef CORNER_ARC_SETTLE_ACCEL_RAD_S2
-#define CORNER_ARC_SETTLE_ACCEL_RAD_S2 16.0f /* 收尾段角减速度包络基准（rad/s²）。 */
+#define CORNER_ARC_SETTLE_ACCEL_RAD_S2 32.0f /* 轻量化底盘收尾段角减速度包络基准（rad/s²），防止 35° 即提前拉扁圆弧冲深。 */
 #endif
 #ifndef CORNER_ARC_SETTLE_DAMPING
 #define CORNER_ARC_SETTLE_DAMPING   4.5f /* 收尾段横摆角速度阻尼，防止到达设定角后惯性过冲。 */
