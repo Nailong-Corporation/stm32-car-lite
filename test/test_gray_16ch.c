@@ -511,11 +511,72 @@ static void test_box_launch_16ch(void)
            GRAY_INVERT_ENABLED);
 }
 
+#if PRESET_ROUTE_ENABLED
+static void test_grid_junction_resilience_16ch(void)
+{
+    /* 1) 16 路门禁已开时，反光拆成 3 区但总白路 >= 8 路且含中心 4 路与外侧分支，
+     *    即使无 recent_center 也能稳定确认触发，不报 HISTORY 拒判。 */
+    {
+        const RouteStep steps[] = {
+            ROUTE_ARC_RIGHT_R(28.0f, 55, 55.0f, CORNER_ARC_GRID_RADIUS_CM),
+            ROUTE_STOP(60.0f, 80, 50.0f),
+        };
+        RoutePlanner p;
+        route_init(&p, steps, 2U, NULL, NULL);
+        assert(p.valid);
+        route_start(&p, 0.0f, 0U);
+        route_set_speed(&p, 50.0f, 50.0f);
+        assert(!p.have_approach_center);
+
+        float d = 10.0f;
+        uint32_t ms = 0U;
+        /* 0xE187: 右侧 3 路(bits 13..15) + 中心 2 路(bits 7..8) + 左侧 3 路(bits 0..2) = 8 路拆 3 区 */
+        for (int i = 0; i < 4 && p.state != ROUTE_EXECUTING; ++i) {
+            d += 0.1f;
+            ms += 2U;
+            route_update_pose(&p, gray_classify(0xE187U, true, 0.0f),
+                              d, 0.0f, ms, 0.0f, d);
+        }
+        assert(p.state == ROUTE_EXECUTING);
+    }
+
+    /* 2) 反例防护：无中心 4 路且仅 6 路拆区或连续 GRAY_NONE 均不得误触发盲转。 */
+    {
+        const RouteStep steps[] = {
+            ROUTE_ARC_RIGHT_R(28.0f, 55, 55.0f, CORNER_ARC_GRID_RADIUS_CM),
+            ROUTE_STOP(60.0f, 80, 50.0f),
+        };
+        RoutePlanner p;
+        route_init(&p, steps, 2U, NULL, NULL);
+        assert(p.valid);
+        route_start(&p, 0.0f, 0U);
+        route_set_speed(&p, 50.0f, 50.0f);
+        p.arc_just_exited = true;
+
+        float d = 24.5f;
+        uint32_t ms = 0U;
+        for (int i = 0; i < 5; ++i) {
+            d += 0.1f;
+            ms += 2U;
+            route_update_pose(&p, gray_classify(0x0000U, true, 0.0f),
+                              d, 0.0f, ms, 0.0f, d);
+            assert(p.state == ROUTE_FOLLOW);
+        }
+    }
+
+    printf("  [PASS] 16-ch grid junction resilience (8-bit split-bar confirm + no blind-turn on loss, invert=%d)\n",
+           GRAY_INVERT_ENABLED);
+}
+#endif
+
 int main(void)
 {
     test_sensor_16ch();
     test_closed_loop_16ch();
     test_box_launch_16ch();
+#if PRESET_ROUTE_ENABLED
+    test_grid_junction_resilience_16ch();
+#endif
     return 0;
 }
 

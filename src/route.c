@@ -1146,7 +1146,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             ((o.region_count == 1U &&
               ((o.line_mask & GRAY_CENTER_MASK) != 0U || branch_sides(o) != 0U)) ||
              (o.region_count == 2U && (o.line_mask & GRAY_CENTER_MASK) != 0U) ||
-             (GRAY_CHANNEL_COUNT == 16U && o.region_count >= 2U && o.white_count >= 10U &&
+             (GRAY_CHANNEL_COUNT == 16U && o.region_count >= 2U && o.white_count >= 8U &&
               (o.line_mask & GRAY_CENTER_MASK) != 0U && branch_sides(o) != 0U));
         bool history = (p->state == ROUTE_CANDIDATE && d >= p->entry_cm) || recent_center ||
                        o.line_mask == GRAY_MASK_ALL || target_wide_history;
@@ -1164,9 +1164,9 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         }
 #endif
         if (GRAY_CHANNEL_COUNT == 16U && gate_ready &&
-            o.region_count >= 2U && o.white_count >= 10U &&
+            o.region_count >= 2U && o.white_count >= 8U &&
             (o.line_mask & GRAY_CENTER_MASK) != 0U) {
-            /* 16 路十字/T 口若个别通道因反光/褶皱临界跌落拆成 2~3 区（总白路仍 >=10 路），
+            /* 16 路十字/T 口若个别通道因反光/褶皱临界跌落拆成 2~3 区（总白路仍 >=8 路且含中心 4 路），
              * 保持强中心分支判定而不降级为弱证据或被判 NONE，避免九宫格交叉口漏检。 */
             uint8_t outer = branch_sides(o);
             if (outer != 0U) {
