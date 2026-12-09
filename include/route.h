@@ -49,6 +49,8 @@ typedef struct {
     { (len), 0U, RIGHT,      (cruise), (turn_spd), 0.0f, false, (approach), 0.0f }
 #define ROUTE_STRAIGHT(len, cruise, pass_spd) \
     { (len), 0U, STRAIGHT,   (cruise), (pass_spd), 0.0f, false, 0.0f, 0.0f }
+#define ROUTE_STRAIGHT_GAP(len, cruise, pass_spd, min_cm) \
+    { (len), 0U, STRAIGHT,   (cruise), (pass_spd), 0.0f, false, (min_cm), 0.0f }
 #define ROUTE_STOP(len, cruise, stop_spd) \
     { (len), 0U, STOP,       (cruise), (stop_spd), 0.0f, false, 0.0f, 0.0f }
 #define ROUTE_CUSTOM_TURN(len, cruise, turn_spd, deg, arc, approach) \

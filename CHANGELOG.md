@@ -6,7 +6,46 @@
 
 ---
 
+## 2026-12-09
+
+### U 型阶梯改为直冲跨缺口（`ROUTE_STRAIGHT_GAP` 保持位姿、丢线不减速）
+- **背景**：按规则允许不转弯直接冲过 U 型阶梯顶边 `60 cm` 无白线缺口（`step_L_top -> step_R_top`），将整段当成直线高速通过。
+- **固件与测试改动**：
+  - [`include/route.h`](include/route.h)：新增 `ROUTE_STRAIGHT_GAP(len, cruise, pass_spd, min_cm)` 宏（复用 `turn_approach_cm` 指定最小盲冲跨缺口距离，不破坏既有 `ROUTE_STRAIGHT` 语义）。
+  - [`src/route.c`](src/route.c)：
+    - `begin_action()` 为目标 `STRAIGHT` 步归零 `ins_gap_samples` 并锚定局部 2D 轮轴位姿 `(arc_anchor_x_cm, arc_anchor_y_cm)`；
+    - 门禁开启后支持 `straight_gap_entry`（高速直接冲入 `GRAY_NONE` 缺口或见 L 折角 2 帧早确认立即切入 `ROUTE_EXECUTING`）；
+    - `ROUTE_EXECUTING (STRAIGHT)` 在 `d - entry_cm < turn_approach_cm` 期间屏蔽过早退出（防止起点斜向离边被误判为出口线），跨过缺口后允许微偏心干净窄线（`!route_gray_shows_branch`）连续 3 帧即确认重捕并归零重锚下一段；
+    - 同步将 `hexagon_update()` 中残留的 `sinf`/`cosf` 切换为项目已链接的 `fast_sincosf` 以节约 Flash。
+  - [`src/line_follow.c`](src/line_follow.c)：
+    - 目标 `STRAIGHT` 进入 `ROUTE_EXECUTING` 时锁存 20 ms 历史干净航向 `hold_heading_rad`，并通过 `compute_heading_hold_steering`（500 Hz 内环 + `lateral_cross_err_cm` 局部 2D 横偏纠偏）与 `outer_targets` 按表速全速直冲，丢线不触发 `HOLD_SPEED_CM_S` 降速或 `LINE_STOP_LOST`；
+    - `ROUTE_CANDIDATE (STRAIGHT)` 过渡帧同样免于 `HOLD_SPEED_CM_S` 跌速；`ROUTE_CLEARING` 在跨缺口重捕后立即恢复窄线巡线。
+  - [`src/route_table.c`](src/route_table.c)：全 6 套决赛方案（A/B × `138/349/248`，37 行精简为严格镜像 34 行）将原第 2~5 行 U 型阶梯虚线抄近道合并为单步 `ROUTE_STRAIGHT_GAP(22.00f, 240, 240.0f, 50.0f)`。
+  - [`test/test_finals_routes.c`](test/test_finals_routes.c) / [`test/run_finals_routes_tests.sh`](test/run_finals_routes_tests.sh)：更新 34 行镜像校验并新增 `test_u_step_straight_gap_sprint()`（覆盖 L 折角与直接 `GRAY_NONE` 两种入缺口路径、60 cm 盲冲不降速及偏心窄线重捕）。
+  - 外部仿真器 `/Users/zhendong/Documents/stm32car_simulator`：同步 [`src/sim/route.ts`](file:///Users/zhendong/Documents/stm32car_simulator/src/sim/route.ts)、[`src/sim/line_follow.ts`](file:///Users/zhendong/Documents/stm32car_simulator/src/sim/line_follow.ts)、[`src/sim/route_parser.ts`](file:///Users/zhendong/Documents/stm32car_simulator/src/sim/route_parser.ts)、[`src/track/finals_2026.ts`](file:///Users/zhendong/Documents/stm32car_simulator/src/track/finals_2026.ts) 及测试并重编译 `dist/`。
+- **验证**：
+  - 主机回归：`sh test/run_finals_routes_tests.sh` 与 `sh test/run_host_tests.sh` 全绿通过；`git diff --check` 零错误。
+  - ARM 交叉构建：`pio run` 与 Track B 构建均 `[SUCCESS]`（RAM `7,680 / 20,480 B (37.5%)`，Flash `65,024 / 65,536 B (99.2%)`，`SysTick_Handler` / `HardFault_Handler` 独立于 `Default_Handler`）。
+  - 2D 物理仿真：`npm test` 全绿（6 方案全直冲跨过 60 cm 缺口、0 次恢复、18/18 九宫格，单圈 `32.40–32.97 s`，A↔B 严格对称，较虚线抄近道再快约 `1.5 s`）；`npm run build` 成功。
+  - 实车验证状态：尚未烧录、未复位、未驱动电机或实车跑图验证。
+
 ## 2026-12-08
+
+### DAP 实车诊断修复环岛右下折角（L5）高速圆弧外抛导致偏离赛道、错过终点长直道
+- **实车只读 DAP 证据**（读取时本地 `.pio/build/genericSTM32F103C8/firmware.bin` 与片上 Flash 64,996 B SHA256 `40c88461...965e` `IDENTICAL`，赛道 A，`ESC_ENABLED=0`）：
+  - 停车现场：`stop_snapshot.reason = LINE_STOP_LOST`（随后拿起触发 `LINE_STOP_TILT`），`state_before_stop = LINE_GAP_HOLD`，`route_index = 36`（终点长直道 `ROUTE_STOP`），`route_progress_cm = 30.07 cm`（满 `POSE_BOUNDED_LOSS_CM = 30 cm` 全程 `line_mask = 0` 停车）；`navigation_warning = ROUTE_FAILURE_BRAKE_DISTANCE`。
+  - 回溯第 33~35 行：`U3`（`bar_hold_origin_cm = 1688.22`）已准确触发；第 34 行 `L5` 于 `arc_confirm_cm = 1745.04` 确认（距 `U3` `56.82 cm`，较 `50 cm` 边长晚触发 `6.82 cm`，且 `arc_confirm_heading_rad = 8.5106` → 出弯 `9.7682` 陀螺角 `+72.05°` 正常）；第 35 行 `ins_straight_push` 未触发 `ins_line_hit`，而是走到满段距 `48.00 cm`（`search_origin_cm = 1813.43`）以兜底 `turn_approach_cm = 0.5 cm` 立即执行 `+72°` 枢轴（`1814.03 -> 1832.27 cm`，出弯航向 `11.0069 rad`），进入第 36 行后全程平行偏离长直道未能捕线。
+- **根因**：第 34 行 `L5`（无岔路 72° 尖角）原配置为 `ROUTE_CUSTOM_TURN_R(50, 145, 80, ±72°, true, 0, 14.0)`，无负压下向心加速度高达 `80²/14 = 457 cm/s² (0.47g)`，叠加 `145 -> 80` 制动余量耗尽（`ROUTE_FAILURE_BRAKE_DISTANCE`）与无岔路尖角晚触发 `6.8 cm` 后的 `corner_lead_cm = 15 cm` 延后，导致车辆在 `L5` 大幅外抛至 `L5->L4` 外侧（东侧 `~12–15 cm`，实拍画面吻合）；随后第 35 行 `ins_straight_push` 屏蔽灰度盲冲越过 `ret_R` 东侧空白区无法触发 `ins_line_hit`，满 `48 cm` 兜底（`ap = 0.5 cm`）提前在长直道外侧转向并丢线停车。
+- **改动**：
+  - [`src/route_table.c`](src/route_table.c)（全 6 套方案 A/B × `138/349/248` 严格镜像）与外部仿真器 [`finals_2026.ts`](file:///Users/zhendong/Documents/stm32car_simulator/src/track/finals_2026.ts) 1:1 同步：
+    - 第 34 行 `U3->L5` 改回紧凑切点枢轴 `ROUTE_CUSTOM_TURN(50.00f, 115, 55.0f, ±72.0f, false, 5.0f)`（消除无负压 `0.47g` 外抛与制动超限，名义出弯位于 `L5->L4` 内侧 `-2.8 cm`，即使实车晚触发 `6.8 cm` 仍正中落回 `L5->L4` 并朝向长直道一侧）；
+    - 第 35 行 `L5->L4->ret_R` 入口与枢轴速度收紧至 `110 / 60.0f`（原 `130 / 75.0f`），减小末段 `±72°` 枢轴半径与滑移。
+  - 更新 [`test/test_finals_routes.c`](test/test_finals_routes.c)、外部仿真器 `tests/firmware_sync.test.ts` 与 [`AGENTS.md`](AGENTS.md)。
+- **验证**：
+  - 主机全量回归：`sh test/run_host_tests.sh` 全绿 PASS（退出码 `0`）；`git diff --check` 零错误。
+  - ARM 交叉构建：`pio run` `[SUCCESS]`（RAM `7,680 / 20,480 B (37.5%)`，Flash `64,720 / 65,536 B (98.8%)`，`SysTick_Handler (0x0800f110)` / `HardFault_Handler (0x0800f122)` 独立于 `Default_Handler (0x0800f820)`）。
+  - 仿真器验证：`npm test` 全绿（6 方案 `34.02–34.51 s`、A↔B 严格对称、15 项 `L5` 晚触发/外抛/航向偏差极限扰动矩阵 `15/15` 全通过）；`npm run build` 成功。
+  - 实车验证状态：仅做只读 DAP 诊断，尚未烧录、未复位、未驱动电机。
 
 ### DAP 实车诊断修复环岛右下折角（L5）冲出赛道（`U3` 门禁过晚漏口导致误在 `L5` 触发 `±6°`）
 - **实车只读 DAP 证据**（读取时本地 `.pio/build/genericSTM32F103C8/firmware.bin` 与片上 Flash 64,996 B SHA256 `c87b37bc...0b8d` `IDENTICAL`，赛道 A）：

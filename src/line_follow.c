@@ -142,6 +142,16 @@ static bool compute_tracking_steering(LineFollow *f, float position, float base_
                               correction_out);
 }
 
+#if PRESET_ROUTE_ENABLED
+static float lateral_cross_err_cm(const RoutePlanner *r, float ref_h, float ax, float ay)
+{
+    float out_w = ref_h + r->start_heading_rad;
+    float oy = 0.0f, ox = 1.0f;
+    fast_sincosf(out_w, &oy, &ox);
+    return (r->pose_axle_x_cm - ax) * (-oy) + (r->pose_axle_y_cm - ay) * ox;
+}
+#endif
+
 static bool compute_heading_hold_steering(LineFollow *f, float target_heading,
                                           float cross_err_cm, float base_speed,
                                           float dt, float *correction_out)
@@ -964,6 +974,10 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
     }
     Action active_action = route_current_action(&f->route);
     bool active_is_turn = active_action != STRAIGHT && !route_action_is_fork(active_action);
+    if(previous_route!=ROUTE_EXECUTING && f->route.state==ROUTE_EXECUTING &&
+       !f->route.passing_junction && active_action==STRAIGHT) {
+        f->hold_heading_rad=heading_history_lookup(f,now_ms,f->route.entry_heading);
+    }
     if(previous_route==ROUTE_EXECUTING && f->route.state==ROUTE_CLEARING &&
        !f->route.passing_junction && active_is_turn) {
         f->post_turn_heading_rad=
@@ -1395,8 +1409,25 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         } else if(route_current_action(&f->route)==STRAIGHT ||
                   route_action_is_fork(route_current_action(&f->route))) {
             float pass=fminf(base_speed,fmaxf(outer,JUNCTION_PASS_SPEED_CM_S));
-            straight_targets(f,pass,HEADING_KP_CM_S_PER_RAD*
-                wrap_angle_rad(f->route.entry_heading-f->odometry.heading_rad),dt);
+            if(route_current_action(&f->route)==STRAIGHT && !f->route.passing_junction) {
+                f->abnormal=false;
+                f->have_reliable=true;
+                f->last_reliable_ms=now_ms;
+                pid_reset(&f->pid);
+                float cross_err_cm = (f->route.pose_mode && f->route.arc_anchor_valid)
+                    ? lateral_cross_err_cm(&f->route, f->hold_heading_rad,
+                                           f->route.arc_anchor_x_cm, f->route.arc_anchor_y_cm)
+                    : 0.0f;
+                float next_spd=next_outer(f,pass,dt);
+                float correction=0.0f;
+                if(!compute_heading_hold_steering(f,f->hold_heading_rad,cross_err_cm,next_spd,dt,&correction)) {
+                    line_follow_stop(f,LINE_STOP_FAULT); return;
+                }
+                outer_targets(f,pass,correction,dt);
+            } else {
+                straight_targets(f,pass,HEADING_KP_CM_S_PER_RAD*
+                    wrap_angle_rad(f->route.entry_heading-f->odometry.heading_rad),dt);
+            }
         } else if(arc_exec) {
             pid_reset(&f->pid);
             f->abnormal=false;
@@ -1489,7 +1520,8 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         float pass=base_speed;
         if ((route_is_clear_line(&f->route,obs) && stable &&
              f->route.exit_count>=LINE_CONFIRM_SAMPLES) ||
-            (f->route.passing_junction && narrow && stable &&
+            ((f->route.passing_junction || f->route.ins_gap_samples>=LINE_CONFIRM_SAMPLES) &&
+             narrow && stable &&
              obs.white_count <= JUNCTION_STRAIGHT_EXIT_MAX_WIDTH &&
              !route_gray_shows_branch(obs))) {
             /* Only a confirmed centered exit may resume position steering. */
@@ -1642,8 +1674,10 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         f->state = LINE_GAP_HOLD;
 #if PRESET_ROUTE_ENABLED
         bool arc_clearing_hold = f->route.arc_just_exited && f->route.state == ROUTE_CLEARING;
+        bool straight_gap_hold = (f->route.state == ROUTE_CANDIDATE &&
+                                  f->route.steps[f->route.index].action == STRAIGHT);
         float base = obs.kind == GRAY_NONE
-            ? (arc_clearing_hold ? base_speed : fminf(base_speed, HOLD_SPEED_CM_S))
+            ? ((arc_clearing_hold || straight_gap_hold) ? base_speed : fminf(base_speed, HOLD_SPEED_CM_S))
             : fminf(base_speed, AMBIGUOUS_SPEED_CM_S);
 #else
         float base = obs.kind == GRAY_NONE ? fminf(base_speed, HOLD_SPEED_CM_S) :
@@ -1657,10 +1691,8 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             float ref_h = (f->route.state == ROUTE_CLEARING)
                               ? f->route.line_exit_heading_rad
                               : f->post_turn_heading_rad;
-            float out_w = ref_h + f->route.start_heading_rad;
-            float ox = cosf(out_w), oy = sinf(out_w);
-            cross_err_cm = (f->route.pose_axle_x_cm - f->route.arc_anchor_x_cm) * (-oy) +
-                           (f->route.pose_axle_y_cm - f->route.arc_anchor_y_cm) * ox;
+            cross_err_cm = lateral_cross_err_cm(&f->route, ref_h,
+                                                f->route.arc_anchor_x_cm, f->route.arc_anchor_y_cm);
         }
 #endif
         float correction = 0.0f;

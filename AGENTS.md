@@ -189,7 +189,7 @@
 
 ## 11. 路径表与预设路径状态
 
-- **`PRESET_ROUTE_ENABLED` 默认 `1`**（2026-12-08）：已内置 **2026 决赛正式赛道**（`840 × 280 cm` 场地，上下对称 A/B 双赛道 × `138`/`349`/`248` 三种 45° 菱形 3×3 九宫格走法，每方案 37 行；第 2~5 行走 U 型阶梯中腰 `60 cm` 同宽密集虚线抄近道：`ROUTE_ARC_RIGHT/LEFT` + 局部 INS `ROUTE_HEXAGON_R(R=11.5 cm, ∓90°/±90°)`，配合 `corner_arc_check` 豁免 INS `HEXAGON_R` 短触发后继、`HEXAGON` 小半径 `R <= 15.5 cm` 收尾阻尼与 16 路单侧密集虚线 T 口 `dashed_branch` 识别；格内 10~25 行统一采用 `ROUTE_ARC_{LEFT,RIGHT}_R` 局部 INS 小半径滚动圆弧 `R = CORNER_ARC_GRID_RADIUS_CM = 9.5 cm`；右侧 8 字环岛 31~35 行采用 `U0` `±150°` 枢轴 `ap=10` + `ROUTE_HEXAGON_R` 局部 INS 圆弧 `R=28.5 cm / 95 cm/s / ∓120°` 绕过 `U1`/`U2` 两处 60° 尖角 + `U3` `24 cm` 门禁 `1 cm` `±6°` 过口 + `L5` `50 cm` `ROUTE_CUSTOM_TURN_R` `R=14.0 cm / 80 cm/s / ±72°` 滚动圆弧 + `L4->ret_R` 纯惯导直冲 `±72°` 枢轴）；仍可通过 `-DPRESET_ROUTE_ENABLED=0` 切回纯高速巡线。
+- **`PRESET_ROUTE_ENABLED` 默认 `1`**（2026-12-09）：已内置 **2026 决赛正式赛道**（`840 × 280 cm` 场地，上下对称 A/B 双赛道 × `138`/`349`/`248` 三种 45° 菱形 3×3 九宫格走法，每方案 34 行；第 2 行采用 `ROUTE_STRAIGHT_GAP(22.00f, 240, 240.0f, 50.0f)` 直接高速直冲跨过 U 型阶梯顶边 `60 cm` 无白线缺口，触发瞬间锁定 20 ms 历史航向与局部 2D 锚点，由 500 Hz 内环按航向 + 横偏闭环保持位姿、丢线不降速，满 `50 cm` 最小跨缺口里程后容忍微偏心窄线重捕并归零重锚下一段；格内 7~22 行统一采用 `ROUTE_ARC_{LEFT,RIGHT}_R` 局部 INS 小半径滚动圆弧 `R = CORNER_ARC_GRID_RADIUS_CM = 11.5 cm`；右侧 8 字环岛 28~32 行采用 `U0` `±150°` 枢轴 `ap=10` + `ROUTE_HEXAGON_R` 局部 INS 圆弧 `R=28.5 cm / 95 cm/s / ∓120°` 绕过 `U1`/`U2` 两处 60° 尖角 + `U3` `24 cm` 门禁 `1 cm` `±6°` 过口 + `L5` `50 cm` 紧凑切点枢轴 `55 cm/s / ±72° / ap=5` + `L4->ret_R` 纯惯导直冲 `60 cm/s ±72°` 枢轴）；仍可通过 `-DPRESET_ROUTE_ENABLED=0` 切回纯高速巡线。
 - **二轴编译期选择（`include/motion_config.h`）与统一方案号 `ROUTE_SCHEME_SELECT (0..6)`**：
   - `ROUTE_TRACK_SIDE`：`ROUTE_TRACK_A (0)`（上赛道，起点 `(51.8128, 158.2066)` 朝北 `-π/2`）/ `ROUTE_TRACK_B (1)`（当前默认，上下对称，起点 `(51.8128, 121.7934)` 朝南 `+π/2`，全路线左右与转角严格镜像）。
   - `ROUTE_GRID_MODE`：`138`（默认）/ `349` / `248`（45° 3×3 九宫格必经格序列）。
@@ -199,7 +199,7 @@
   {segment_length_cm, junction_count, action, cruise_speed, turn_speed,
    angle_deg, corner_arc_enabled, turn_approach_cm, arc_radius_cm}
   ```
-  - 便捷构造宏（`include/route.h`）：`ROUTE_FORK_LEFT/RIGHT`、`ROUTE_ARC_LEFT/RIGHT`、`ROUTE_ARC_LEFT_R/RIGHT_R`、`ROUTE_PIVOT_LEFT/RIGHT`、`ROUTE_STRAIGHT`、`ROUTE_STOP`、`ROUTE_CUSTOM_TURN`、`ROUTE_HEXAGON`。
+  - 便捷构造宏（`include/route.h`）：`ROUTE_FORK_LEFT/RIGHT`、`ROUTE_ARC_LEFT/RIGHT`、`ROUTE_ARC_LEFT_R/RIGHT_R`、`ROUTE_PIVOT_LEFT/RIGHT`、`ROUTE_STRAIGHT`、`ROUTE_STRAIGHT_GAP`、`ROUTE_STOP`、`ROUTE_CUSTOM_TURN`、`ROUTE_HEXAGON`。
   - **低角度缓弯不建项**：直接将缓弯与斜向行驶的弧长并入本段 `segment_length_cm`，由外环二次项 PD + 500 Hz LADRC/PID 内环连续高速巡线自然通过。
   - **分叉选边高速巡线（`FORK_LEFT` / `FORK_RIGHT`）**：到达段距门禁后自动启用 `gray_select_fork_position()`（双区域 Y 型分叉选最左/最右分支，单区域 `>=3` 路合流加宽带取最左/最右 2 路质心），不触发 `ROUTE_BRAKING` 急停、不做陀螺仪定点转向，越过 `FORK_PASS_MIN_CM`（4 cm）并连续 3 帧回到干净窄线即切换下一段。
   - **取消段内全局直线航点绑定**：删除 `waypoint_x_cm/y_cm` 全局直线链与 `pose_cross_cm`/`pose_seg_heading_rad` 强绑；段内巡航与弯前减速包络统一按编码器 **1D 弧长里程**执行，干扰保持用 **20 ms 历史陀螺航向**；大角度急弯（`LEFT`/`RIGHT`/`CUSTOM_TURN`/`HEXAGON`）保留**局部 INS 相对位姿**，在节点确认瞬间从当前斜向到达航向动态锚定圆弧/枢轴。

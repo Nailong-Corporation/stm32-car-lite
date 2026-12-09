@@ -80,11 +80,12 @@ flip_macro = {
     "ROUTE_HEXAGON": "ROUTE_HEXAGON",
     "ROUTE_HEXAGON_R": "ROUTE_HEXAGON_R",
     "ROUTE_STRAIGHT": "ROUTE_STRAIGHT",
+    "ROUTE_STRAIGHT_GAP": "ROUTE_STRAIGHT_GAP",
     "ROUTE_STOP": "ROUTE_STOP",
 }
 
 for a, b in [(1, 4), (2, 5), (3, 6)]:
-    assert len(blocks[a]) == len(blocks[b]) == 37, f"Scheme {a}/{b} length mismatch"
+    assert len(blocks[a]) == len(blocks[b]) == 34, f"Scheme {a}/{b} length mismatch"
     for idx, ((ma, aa), (mb, ab)) in enumerate(zip(blocks[a], blocks[b])):
         assert flip_macro[ma] == mb, f"Scheme {a}/{b} row {idx}: {ma} vs {mb}"
         assert len(aa) == len(ab), f"Scheme {a}/{b} row {idx}: arg count mismatch"
@@ -96,5 +97,5 @@ for a, b in [(1, 4), (2, 5), (3, 6)]:
             else:
                 assert va == vb, f"Scheme {a}/{b} row {idx} arg {j}: {va} vs {vb}"
 
-print("PASS finals_routes mirror check (Track A schemes 1..3 <-> Track B schemes 4..6 exact 37-row mirror)")
+print("PASS finals_routes mirror check (Track A schemes 1..3 <-> Track B schemes 4..6 exact 34-row mirror)")
 EOF

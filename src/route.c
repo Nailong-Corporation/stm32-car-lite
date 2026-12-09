@@ -552,6 +552,15 @@ static void begin_action(RoutePlanner *p, float d, float h, uint32_t now)
         p->action_start_heading = confirm_h;
     }
     reset_evidence(p, now);
+    p->ins_gap_samples = 0;
+    float anchor_x = have_confirm && isfinite(confirm_x) ? confirm_x : p->pose_axle_x_cm;
+    float anchor_y = have_confirm && isfinite(confirm_y) ? confirm_y : p->pose_axle_y_cm;
+    bool have_anchor_xy = p->pose_valid && isfinite(anchor_x) && isfinite(anchor_y);
+    if (eff_action == STRAIGHT && !p->passing_junction && have_anchor_xy) {
+        p->arc_anchor_x_cm = anchor_x;
+        p->arc_anchor_y_cm = anchor_y;
+        p->arc_anchor_valid = true;
+    }
     if (uses_arc) {
         float arc_r = route_arc_radius_cm(p);
         float hbase = p->entry_heading;
@@ -593,17 +602,13 @@ static void begin_action(RoutePlanner *p, float d, float h, uint32_t now)
             p->arc_last_heading = h;
             p->arc_corner_cm = k_confirm_cm;
             p->arc_start_cm = d;
-            if (p->pose_valid) {
-                float ax = have_confirm && isfinite(confirm_x) ? confirm_x : p->pose_axle_x_cm;
-                float ay = have_confirm && isfinite(confirm_y) ? confirm_y : p->pose_axle_y_cm;
-                if (isfinite(ax) && isfinite(ay)) {
-                    float wh0 = hbase + p->start_heading_rad;
-                    float ux, uy;
-    fast_sincosf(wh0, &uy, &ux);
-                    p->arc_anchor_x_cm = ax + corner_lead_cm * ux;
-                    p->arc_anchor_y_cm = ay + corner_lead_cm * uy;
-                    p->arc_anchor_valid = true;
-                }
+            if (have_anchor_xy) {
+                float wh0 = hbase + p->start_heading_rad;
+                float ux, uy;
+                fast_sincosf(wh0, &uy, &ux);
+                p->arc_anchor_x_cm = anchor_x + corner_lead_cm * ux;
+                p->arc_anchor_y_cm = anchor_y + corner_lead_cm * uy;
+                p->arc_anchor_valid = true;
             }
         }
     }
@@ -762,7 +767,9 @@ static void hexagon_update(RoutePlanner *p, GrayObservation o, float d, float h,
         }
         const float R = route_step_hexagon_radius_cm(hs);
         float wh0 = hbase + p->start_heading_rad;
-        float nx = -(float)dir * sinf(wh0), ny = (float)dir * cosf(wh0);
+        float sy = 0.0f, cx = 1.0f;
+        fast_sincosf(wh0, &sy, &cx);
+        float nx = -(float)dir * sy, ny = (float)dir * cx;
         if (p->pose_valid) {
             x->center_x_cm = axle_x + R * nx;
             x->center_y_cm = axle_y + R * ny;
@@ -1270,14 +1277,14 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         /* 斜锐折角（60°<=|angle|<90°，如环岛 L5 72°，无论枢轴还是滚动圆弧）无直行续线，
          * 高速越过尖角可能直接进入 GRAY_NONE；只要本段见过有效窄线且到达段距门禁后脱线即立即触发转向，
          * 既防落入 LINE_GAP_HOLD 冲出，又杜绝全程无线时的盲转。 */
-        bool bend_line_end = bend_gate &&
-                             bend_angle >= 60.0f && bend_angle < 90.0f &&
-                             o.kind == GRAY_NONE &&
+        bool past_probe = d - p->origin_cm >= s.segment_length_cm - GRAY_FORWARD_OFFSET_CM;
+        bool gap_line_seen = o.kind == GRAY_NONE && past_probe &&
                              (p->capture_line_seen || p->have_approach_center ||
-                              (p->state == ROUTE_CANDIDATE && d >= p->entry_cm)) &&
-                             d - p->origin_cm >= s.segment_length_cm - GRAY_FORWARD_OFFSET_CM;
-        if ((bend_deflected || bend_line_end) &&
-            d - p->origin_cm >= s.segment_length_cm - GRAY_FORWARD_OFFSET_CM)
+                              (p->state == ROUTE_CANDIDATE && d >= p->entry_cm));
+        bool bend_line_end = bend_gate && bend_angle >= 60.0f && bend_angle < 90.0f && gap_line_seen;
+        bool straight_gap_entry = s.action == STRAIGHT && s.segment_length_cm > 0.0f &&
+                                  gate_ready && gap_line_seen;
+        if (straight_gap_entry || ((bend_deflected || bend_line_end) && past_probe))
             history = true;
         bool sharp_fork_ready = s.action == CUSTOM_TURN && bend_angle > 90.0f &&
                                 bend_angle < 175.0f && gate_ready;
@@ -1297,6 +1304,10 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             /* 浅角纯折弯或锐角顶点脱线（15°~90° CUSTOM_TURN 无支线）：按目标方向作为折弯候选。 */
             kind = JUNCTION_EVIDENCE_CENTER_BRANCH;
             sides = s.angle_deg > 0.0f ? 2U : 1U;
+        } else if (straight_gap_entry && kind == JUNCTION_EVIDENCE_NONE) {
+            /* 直行跨缺口（如 U 型阶梯 60 cm 空白区）：高速越过起点折角直接进入 GRAY_NONE 时立即触发直行保持。 */
+            kind = JUNCTION_EVIDENCE_CENTER_BRANCH;
+            sides = 3U;
         } else if ((s.action == LEFT || s.action == RIGHT) && gate_ready &&
                    s.segment_length_cm <= 60.0f &&
                    kind == JUNCTION_EVIDENCE_NONE && o.region_count == 1U &&
@@ -1359,7 +1370,9 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             return;
         }
         bool weak = p->candidate_kind != JUNCTION_EVIDENCE_CENTER_BRANCH && !p->candidate_separated;
-        bool early = fork_ready || bend_gate ||
+        bool early = fork_ready || bend_gate || straight_gap_entry ||
+                     (s.action == STRAIGHT && gate_ready &&
+                      p->candidate_kind == JUNCTION_EVIDENCE_CENTER_BRANCH) ||
                      (same_sides && p->candidate_kind == JUNCTION_EVIDENCE_CENTER_BRANCH &&
                       route_target_ready(p, d, true) &&
                       ((s.action == LEFT && sides == 1U) || (s.action == RIGHT && sides == 2U) ||
@@ -1467,7 +1480,20 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             return;
         }
         if (action == STRAIGHT) {
-            bool exit = route_is_clear_line(p, o);
+            if (!p->passing_junction && o.kind == GRAY_NONE) {
+                if (p->ins_gap_samples < LINE_CONFIRM_SAMPLES) ++p->ins_gap_samples;
+            }
+            if (!p->passing_junction && s.turn_approach_cm > 0.0f &&
+                d - p->entry_cm < s.turn_approach_cm) {
+                p->exit_count = 0;
+                return;
+            }
+            bool exit = (!p->passing_junction &&
+                         (p->ins_gap_samples >= LINE_CONFIRM_SAMPLES || s.turn_approach_cm > 0.0f))
+                            ? (route_is_narrow_line(o) &&
+                               o.white_count <= JUNCTION_STRAIGHT_EXIT_MAX_WIDTH &&
+                               !route_gray_shows_branch(o))
+                            : route_is_clear_line(p, o);
             if (!exit || !adjacent) p->exit_count = 0;
             if (exit && p->exit_count < LINE_CONFIRM_SAMPLES) ++p->exit_count;
             if (p->exit_count >= LINE_CONFIRM_SAMPLES) {
