@@ -71,6 +71,8 @@ flip_macro = {
     "ROUTE_ARC_RIGHT": "ROUTE_ARC_LEFT",
     "ROUTE_ARC_LEFT_R": "ROUTE_ARC_RIGHT_R",
     "ROUTE_ARC_RIGHT_R": "ROUTE_ARC_LEFT_R",
+    "ROUTE_ARC_LEFT_KEEP": "ROUTE_ARC_RIGHT_KEEP",
+    "ROUTE_ARC_RIGHT_KEEP": "ROUTE_ARC_LEFT_KEEP",
     "ROUTE_PIVOT_LEFT": "ROUTE_PIVOT_RIGHT",
     "ROUTE_PIVOT_RIGHT": "ROUTE_PIVOT_LEFT",
     "ROUTE_FORK_LEFT": "ROUTE_FORK_RIGHT",
@@ -82,6 +84,7 @@ flip_macro = {
     "ROUTE_STRAIGHT": "ROUTE_STRAIGHT",
     "ROUTE_STRAIGHT_GAP": "ROUTE_STRAIGHT_GAP",
     "ROUTE_STOP": "ROUTE_STOP",
+    "ROUTE_STOP_SPRINT": "ROUTE_STOP_SPRINT",
 }
 
 for a, b in [(1, 4), (2, 5), (3, 6)]:
@@ -90,7 +93,7 @@ for a, b in [(1, 4), (2, 5), (3, 6)]:
         assert flip_macro[ma] == mb, f"Scheme {a}/{b} row {idx}: {ma} vs {mb}"
         assert len(aa) == len(ab), f"Scheme {a}/{b} row {idx}: arg count mismatch"
         for j, (va, vb) in enumerate(zip(aa, ab)):
-            if ma in ("ROUTE_CUSTOM_TURN", "ROUTE_CUSTOM_TURN_R", "ROUTE_HEXAGON", "ROUTE_HEXAGON_R") and j == 3:
+            if ma in ("ROUTE_CUSTOM_TURN", "ROUTE_CUSTOM_TURN_R", "ROUTE_HEXAGON", "ROUTE_HEXAGON_R", "ROUTE_ARC_LEFT_KEEP", "ROUTE_ARC_RIGHT_KEEP") and j == 3:
                 assert abs(float(va.rstrip("f")) + float(vb.rstrip("f"))) < 1e-6, (
                     f"Scheme {a}/{b} row {idx} angle not negated: {va} vs {vb}"
                 )

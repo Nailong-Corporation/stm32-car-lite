@@ -1111,8 +1111,11 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
     float navigation_wheel_cap=WHEEL_TARGET_MAX_CM_S;
     float envelope_cap = raw_cruise_speed;
     /* Segment length selects cruise speed; every known length needs the same
-     * entry-speed envelope, including short segments and clearance previews. */
+     * entry-speed envelope, including short segments and clearance previews.
+     * Final sprint-finish rows skip deceleration completely. */
+    bool stop_sprint_planning = (planning_step.action == STOP && planning_step.turn_approach_cm > 0.0f);
     if (TURN_APPROACH_SLOWDOWN_ENABLED && planning_step.segment_length_cm>0 &&
+        !stop_sprint_planning &&
         f->route.final_segment_active && (f->route.state==ROUTE_FOLLOW ||
         f->route.state==ROUTE_CANDIDATE || f->route.state==ROUTE_CLEARING)) {
         if(!f->braking_active || f->braking_origin_cm!=planning_origin) {
@@ -1236,17 +1239,25 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
 #if PRESET_ROUTE_ENABLED
     bool arc_settle_decel = false;
     int fork_bias = route_fork_bias_dir(&f->route, f->odometry.distance_cm);
+    int keep_bias = (fork_bias == 0 && f->route.state == ROUTE_FOLLOW)
+                        ? route_side_dash_keep_dir(&f->route) : 0;
+    int active_bias = fork_bias != 0 ? fork_bias : keep_bias;
     float fork_pos = 0.0f;
-    bool fork_track_ok = fork_bias != 0 &&
-                         (f->route.state == ROUTE_FOLLOW || f->route.state == ROUTE_CANDIDATE ||
-                          f->route.state == ROUTE_EXECUTING || f->route.state == ROUTE_CLEARING) &&
-                         gray_select_fork_position(obs.line_mask, fork_bias, &fork_pos);
+    bool fork_track_ok = active_bias != 0 &&
+                         (fork_bias != 0
+                              ? (f->route.state == ROUTE_FOLLOW || f->route.state == ROUTE_CANDIDATE ||
+                                 f->route.state == ROUTE_EXECUTING || f->route.state == ROUTE_CLEARING)
+                              : (f->route.state == ROUTE_FOLLOW && obs.line_mask != GRAY_MASK_ALL)) &&
+                         gray_select_fork_position(obs.line_mask, active_bias, &fork_pos);
     if(route_bar_hold_active(&f->route,f->odometry.distance_cm)) {
         /* A transverse bar hold freezes position PID until approach completes. */
         f->state=LINE_JUNCTION;pid_reset(&f->pid);
         if(!f->abnormal) {
             f->abnormal=true;f->abnormal_origin_cm=f->odometry.distance_cm;
+            f->hold_heading_rad=heading_history_lookup(f,now_ms,f->odometry.heading_rad);
         }
+        if(f->route.bar_hold_ms==now_ms)
+            f->route.bar_hold_heading_rad=f->hold_heading_rad;
         bool cap_to_turn=f->route.state==ROUTE_EXECUTING ||
             route_bar_hold_caps_speed(&f->route,f->odometry.distance_cm);
         float cap=f->route.state==ROUTE_EXECUTING
@@ -1486,15 +1497,19 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             f->correction=.5f*(f->left_target_cm_s-f->right_target_cm_s);
             f->startup_elapsed_s=fminf(STARTUP_RAMP_TIME_S,f->startup_elapsed_s+dt);
         } else {
-            /* 紧凑切点枢轴：沿 JUNCTION_SETTLE_BAND_RAD 平滑平方根收敛并由零滞后角速度主动阻尼，消除 3.4° 阶跃。
-             * 使用未折叠航向差（与 route.c 的 turn/arc_exec 一致），避免 ±180° 发卡弯在 ±π 处反号。 */
+            /* 紧凑切点枢轴：沿 JUNCTION_SETTLE_BAND_RAD 平滑平方根收敛并由零滞后角速度主动阻尼，消除 3.4° 阶跃；
+             * 仅对 >90° 锐角枢轴（120°/150°）收紧收敛带上限至 0.30 rad，防止最后 34° 过早抬内轮走出大外弧甩离白线，
+             * 同时保持 <=90°（如起点 45°）原有收敛带与阻尼不变。使用未折叠航向差避免 ±180° 反号。 */
             pid_reset(&f->pid);
             float target_heading=route_turn_exit_heading_rad(&f->route);
             float err=target_heading-f->odometry.heading_rad;
             float eff_scale=(ODOMETRY_HEADING_SCALE>0.1f)?ODOMETRY_HEADING_SCALE:1.0f;
             float omega_full=outer*eff_scale/WHEEL_TRACK_CM;
             float dyn_band=(omega_full*omega_full)/(2.0f*10.0f);
-            float band=fminf(JUNCTION_SETTLE_BAND_RAD,
+            float band_cap=(fabsf(target)>JUNCTION_TURN_TARGET_RAD+0.05f)
+                               ? ((JUNCTION_SETTLE_BAND_RAD<0.30f)?JUNCTION_SETTLE_BAND_RAD:0.30f)
+                               : JUNCTION_SETTLE_BAND_RAD;
+            float band=fminf(band_cap,
                              fminf(0.75f*fabsf(target),fmaxf(0.12f,dyn_band)));
             float corr;
             if(fabsf(err)>=band) {
@@ -1676,9 +1691,12 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         bool arc_clearing_hold = f->route.arc_just_exited && f->route.state == ROUTE_CLEARING;
         bool straight_gap_hold = (f->route.state == ROUTE_CANDIDATE &&
                                   f->route.steps[f->route.index].action == STRAIGHT);
-        float base = obs.kind == GRAY_NONE
-            ? ((arc_clearing_hold || straight_gap_hold) ? base_speed : fminf(base_speed, HOLD_SPEED_CM_S))
-            : fminf(base_speed, AMBIGUOUS_SPEED_CM_S);
+        bool stop_sprint_hold = route_is_stop_sprint(&f->route);
+        float base = stop_sprint_hold
+            ? base_speed
+            : (obs.kind == GRAY_NONE
+                   ? ((arc_clearing_hold || straight_gap_hold) ? base_speed : fminf(base_speed, HOLD_SPEED_CM_S))
+                   : fminf(base_speed, AMBIGUOUS_SPEED_CM_S));
 #else
         float base = obs.kind == GRAY_NONE ? fminf(base_speed, HOLD_SPEED_CM_S) :
             fminf(base_speed, AMBIGUOUS_SPEED_CM_S);
@@ -1696,6 +1714,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         }
 #endif
         float correction = 0.0f;
+#if !PRESET_ROUTE_ENABLED
         if (f->pure_corner_searching) {
             float turned = f->odometry.heading_rad - f->pure_corner_start_heading_rad;
             float search_radius = steer_corner_search_radius(turned);
@@ -1732,6 +1751,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                 }
             }
         } else
+#endif
         if (!compute_heading_hold_steering(f, f->hold_heading_rad, cross_err_cm,
                                            base, dt, &correction)) {
             line_follow_stop(f, LINE_STOP_FAULT);

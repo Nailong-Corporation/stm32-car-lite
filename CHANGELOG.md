@@ -8,6 +8,98 @@
 
 ## 2026-12-09
 
+### DAP 实车诊断修复第 27 行同侧虚线提前误转（收紧为单区连续 `>=9` 路覆盖最外 2 路实线 L 角）
+- **实车只读 DAP 证据**（片上 Flash 与本地 `firmware.bin` 65,516 B SHA256 `225de9d8...c135` `IDENTICAL`，Track A 34 步固件）：
+  - 第 27 行门禁提前至 `107 cm`（`segment_length_cm = 130.00f`）后，在 `v140_top` 前门禁区内提前触发了 `+89.95°` 右转，出弯平行偏离进入第 28 行并满 `30.03 cm` 触发 `LINE_STOP_LOST`。
+- **根因**：原 `same_side_dash` 过滤条件仅要求 `white_count >= 7` 且 `(line_mask & 0xC000) != 0`（未要求单区无缝且同时覆盖最外 2 路），当右侧虚线落入最外通道（bits `13..15`）且与实线间仅 0~1 路裂口时总白路达 `7~8` 路，在门禁区内提前误触发第 27 行右转。
+- **改动**：
+  - [`src/route.c`](src/route.c) 与外部仿真器 [`route.ts`](file:///Users/zhendong/Documents/stm32car_simulator/src/sim/route.ts) 1:1 同步：对同侧虚线行（Row 27：`RIGHT` 且 `keep_dir < 0` 或 `LEFT` 且 `keep_dir > 0`），真实 90° 实线 L 折角须满足**单区无断缝（`region_count == 1`）+ 宽 `>= 9` 路（`7.2 cm`）+ 覆盖目标侧最外 2 路（`(line_mask & far_target_mask) == far_target_mask`）**，彻底过滤 7~8 路并线或单路裂口虚线，同时保留 `keep_line_end`（`113 cm` 后纯 L 折角脱线兜底）。
+  - [`test/test_finals_routes.c`](test/test_finals_routes.c)：扩展 Row 27 同侧虚线负例（`0x3F80` 7 路并线、`0xFF00` 8 路达最外路、`0xF780` 1 路裂口 8 路均拒绝），验证 `0xFFC0` 10 路实线 L 角与 `keep_line_end` 均稳定触发。
+- **验证**：
+  - 主机测试：`sh test/run_finals_routes_tests.sh` 全绿 PASS（6 方案 + 34 行严格镜像）；`git diff --check` 零错误。
+  - ARM 交叉构建：Track A 与 Track B 构建均 `[SUCCESS]`，Flash `65,248 / 65,536 B (99.6%)`、RAM `7,680 B (37.5%)`，`SysTick_Handler (0x0800f380)` / `HardFault_Handler (0x0800f392)` 独立于 `Default_Handler (0x0800fa90)`。
+  - 2D 物理仿真：`npm test` 全绿（6 套方案 `33.15–33.26 s`、`0` 次恢复、`18/18` 九宫格、A↔B 严格对称）；`npm run build` 成功。
+  - 实车验证状态：仅做只读 DAP 诊断，尚未烧录、未复位、未驱动电机或实车复测。
+
+### 提速优化：末段长直线全速冲线、丢线后停车（`ROUTE_STOP_SPRINT`）
+- **改动**：
+  - [`include/route.h`](include/route.h)：新增 `ROUTE_STOP_SPRINT(len, cruise)` 宏（`action = STOP`, `turn_speed = cruise`, `turn_approach_cm = 5.0f`）与 `route_is_stop_sprint()` 判定接口；传统 `ROUTE_STOP(len, cruise, stop_spd)`（`turn_approach_cm == 0`）语义保持完全不变。
+  - [`src/route.c`](src/route.c)：单轮 `ROUTE_STOP_SPRINT` 行不再于终点 T 杠提前停车，跳过路口确认与 `ROUTE_BRAKING`，到达段距门禁后持续直冲越过终点横线，直至连续丢线（`GRAY_NONE` 满 `LINE_CONFIRM_SAMPLES` 帧且位移 `>= 5.0 cm`）方触发 `ROUTE_FINISHED`（`LINE_STOP_ROUTE_COMPLETE`）；为 `accept_target` 补充 `__attribute__((noinline))` 控制 `-O2` 下 Flash 占用。
+  - [`src/line_follow.c`](src/line_follow.c)：`ROUTE_STOP_SPRINT` 跳过末段弯前制动包络（`braking_active = false`），且 `LINE_GAP_HOLD` 跨越终点横线（`GRAY_AMBIGUOUS`）及冲出终点进入 `GRAY_NONE` 期间均保持 `base_speed` 全速直行（不压至 `AMBIGUOUS_SPEED_CM_S` / `HOLD_SPEED_CM_S`）；若门禁前意外脱线仍由既有 `LINE_STOP_LOST` 有界保护停车。
+  - [`src/route_table.c`](src/route_table.c)：全 6 套决赛方案（A/B × `138/349/248` 严格镜像）末行（`ret_R -> ret_L`，`720.29 cm` 长直线）由 `ROUTE_STOP(680.00f, 240, 50.0f)` 改为 `ROUTE_STOP_SPRINT(680.00f, 240)`。
+  - [`test/test_finals_routes.c`](test/test_finals_routes.c) & [`test/run_finals_routes_tests.sh`](test/run_finals_routes_tests.sh)：新增 `test_final_straight_sprint_stop_on_loss()`（覆盖 240 cm/s 全速无制动、忽略 2 cm 接缝与 `0xFFFF` 终点 T 杠、过线丢线 `LINE_STOP_ROUTE_COMPLETE` 完赛以及门禁前脱线 `LINE_STOP_LOST` 保护），并同步 34 行镜像校验表。
+- **验证**：
+  - 主机回归：`sh test/run_finals_routes_tests.sh`（7 套方案 + 34 行镜像）与 `sh test/run_host_tests.sh` 全绿通过。
+  - ARM 交叉构建：`pio run` `[SUCCESS]`（RAM `7,680 / 20,480 B (37.5%)`，Flash `65,240 / 65,536 B (99.5%)`）。
+  - 实车验证状态：尚未烧录或实车复测。
+
+### DAP 实车诊断修复八字环岛出环转向不足与仿真图外侧斜边偏差（`L5 ±78°` / `L4->ret_R 54 cm ±66°` + `ins_gap_frame`）
+- **实车只读 DAP 证据**（片上 Flash 与本地 `firmware.bin` 65,084 B SHA256 `c25f072c...e164` `IDENTICAL`，Track A 34 步固件）：
+  - 停车现场：`stop_reason = LINE_STOP_LOST`，`state_before_stop = LINE_GAP_HOLD`，`route_index = 33`（终点直道），`route_progress_cm = 30.04 cm`（`d = 1822.71 cm`，`origin = 1792.67 cm`，全程 `mask = 0x0000`）。
+  - 回溯第 31~32 行：`L5`（第 31 行）于 `arc_confirm_cm = 1705.85` 确认并右转 `+70.88°` 进入第 32 行（`entry_heading = 9.8313 rad`，世界航向 `113.3°`）；第 32 行 `ins_straight_push` 全程未触发 `ins_line_hit`，而是走满 `48.00 cm` 兜底（`turn_approach_cm = 0.5 cm`，`search_origin_cm = 1775.26`）才在终点长直道南侧空白区原地右转 `+70.89°`（世界航向 `184.2°`），进入第 33 行后平行偏离长直道 `30 cm` 丢线停车。
+- **根因**：
+  1. **仿真赛道几何偏差**：实赛八字环岛外侧斜边 `L5 -> L4`（及上环对称边 `U4 -> U5`）相对竖直内收约 `24°~26°`（落点在 `L4` 左侧约 `8 cm` 处），而非正五边形 `18°`（`72°`）；原第 31 行仅转 `±72°` 导致出 `L5` 角度偏小、航迹紧贴 `15 cm` 竖直出口 `L4 -> ret_R`；
+  2. **`ins_straight_push` 仅认 `GRAY_NONE` 过严**：16 路探头宽 `12 cm`（对 `2.5 cm` 线可视半径 `7.25 cm`），当航迹贴近 `L4 -> ret_R` 时竖直出口始终留在探头右缘，`ins_gap_samples` 无法累满 `3` 帧导致跨过 `ret_R -> ret_L` 长直道时被忽略，直冲满 `48 cm` 才在长直道外侧触发 `ap = 0.5 cm` 兜底转向。
+- **改动**：
+  - 仿真器 [`finals_2026.ts`](file:///Users/zhendong/Documents/stm32car_simulator/src/track/finals_2026.ts)：修正 `fig8_l_45` / `fig8_u_45` 内收落点（`U5_in` / `L4_in` 位于 `U3_x + 17.0 cm`，较 `U5/L4` 内收 `8 cm`，匹配实拍图），A/B 严格镜像并同步 `FINALS_2026_ROUTE_C`；
+  - [`src/route_table.c`](src/route_table.c)（全 6 套方案 A/B × `138/349/248` 严格镜像）：第 31 行 `L5` 转向角 `±72° -> ±78°`；第 32 行 `L5->L4->ret_R` 调为 `54.00 cm / ±66°`（门禁 `31 cm` 避开底边横线，总转角 `78°+66°=144°` 保持对齐 `180°`，出环探头较 `L4` 净空由 `8.4 cm` 增至 `15.9 cm`）；第 33 行 `ROUTE_STOP` `700.00 -> 680.00 cm`（门禁 `657 cm` 适配内收后提前入直道落点）；
+  - [`src/route.c`](src/route.c) 与仿真器 [`route.ts`](file:///Users/zhendong/Documents/stm32car_simulator/src/sim/route.ts)：`ins_straight_push` 跨隙判据由仅认 `GRAY_NONE` 扩展为 `ins_gap_frame`（`GRAY_NONE` 或仅外侧边缘残余竖直出口窄线 `|pos|>=4.0 && wc<=4` / 8 路 `<=2`），避免贴近竖直出口时 `ins_gap_samples` 无法累满而漏捕长直道；并将命中终点长直道后的直行接近距由 `15.0 cm` 缩短至 **`7.0 cm`**（扣除 `66°` 枢轴弧线自身约 `8~10 cm` 前冲量，消除实车冲过长直道南侧无法回线的问题）；
+  - [`test/test_finals_routes.c`](test/test_finals_routes.c)：同步更新第 31/32 行镜像、段距与 `7.0 cm` 接近距断言。
+- **验证**：
+  - 2D 物理仿真：`npm test` 全绿（6 套方案 `32.59–32.82 s`、`18/18` 九宫格、A↔B 严格对称，出弯落点 `dy_ret = -2.55 cm` 预留实车惯性滑移余量）；`npm run build` 成功。
+  - ARM 交叉构建：`pio run` `[SUCCESS]`（RAM `7,680 B (37.5%)`，Flash `64,908 / 65,536 B (99.0%)`）。
+  - 主机回归：`sh test/run_host_tests.sh` 全绿通过；`git diff --check` 零错误。
+  - 实车验证状态：仅做只读 DAP 诊断，尚未烧录、未复位、未驱动电机或实车复测。
+
+### DAP 实车诊断修复第 27 行（`v140_top`）门禁偏晚导致转弯延迟与平行偏离
+- **实车只读 DAP 证据**（片上 Flash 与本地 `firmware.bin` 65,084 B SHA256 `bfaee160...24b9` `IDENTICAL`，Track A 34 步固件）：
+  - 第 25/26 行稳定通过，第 27 行（`v140_bot -> v140_top`）成功完成 `+89.83°` 右转进入第 28 行，但随后 `pose_axle = (695.59, 47.42)`（较 CAD `v140_top.y = 65.0` 偏北 **`17.6 cm`**，平行于 `v140_top -> U0`），满 `30.14 cm` 触发 `LINE_STOP_LOST`；`navigation_warning = ROUTE_FAILURE_BRAKE_DISTANCE`。
+- **根因**：`v140_bot -> v140_top` 物理长 `140 cm`，出 `v140_bot` 圆弧重锚后至 `17 cm` 前置探头抵达 `v140_top` 的实际轴行进距约 **`117 cm`**；原第 27 行 `segment_length_cm = 145.00f`（旧值为补偿仿真打滑虚增里程）导致门禁开在 `145 - 23 = 122 cm`（晚于实车真实 `v140_top` 约 `5 cm`），实车经过 `v140_top` 折角时被门禁前屏蔽，冲过角点至 `145 - 17 = 128 cm` 才由 `keep_line_end` 兜底触发右转，造成转弯整体延迟 `~17 cm` 并平行偏离出弯直道。
+- **改动**：
+  - [`src/route_table.c`](src/route_table.c)（全 6 套方案 A/B × `138/349/248` 严格镜像）与外部仿真器 [`finals_2026.ts`](file:///Users/zhendong/Documents/stm32car_simulator/src/track/finals_2026.ts) 1:1 同步：
+    - 第 27 行 `v140_bot -> v140_top` `segment_length_cm` 由 `145.00f` 调至 **`130.00f`**（门禁提前至 `107.0 cm`，较实车 `117 cm` 提前 `10 cm` 开闸，同时提前制动包络消除 `ROUTE_FAILURE_BRAKE_DISTANCE`）；
+    - 第 26 行 `jog_L_bot -> v140_bot` `segment_length_cm` 由 `82.00f` 调至 **`76.00f`**（门禁提前至 `53.0 cm`，为实车 `~64.4 cm` 行进距保留 `11.4 cm` 裕量）。
+- **验证**：
+  - 主机测试：`sh test/run_finals_routes_tests.sh` 全绿 PASS（6 方案 + 34 行严格镜像）；`git diff --check` 零错误。
+  - ARM 交叉构建：默认 Track A `pio run`（RAM `7,680 B (37.5%)`，Flash `64,808 / 65,536 B (98.9%)`，`SysTick_Handler (0x0800f1c8)` / `HardFault_Handler (0x0800f1da)` 独立于 `Default_Handler (0x0800f8d8)`）与 Track B 构建均 `[SUCCESS]`。
+  - 2D 物理仿真：`npm test` 全绿（6 套方案 `32.88–32.98 s`、`0` 次恢复、`18/18` 九宫格、A↔B 严格对称）；`npm run build` 成功。
+  - 实车验证状态：仅做只读 DAP 诊断，尚未烧录、未复位、未驱动电机或实车复测。
+
+### DAP 实车诊断修复旁侧虚线拉偏与尽头直角漏转（`ROUTE_ARC_*_KEEP` 守实线 + L 角兜底）
+- **实车只读 DAP 证据**（片上 Flash 与本地 `firmware.bin` 65,524 B SHA256 `a758f9aa...2b63` `IDENTICAL`，Track A 34 步固件）：
+  - 第 25/26 行均已顺利通过，停于第 27 行（`v140_bot -> v140_top` 140 cm 竖直段）：`stop_snapshot.reason = LINE_STOP_LOST`，`state_before_stop = LINE_GAP_HOLD`，`route_progress_cm = 152.01 cm`（越过 `v140_top` 约 `12 cm`），`clear_progress_cm = 32.65 cm`，`search_pending = true`，`junctions_seen = 4`（门禁前被虚线并线误计 4 次过口），`have_approach_center = false`，`candidate_reject = JUNCTION_REJECT_HISTORY`，位姿 `pose_axle = (643.64, 17.35)`。
+- **根因**：实车场地旁侧虚线紧贴实线，在 16 路传感器上频繁与实线合并为单区加宽白块（`5~8` 路），导致：(1) 外环按整块质心被拉向虚线侧并偏离实线（`119.36 cm` 起失线）；(2) 门禁开启前误计 `passing_junction` 并清空 `have_approach_center`，到达 `v140_top` 纯 90° L 折角时因 `JUNCTION_REJECT_HISTORY` 或已偏离而漏转。
+- **改动**：
+  - [`include/route.h`](include/route.h) / [`src/route_table.c`](src/route_table.c)：新增 `ROUTE_ARC_LEFT_KEEP` / `ROUTE_ARC_RIGHT_KEEP` 宏（复用 `angle_deg` 编码守实线方向：`-1` 守左 / `+1` 守右），全 6 套方案第 25~27 行（`80 / 87.4 / 140 cm`）按 A `-1` / B `+1` 严格镜像配置。
+  - [`src/line_follow.c`](src/line_follow.c)：`ROUTE_FOLLOW` 期间对 `keep_bias != 0` 行复用 `gray_select_fork_position(mask, keep_bias)`——双区时恒选实线侧区域、单区并线加宽时恒取实线侧最外 2 路质心，彻底杜绝虚线拉偏与跌入 `LINE_GAP_HOLD`；同时为 `PRESET_ROUTE_ENABLED=1` 隔离永不触发的 `pure_corner_searching` 死代码分支以释放 Flash 余量。
+  - [`src/route.c`](src/route.c)：`keep_dir != 0` 行在门禁开启前屏蔽 `passing_junction` 误计数；同侧虚线行（Row 27）要求真实 90° L 折角延伸至目标侧最外 2 路且宽 `>=7` 路；到达探头偏移后（`d - origin >= segment_length - GRAY_FORWARD_OFFSET_CM`）若越过纯 L 折角进入 `GRAY_NONE`，由 `keep_line_end` 兜底触发目标 90° 转向。
+  - [`test/test_finals_routes.c`](test/test_finals_routes.c) / [`test/run_finals_routes_tests.sh`](test/run_finals_routes_tests.sh)：新增分离+并线虚线零右偏闭环测试与 Row 27 同侧贴边虚线过滤 / `keep_line_end` 折角触发回归；外部仿真器 `/Users/zhendong/Documents/stm32car_simulator` 1:1 同步。
+- **验证**：
+  - 主机全量回归：`sh test/run_host_tests.sh` 全绿 PASS；`git diff --check` 零错误。
+  - ARM 交叉构建：默认 `pio run`（Flash `64,808 / 65,536 B (98.9%)`，RAM `7,680 B (37.5%)`，`SysTick_Handler (0x0800f1c8)` / `HardFault_Handler (0x0800f1da)` 独立于 `Default_Handler (0x0800f8d8)`）与 Track B 构建均 `[SUCCESS]`。
+  - 2D 物理仿真：`npm test` 全绿（6 套方案 `32.51–32.71 s`、`0` 次恢复、`18/18` 九宫格、A↔B 严格对称）；`npm run build` 成功。
+  - 实车验证状态：仅做只读 DAP 诊断，尚未烧录、未复位、未驱动电机或实车复测。
+
+### DAP 实车诊断修复九宫格后三条直边旁侧平行虚线干扰（防提前误转与高速巡线抗干扰）
+- **实车只读 DAP 证据**（读取时本地 `.pio/build/genericSTM32F103C8/firmware.elf` 为 34 步 Track A 固件，`follow.route.count = 34`，未做整片 Flash 一致性比对）：
+  - 停车现场：`stop_snapshot.reason = LINE_STOP_LOST`（随后拿起触发 `LINE_STOP_TILT`），`state_before_stop = LINE_GAP_HOLD`，`route_index = 27`（`v140_bot -> v140_top` 140 cm 竖直段），`route_progress_cm = 36.58 cm`，`clear_progress_cm = 30.06 cm`（满 `POSE_BOUNDED_LOSS_CM = 30 cm` 全程 `line_mask = 0`），`turn_rad = -1.5793 rad`（刚完成第 26 行 `-90.5°` 左转），实测位姿 `pose_axle = (631.48, 164.43)`（较 CAD `v140_bot.x = 662.11` 偏西约 **`30.6 cm`**）。
+- **根因**：九宫格后三条直边（`80 / 87.4 / 140 cm`）旁侧新增平行虚线（A 赛道在行进方向右侧，B 赛道在左侧）导致两重干扰：
+  1. 第 26 行（`jog_L_bot -> v140_bot`，`82 cm` 门禁开在 `59 cm ≈ x=633.7 cm`）刚开门禁即扫到右侧平行虚线，被 `junction_shape()` 判为 `JUNCTION_EVIDENCE_SEPARATED` 且未校验转向同侧，提前 `~30 cm` 触发左转 90° 冲入蓝底空白区丢线停车；第 27 行（A 右转 / B 左转）虚线与目标转向同侧，既有 `dashed_branch` 与 `SEPARATED` 同样会在门禁区内提前误触发；
+  2. 巡线阶段 `route_is_narrow_line()` 强制 `region_count == 1`，丢弃了 `gray_classify()` 已按连续性选出的中心实线（`GRAY_VALID, region_count == 2`），导致直道反复跌入 `LINE_GAP_HOLD` 降速。
+- **改动**：
+  - [`src/route.c`](src/route.c)：
+    - 新增 `has_wide_gap16()`（桥接单路掉点后仍存在 `>=2` 段白区即判为带 `>=2` 路蓝底间隙的平行虚线，严格区分实线 T/十字单路反光裂口）；
+    - 移除已废弃的 U 型阶梯 `dashed_branch` 提升逻辑；16 路 `LEFT`/`RIGHT` 90° 行拒绝带宽蓝底间隙的 `JUNCTION_EVIDENCE_SEPARATED` 与单侧拆区提升（保留双侧 `outer == 3` 十字交叉与单路掉点）；
+    - 门禁开启后对 `LEFT`/`RIGHT` 目标转向增加同侧方向校验，纯反侧单边证据一律拒绝。
+  - [`src/line_follow.c`](src/line_follow.c)：16 路预设路径 `ROUTE_FOLLOW` 期间，对 `gray_classify()` 已按连续性选出中心实线的 2 区域平行虚线观测（`GRAY_VALID, region_count == 2, white_count <= 8, (selected_mask & GRAY_CENTER_MASK) != 0`）保持 `LINE_TRACKING` 连续高速巡线，不跌入 `LINE_GAP_HOLD` 降速。
+  - [`test/test_finals_routes.c`](test/test_finals_routes.c)：更新 16 路侧边虚线抗干扰回归（覆盖反侧/同侧平行虚线、反侧实线分支拒判、真实 90° 实线折角触发与闭环连续 `LINE_TRACKING` 巡线）。
+  - 外部仿真器 `/Users/zhendong/Documents/stm32car_simulator`：在 `finals_2026.ts` 九宫格后三条直边（A 右侧 / B 左侧）加入平行虚线，1:1 同步 `route.ts` / `line_follow.ts` 并重建 `dist/`。
+- **验证**：
+  - 主机回归：`sh test/run_finals_routes_tests.sh` 与 `sh test/run_host_tests.sh` 全绿通过；`git diff --check` 零错误。
+  - ARM 交叉构建：默认 `pio run`（Flash `65,248 / 65,536 B (99.6%)`，RAM `7,680 B (37.5%)`，`SysTick_Handler (0x0800f380)` / `HardFault_Handler (0x0800f392)` 独立于 `Default_Handler (0x0800fa90)`）与 Track B 构建均 `[SUCCESS]`。
+  - 2D 物理仿真（含三条直边旁侧虚线）：`npm test` 全绿（6 套方案 `32.56–32.88 s`、`0` 次恢复、`18/18` 九宫格、A↔B 严格对称）；`npm run build` 成功。
+  - 实车验证状态：仅做只读 DAP 诊断，尚未烧录、未复位、未驱动电机或实车复测。
+
 ### U 型阶梯改为直冲跨缺口（`ROUTE_STRAIGHT_GAP` 保持位姿、丢线不减速）
 - **背景**：按规则允许不转弯直接冲过 U 型阶梯顶边 `60 cm` 无白线缺口（`step_L_top -> step_R_top`），将整段当成直线高速通过。
 - **固件与测试改动**：

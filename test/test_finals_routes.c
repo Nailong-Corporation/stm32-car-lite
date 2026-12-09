@@ -50,6 +50,11 @@ static void check_selected_scheme_table(void)
             assert(route[i].action == CUSTOM_TURN && !route[i].corner_arc_enabled);
             assert(route[i].arc_radius_cm == 0.0f);
             assert(route[i].turn_approach_cm == 5.0f);
+        } else if (i == route_count - 1U) {
+            assert(route[i].action == STOP && !route[i].corner_arc_enabled);
+            assert(route[i].cruise_speed == 240 && fabsf(route[i].turn_speed - 240.0f) < 1e-4f);
+            assert(route[i].turn_approach_cm > 0.0f);
+            assert(route[i].arc_radius_cm == 0.0f);
         } else {
             assert(route[i].arc_radius_cm == 0.0f);
             assert(fabsf(route_step_arc_radius_cm(&route[i]) - CORNER_ARC_RADIUS_CM) < 1e-4f);
@@ -67,10 +72,10 @@ static void check_selected_scheme_table(void)
            route[29].turn_speed <= 95.0f);
     assert(route[30].angle_deg == -6.0f && !route[30].corner_arc_enabled &&
            route[30].segment_length_cm <= 24.0f);
-    assert(route[31].angle_deg == -72.0f && !route[31].corner_arc_enabled &&
+    assert(route[31].angle_deg == -78.0f && !route[31].corner_arc_enabled &&
            route[31].segment_length_cm <= 50.0f && route[31].turn_speed <= 55.0f);
-    assert(route[32].angle_deg == -72.0f && !route[32].corner_arc_enabled &&
-           route[32].turn_speed <= 60.0f);
+    assert(route[32].angle_deg == -66.0f && !route[32].corner_arc_enabled &&
+           route[32].segment_length_cm >= 52.0f && route[32].turn_speed <= 60.0f);
 #else
     assert(fabsf(ROUTE_START_HEADING_RAD + 0.5f * PI_F) < 1e-4f);
     assert(fabsf(ROUTE_START_Y_CM - 158.2066f) < 1e-3f);
@@ -83,10 +88,10 @@ static void check_selected_scheme_table(void)
            route[29].turn_speed <= 95.0f);
     assert(route[30].angle_deg == 6.0f && !route[30].corner_arc_enabled &&
            route[30].segment_length_cm <= 24.0f);
-    assert(route[31].angle_deg == 72.0f && !route[31].corner_arc_enabled &&
+    assert(route[31].angle_deg == 78.0f && !route[31].corner_arc_enabled &&
            route[31].segment_length_cm <= 50.0f && route[31].turn_speed <= 55.0f);
-    assert(route[32].angle_deg == 72.0f && !route[32].corner_arc_enabled &&
-           route[32].turn_speed <= 60.0f);
+    assert(route[32].angle_deg == 66.0f && !route[32].corner_arc_enabled &&
+           route[32].segment_length_cm >= 52.0f && route[32].turn_speed <= 60.0f);
 #endif
 #endif
 }
@@ -427,13 +432,13 @@ static void test_ins_straight_push(void)
             assert(p.state == ROUTE_FOLLOW);
         }
         /* After blank gap & past gate: hitting long return straight (>=2 bits, 2 frames) triggers,
-         * and turn_approach_cm advances the axle 15 cm onto the long straight before ±58° pivot. */
+         * and turn_approach_cm advances 7 cm before ±58° pivot so the pivot sweep lands on the straight. */
         for (int i = 0; i < 4 && p.state != ROUTE_EXECUTING; ++i) {
             d += 0.1f; now += 2U;
             route_update_pose(&p, gray_classify(center_mask, true, 0.0f), d, 0.0f, now, d, 0.0f);
         }
         assert(p.state == ROUTE_EXECUTING && p.failure == ROUTE_FAILURE_NONE);
-        assert(fabsf(p.turn_approach_cm - 15.0f) < 1e-3f);
+        assert(fabsf(p.turn_approach_cm - 7.0f) < 1e-3f);
     }
 }
 static void test_45deg_start_no_early_bend_trigger(void)
@@ -589,17 +594,24 @@ static void test_u_step_dashed_shortcut_support(void)
     }
 
 #if GRAY_CHANNEL_COUNT == 16
-    /* 2) 16-ch dense one-sided dashed T-junction promotion (LEFT & RIGHT) and zebra rejection. */
+    /* 2) 16-ch side-dashed straight interference rejection (Rows 25/26 opposite-side & Row 27 same-side):
+     *    Parallel dashes separated by >=2 dark bits must NOT false-trigger LEFT/RIGHT 90° turns
+     *    even after the segment gate opens; real solid L-corners and 1-bit dropout T-bars still confirm. */
     const RouteStep left_steps[] = {
-        ROUTE_ARC_LEFT(44.0f, 120, 60.0f),
-        ROUTE_STOP(60.0f, 80, 50.0f),
+        ROUTE_ARC_LEFT(82.0f, 235, 65.0f),
+        ROUTE_STOP(145.0f, 240, 65.0f),
     };
     const RouteStep right_steps[] = {
-        ROUTE_ARC_RIGHT(44.0f, 120, 60.0f),
-        ROUTE_STOP(60.0f, 80, 50.0f),
+        ROUTE_ARC_RIGHT(145.0f, 240, 65.0f),
+        ROUTE_STOP(81.0f, 195, 65.0f),
     };
     const RouteStep *step_sets[2] = { left_steps, right_steps };
-    const uint16_t dash_masks[2] = { 0x01DBU, 0xDB80U }; /* 3 regions, >=2 target outer bits, far opp clear */
+    const float gate_d[2] = { 62.0f, 125.0f };
+    /* 2-region parallel side dashes:
+     *   - right side (Track A): center 0x0180 + right dash 0x7000 (5 bits) & 0x03C0 + 0xF000 (8 bits, 2-bit gap)
+     *   - left side  (Track B): center 0x0180 + left  dash 0x000E (5 bits) & 0x03C0 + 0x000F (8 bits, 2-bit gap) */
+    const uint16_t dash_patterns[4] = { 0x7180U, 0xF3C0U, 0x018EU, 0x03CFU };
+    const uint16_t real_corner[2] = { 0x01FFU, 0xFF80U };
     for (int k = 0; k < 2; ++k) {
         RoutePlanner p;
         route_init(&p, step_sets[k], 2U, NULL, NULL);
@@ -608,9 +620,9 @@ static void test_u_step_dashed_shortcut_support(void)
         p.start_y_cm = 0.0f;
         p.start_heading_rad = 0.0f;
         route_start(&p, 0.0f, 0U);
-        route_set_speed(&p, 50.0f, 50.0f);
+        route_set_speed(&p, 55.0f, 55.0f);
 
-        float d = 22.0f;
+        float d = gate_d[k];
         uint32_t now = 100U;
         for (int i = 0; i < 4; ++i) {
             d += 0.2f;
@@ -619,16 +631,31 @@ static void test_u_step_dashed_shortcut_support(void)
         }
         assert(p.state == ROUTE_FOLLOW);
 
-        /* Symmetric two-sided zebra/parallel pattern (0x6186: 3 regions, 6 white bits, both outer
-         * bands lit) must NOT trigger dashed_branch because far_opp_mask is non-zero. */
-        for (int i = 0; i < 4; ++i) {
+        /* Both opposite-side and same-side parallel dashes (with >=2-bit gap) must be ignored. */
+        for (int pat = 0; pat < 4; ++pat) {
+            for (int i = 0; i < 6; ++i) {
+                d += 0.2f;
+                now += 2U;
+                route_update_pose(&p, gray_classify(dash_patterns[pat], true, 0.0f), d, 0.0f, now, d, 0.0f);
+                assert(p.state == ROUTE_FOLLOW);
+            }
+            for (int i = 0; i < 3; ++i) {
+                d += 0.2f;
+                now += 2U;
+                route_update_pose(&p, gray_classify(0x0180U, true, 0.0f), d, 0.0f, now, d, 0.0f);
+            }
+        }
+
+        /* Opposite-side single-region solid branch must also NOT trigger target turn. */
+        uint16_t opp_corner = real_corner[1 - k];
+        for (int i = 0; i < 6; ++i) {
             d += 0.2f;
             now += 2U;
-            route_update_pose(&p, gray_classify(0x6186U, true, 0.0f), d, 0.0f, now, d, 0.0f);
+            route_update_pose(&p, gray_classify(opp_corner, true, 0.0f), d, 0.0f, now, d, 0.0f);
+            assert(p.state == ROUTE_FOLLOW);
         }
-        assert(p.state == ROUTE_FOLLOW);
 
-        /* Re-establish center and present dense one-sided dashed T-junction -> enters ROUTE_EXECUTING. */
+        /* Re-establish center and present real target-side solid 90° L-corner -> enters ROUTE_EXECUTING. */
         for (int i = 0; i < 4; ++i) {
             d += 0.2f;
             now += 2U;
@@ -637,9 +664,113 @@ static void test_u_step_dashed_shortcut_support(void)
         for (int i = 0; i < 6 && p.state != ROUTE_EXECUTING; ++i) {
             d += 0.2f;
             now += 2U;
-            route_update_pose(&p, gray_classify(dash_masks[k], true, 0.0f), d, 0.0f, now, d, 0.0f);
+            route_update_pose(&p, gray_classify(real_corner[k], true, 0.0f), d, 0.0f, now, d, 0.0f);
         }
         assert(p.state == ROUTE_EXECUTING);
+    }
+
+    /* 3) Closed-loop tracking: intermittent side dashes during ROUTE_FOLLOW must stay LINE_TRACKING
+     *    (never dropping into LINE_GAP_HOLD / AMBIGUOUS_SPEED_CM_S) and never trigger LINE_STOP_LOST. */
+    {
+        const OdometryCalibration cal = {
+            LEFT_WHEEL_DIAMETER_CM, RIGHT_WHEEL_DIAMETER_CM,
+            LEFT_COUNTS_PER_WHEEL_REV, RIGHT_COUNTS_PER_WHEEL_REV, WHEEL_TRACK_CM,
+            ENCODER_LEFT_SIGN, ENCODER_RIGHT_SIGN, ODOMETRY_CALIBRATION_CONFIRMED
+        };
+        const float cm_per_count = (PI_F * LEFT_WHEEL_DIAMETER_CM / LEFT_COUNTS_PER_WHEEL_REV) *
+                                   ODOMETRY_DISTANCE_SCALE;
+        const RouteStep steps[] = {
+            ROUTE_ARC_LEFT_KEEP(82.0f, 235, 65.0f, -1),
+            ROUTE_STOP(145.0f, 240, 65.0f),
+        };
+        LineFollow f;
+        line_follow_init(&f, cal, steps, 2U, NULL, NULL);
+        f.route.start_x_cm = 0.0f;
+        f.route.start_y_cm = 0.0f;
+        f.route.start_heading_rad = 0.0f;
+        EncoderCounts counts = { 30000U, 30000U };
+        uint32_t now = 0U;
+        for (unsigned i = 0; i < 4U; ++i) {
+            now += CONTROL_PERIOD_MS;
+            line_follow_set_imu_yaw_rate(&f, true, 0.0f);
+            line_follow_update_heading_sample(&f, gray_classify(0x0180U, true, 0.0f),
+                                              counts, now, 0.002f, i == 3U,
+                                              HEADING_SAMPLE_OK, 0.0f);
+        }
+        assert(f.state == LINE_TRACKING);
+        float al = 0.0f, ar = 0.0f;
+        for (int step = 0; step < 120; ++step) {
+            now += CONTROL_PERIOD_MS;
+            al += 120.0f * 0.002f;
+            ar += 120.0f * 0.002f;
+            counts.left = (uint16_t)(30000 + ENCODER_LEFT_SIGN * (int)lroundf(al / cm_per_count));
+            counts.right = (uint16_t)(30000 + ENCODER_RIGHT_SIGN * (int)lroundf(ar / cm_per_count));
+            /* Alternate clean center, separated right dash (0x7180), and merged wide right dash (0x1F80). */
+            uint16_t m = (step % 12 < 4) ? 0x0180U : ((step % 12 < 8) ? 0x7180U : 0x1F80U);
+            line_follow_set_imu_yaw_rate(&f, true, 0.0f);
+            line_follow_update_heading_sample(&f, gray_classify(m, f.have_reliable, f.reliable_position),
+                                              counts, now, 0.002f, false,
+                                              HEADING_SAMPLE_OK, 0.0f);
+            assert(f.state == LINE_TRACKING);
+            assert(f.route.state == ROUTE_FOLLOW);
+            assert(f.route.junctions_seen == 0U);
+            assert(f.route.failure == ROUTE_FAILURE_NONE);
+            /* Must NEVER be pulled right toward the right-side dash (reliable_position stays <= 0.5). */
+            assert(f.reliable_position <= 0.5f);
+        }
+    }
+
+    /* 4) Same-side dash Row 27 (RIGHT with keep_side=-1): close merged or outer-reaching 7..8-bit
+     *    dash must NOT false-trigger, while real unbroken >=9-bit far-edge L-corner or GRAY_NONE triggers RIGHT. */
+    {
+        const RouteStep steps[] = {
+            ROUTE_ARC_RIGHT_KEEP(130.0f, 240, 65.0f, -1),
+            ROUTE_STOP(81.0f, 195, 65.0f),
+        };
+        RoutePlanner p;
+        route_init(&p, steps, 2U, NULL, NULL);
+        assert(p.valid && route_side_dash_keep_dir(&p) == -1);
+        route_start(&p, 0.0f, 0U);
+        route_set_speed(&p, 55.0f, 55.0f);
+        float d = 109.0f;
+        uint32_t now = 200U;
+        for (int i = 0; i < 4; ++i) {
+            d += 0.2f; now += 2U;
+            route_update_pose(&p, gray_classify(0x0180U, true, 0.0f), d, 0.0f, now, d, 0.0f);
+        }
+        /* Merged 7-bit dash (0x3F80), 8-bit dash reaching bit 15 (0xFF00), and 1-bit-gap 8-bit
+         * dash (0xF780) must ALL be rejected as side-dash artifacts. */
+        const uint16_t false_dashes[3] = { 0x3F80U, 0xFF00U, 0xF780U };
+        for (int f_idx = 0; f_idx < 3; ++f_idx) {
+            for (int i = 0; i < 6; ++i) {
+                d += 0.2f; now += 2U;
+                route_update_pose(&p, gray_classify(false_dashes[f_idx], true, 0.0f), d, 0.0f, now, d, 0.0f);
+                assert(p.state == ROUTE_FOLLOW);
+            }
+        }
+        /* Real solid 90° L-corner (10 unbroken bits 6..15 = 0xFFC0) triggers RIGHT cleanly. */
+        for (int i = 0; i < 4 && p.state != ROUTE_EXECUTING; ++i) {
+            d += 0.2f; now += 2U;
+            route_update_pose(&p, gray_classify(0xFFC0U, true, 0.0f), d, 0.0f, now, d, 0.0f);
+        }
+        assert(p.state == ROUTE_EXECUTING && p.failure == ROUTE_FAILURE_NONE);
+
+        /* Also verify end-of-line GRAY_NONE past probe offset (130 - 17 = 113 cm) triggers RIGHT. */
+        RoutePlanner p2;
+        route_init(&p2, steps, 2U, NULL, NULL);
+        route_start(&p2, 0.0f, 0U);
+        route_set_speed(&p2, 55.0f, 55.0f);
+        d = 109.0f; now = 200U;
+        for (int i = 0; i < 4; ++i) {
+            d += 0.2f; now += 2U;
+            route_update_pose(&p2, gray_classify(0x0180U, true, 0.0f), d, 0.0f, now, d, 0.0f);
+        }
+        d = 114.0f;
+        for (int i = 0; i < 4 && p2.state != ROUTE_EXECUTING; ++i) {
+            d += 0.2f; now += 2U;
+            route_update_pose(&p2, gray_classify(0U, true, 0.0f), d, 0.0f, now, d, 0.0f);
+        }
+        assert(p2.state == ROUTE_EXECUTING && p2.failure == ROUTE_FAILURE_NONE);
     }
 #endif
 }
@@ -799,6 +930,241 @@ static void test_u_step_straight_gap_sprint(void)
         assert(fabsf(h) < 0.05f);
     }
 }
+static void test_final_straight_sprint_stop_on_loss(void)
+{
+    /* Verify ROUTE_STOP_SPRINT(680, 240):
+     * 1. Runs at full 240 cm/s all the way across the finish T-bar without braking
+     *    or dropping to AMBIGUOUS_SPEED_CM_S / HOLD_SPEED_CM_S;
+     * 2. Ignores a brief (<5 cm) post-gate floor seam;
+     * 3. Ignores the finish T-bar (0xFFFF) and stops cleanly with ROUTE_FINISHED /
+     *    LINE_STOP_ROUTE_COMPLETE only after crossing the finish line and losing the line;
+     * 4. Still stops with LINE_STOP_LOST if derailed before the finish gate. */
+    const OdometryCalibration cal = {
+        LEFT_WHEEL_DIAMETER_CM, RIGHT_WHEEL_DIAMETER_CM,
+        LEFT_COUNTS_PER_WHEEL_REV, RIGHT_COUNTS_PER_WHEEL_REV, WHEEL_TRACK_CM,
+        ENCODER_LEFT_SIGN, ENCODER_RIGHT_SIGN, ODOMETRY_CALIBRATION_CONFIRMED
+    };
+    const float cm_per_count = (PI_F * LEFT_WHEEL_DIAMETER_CM / LEFT_COUNTS_PER_WHEEL_REV) *
+                               ODOMETRY_DISTANCE_SCALE;
+    const uint16_t center_mask = (GRAY_CHANNEL_COUNT == 16U) ? 0x0180U : 0x18U;
+    const RouteStep steps[] = {
+        ROUTE_STOP_SPRINT(680.00f, 240),
+    };
+
+    /* Case 1: Full-speed sprint across finish T-bar, brief seam ignored, stop on lost line. */
+    {
+        LineFollow f;
+        line_follow_init(&f, cal, steps, 1U, NULL, NULL);
+        assert(f.route.valid && route_is_stop_sprint(&f.route));
+        f.route.start_x_cm = 0.0f;
+        f.route.start_y_cm = 0.0f;
+        f.route.start_heading_rad = 0.0f;
+
+        EncoderCounts counts = { 30000U, 30000U };
+        uint32_t now = 0U;
+        for (unsigned i = 0; i < 4U; ++i) {
+            now += CONTROL_PERIOD_MS;
+            line_follow_set_imu_yaw_rate(&f, true, 0.0f);
+            line_follow_update_heading_sample(&f, gray_classify(center_mask, true, 0.0f),
+                                              counts, now, 0.002f, i == 3U,
+                                              HEADING_SAMPLE_OK, 0.0f);
+        }
+        assert(f.state == LINE_TRACKING);
+
+        float vl = 240.0f, vr = 240.0f, al = 0.0f, ar = 0.0f;
+        bool saw_tbar = false;
+        float min_late_target = 999.0f;
+        float finish_dist = 0.0f;
+        for (int step = 0; step < 2500; ++step) {
+            float dt = 0.002f;
+            now += CONTROL_PERIOD_MS;
+            float alpha = dt / (0.020f + dt);
+            vl += alpha * (f.left_target_cm_s - vl);
+            vr += alpha * (f.right_target_cm_s - vr);
+            al += vl * dt;
+            ar += vr * dt;
+            counts.left = (uint16_t)(30000 + ENCODER_LEFT_SIGN * (int)lroundf(al / cm_per_count));
+            counts.right = (uint16_t)(30000 + ENCODER_RIGHT_SIGN * (int)lroundf(ar / cm_per_count));
+
+            float d = f.odometry.distance_cm;
+            uint16_t m;
+            if (d >= 665.0f && d < 667.0f) {
+                m = 0U; /* brief 2 cm floor seam after gate (657 cm) must not trigger stop */
+            } else if (d >= 700.0f && d < 703.0f) {
+                m = GRAY_MASK_ALL; /* finish T-bar: must blast through at full speed */
+                saw_tbar = true;
+            } else if (d >= 703.0f) {
+                m = 0U; /* past finish line: line lost */
+            } else {
+                m = center_mask;
+            }
+
+            line_follow_set_imu_yaw_rate(&f, true, 0.0f);
+            line_follow_update_heading_sample(&f, gray_classify(m, true, 0.0f),
+                                              counts, now, dt, false,
+                                              HEADING_SAMPLE_OK, 0.0f);
+            if (f.state == LINE_STOPPED) {
+                finish_dist = d;
+                break;
+            }
+            assert(!f.braking_active);
+            if (d >= 600.0f) {
+                float mean_t = 0.5f * (f.left_target_cm_s + f.right_target_cm_s);
+                if (mean_t < min_late_target) min_late_target = mean_t;
+            }
+        }
+        assert(saw_tbar);
+        assert(f.state == LINE_STOPPED);
+        assert(f.route.state == ROUTE_FINISHED);
+        assert(f.stop_reason == LINE_STOP_ROUTE_COMPLETE);
+        assert(finish_dist >= 708.0f && finish_dist < 712.0f);
+        assert(min_late_target >= 235.0f);
+    }
+
+    /* Case 2: Early derailment before finish gate still stops with LINE_STOP_LOST. */
+    {
+        LineFollow f;
+        line_follow_init(&f, cal, steps, 1U, NULL, NULL);
+        f.route.start_x_cm = 0.0f;
+        f.route.start_y_cm = 0.0f;
+        f.route.start_heading_rad = 0.0f;
+
+        EncoderCounts counts = { 30000U, 30000U };
+        uint32_t now = 0U;
+        for (unsigned i = 0; i < 4U; ++i) {
+            now += CONTROL_PERIOD_MS;
+            line_follow_set_imu_yaw_rate(&f, true, 0.0f);
+            line_follow_update_heading_sample(&f, gray_classify(center_mask, true, 0.0f),
+                                              counts, now, 0.002f, i == 3U,
+                                              HEADING_SAMPLE_OK, 0.0f);
+        }
+        float vl = 240.0f, vr = 240.0f, al = 0.0f, ar = 0.0f;
+        for (int step = 0; step < 1200; ++step) {
+            float dt = 0.002f;
+            now += CONTROL_PERIOD_MS;
+            float alpha = dt / (0.020f + dt);
+            vl += alpha * (f.left_target_cm_s - vl);
+            vr += alpha * (f.right_target_cm_s - vr);
+            al += vl * dt;
+            ar += vr * dt;
+            counts.left = (uint16_t)(30000 + ENCODER_LEFT_SIGN * (int)lroundf(al / cm_per_count));
+            counts.right = (uint16_t)(30000 + ENCODER_RIGHT_SIGN * (int)lroundf(ar / cm_per_count));
+
+            float d = f.odometry.distance_cm;
+            uint16_t m = (d >= 300.0f) ? 0U : center_mask;
+            line_follow_set_imu_yaw_rate(&f, true, 0.0f);
+            line_follow_update_heading_sample(&f, gray_classify(m, true, 0.0f),
+                                              counts, now, dt, false,
+                                              HEADING_SAMPLE_OK, 0.0f);
+            if (f.state == LINE_STOPPED) break;
+        }
+        assert(f.state == LINE_STOPPED);
+        assert(f.stop_reason == LINE_STOP_LOST);
+        assert(f.route.state != ROUTE_FINISHED);
+    }
+}
+
+static void test_sharp_120deg_pivot_accuracy_and_exit_heading(void)
+{
+    /* Regression (2026-12-09 DAP repro on Track B Step 5 +120° Apex->B):
+     * 1) Acute (>90 deg) pivots tighten exit tolerance to 0.008 rad (0.46 deg) so
+     *    they do not exit early at err = 0.015 rad while keeping <=90 deg pivot
+     *    settle dynamics untouched (preventing 45 deg overshoot before straight gap).
+     * 2) On exit, line_exit_heading_rad locks the exact target heading
+     *    (entry_heading + target) instead of the undershot exit sample h, so
+     *    ROUTE_CLEARING finishes the final fraction of a degree forward rather
+     *    than pulling backward. */
+    const OdometryCalibration cal = {
+        LEFT_WHEEL_DIAMETER_CM, RIGHT_WHEEL_DIAMETER_CM,
+        LEFT_COUNTS_PER_WHEEL_REV, RIGHT_COUNTS_PER_WHEEL_REV, WHEEL_TRACK_CM,
+        ENCODER_LEFT_SIGN, ENCODER_RIGHT_SIGN, true
+    };
+    const float angles[2] = { 120.0f, -120.0f };
+    for (int k = 0; k < 2; ++k) {
+        const float sign = angles[k] > 0.0f ? 1.0f : -1.0f;
+        const float target_rad = angles[k] * (float)M_PI / 180.0f;
+        const RouteStep steps[] = {
+            ROUTE_CUSTOM_TURN(66.0f, 165, 60.0f, angles[k], false, 8.0f),
+            ROUTE_STOP(120.0f, 160, 50.0f),
+        };
+        uint16_t center_mask = (GRAY_CHANNEL_COUNT == 16U) ? 0x0180U : 0x18U;
+        LineFollow f;
+        line_follow_init(&f, cal, steps, 2U, NULL, NULL);
+        f.route.start_x_cm = 0.0f;
+        f.route.start_y_cm = 0.0f;
+        f.route.start_heading_rad = 0.0f;
+        EncoderCounts counts = { 30000U, 30000U };
+        uint32_t now = 0U;
+        for (unsigned i = 0; i < 4U; ++i) {
+            now += CONTROL_PERIOD_MS;
+            line_follow_set_imu_yaw_rate(&f, true, 0.0f);
+            line_follow_update_heading_sample(&f, gray_classify(center_mask, true, 0.0f),
+                                              counts, now, 0.002f, i == 3U,
+                                              HEADING_SAMPLE_OK, 0.0f);
+        }
+        assert(f.state == LINE_TRACKING && f.heading_source == HEADING_IMU);
+
+        /* Place directly into active pivot (post-approach, steady outer wheel at 60 cm/s). */
+        f.route.state = ROUTE_EXECUTING;
+        f.route.turn_approaching = false;
+        f.route.entry_heading = 0.0f;
+        f.route.action_start_heading = 0.0f;
+        f.route.phase_ms = now;
+        f.startup_elapsed_s = STARTUP_RAMP_TIME_S;
+        f.left_target_cm_s = (sign > 0.0f) ? 60.0f : 0.0f;
+        f.right_target_cm_s = (sign > 0.0f) ? 0.0f : 60.0f;
+        f.odometry.left_speed_cm_s = f.left_target_cm_s;
+        f.odometry.right_speed_cm_s = f.right_target_cm_s;
+
+        /* At err = 0.50 rad (~29 deg remaining), >90 deg acute pivot must still hold tight
+         * inner wheel = 0 (settle band capped at 0.30 rad, preventing 8.5 cm wide outer arc). */
+        now += CONTROL_PERIOD_MS;
+        float h_mid = target_rad - sign * 0.50f;
+        line_follow_set_imu_yaw_rate(&f, true, sign * 4.8f);
+        line_follow_update_heading_sample(&f, gray_classify(0U, true, 0.0f),
+                                          counts, now, 0.002f, false,
+                                          HEADING_SAMPLE_OK, h_mid);
+        assert(f.route.state == ROUTE_EXECUTING);
+        float inner_mid = (sign > 0.0f) ? f.right_target_cm_s : f.left_target_cm_s;
+        assert(inner_mid < 0.05f);
+
+        /* At err = 0.015 rad (0.86 deg, previously exited early under 0.02 rad tol):
+         * must stay in ROUTE_EXECUTING until within 0.008 rad. */
+        now += CONTROL_PERIOD_MS;
+        float h_almost = target_rad - sign * 0.015f;
+        line_follow_set_imu_yaw_rate(&f, true, sign * 0.5f);
+        line_follow_update_heading_sample(&f, gray_classify(0U, true, 0.0f),
+                                          counts, now, 0.002f, false,
+                                          HEADING_SAMPLE_OK, h_almost);
+        assert(f.route.state == ROUTE_EXECUTING);
+
+        /* Trigger exit at err = 0.006 rad (within 0.008 rad tol):
+         * must enter ROUTE_CLEARING with line_exit_heading_rad == exact target_rad. */
+        now += CONTROL_PERIOD_MS;
+        float h_exit = target_rad - sign * 0.006f;
+        line_follow_set_imu_yaw_rate(&f, true, sign * 0.4f);
+        line_follow_update_heading_sample(&f, gray_classify(0U, true, 0.0f),
+                                          counts, now, 0.002f, false,
+                                          HEADING_SAMPLE_OK, h_exit);
+        assert(f.route.state == ROUTE_CLEARING && f.route.line_exit_confirmed);
+        assert(fabsf(f.route.line_exit_heading_rad - target_rad) < 1e-5f);
+        assert(fabsf(f.hold_heading_rad - target_rad) < 1e-5f);
+
+        /* Following frames in ROUTE_CLEARING at h = target - 0.004 rad with zero yaw rate:
+         * once the 500 Hz LADRC observer settles (~20 ms), must steer in +sign direction
+         * to close the remaining 0.004 rad, never backward toward the undershot exit sample. */
+        float h_clear = target_rad - sign * 0.004f;
+        for (int i = 0; i < 12; ++i) {
+            now += CONTROL_PERIOD_MS;
+            line_follow_set_imu_yaw_rate(&f, true, 0.0f);
+            line_follow_update_heading_sample(&f, gray_classify(0U, true, 0.0f),
+                                              counts, now, 0.002f, false,
+                                              HEADING_SAMPLE_OK, h_clear);
+        }
+        float steer_diff = (f.left_target_cm_s - f.right_target_cm_s) * sign;
+        assert(steer_diff > 0.0f);
+    }
+}
 #endif
 
 int main(void)
@@ -816,6 +1182,8 @@ int main(void)
     test_u_step_dashed_shortcut_support();
     test_sharp_120deg_no_early_straight_wobble();
     test_u_step_straight_gap_sprint();
+    test_final_straight_sprint_stop_on_loss();
+    test_sharp_120deg_pivot_accuracy_and_exit_heading();
 #endif
     printf("PASS finals_routes (scheme=%d side=%d grid=%d steps=%zu)\n",
            ROUTE_SCHEME_SELECT, ROUTE_TRACK_SIDE, ROUTE_GRID_MODE, route_count);

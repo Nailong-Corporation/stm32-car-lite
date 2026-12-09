@@ -43,6 +43,11 @@ typedef struct {
     { (len), 0U, LEFT,       (cruise), (turn_spd), 0.0f, true,  0.0f, (radius_cm) }
 #define ROUTE_ARC_RIGHT_R(len, cruise, turn_spd, radius_cm) \
     { (len), 0U, RIGHT,      (cruise), (turn_spd), 0.0f, true,  0.0f, (radius_cm) }
+/* 旁侧平行虚线抗干扰滚动圆弧：keep_side = -1 靠左守实线(右侧有虚线)，+1 靠右守实线(左侧有虚线)。 */
+#define ROUTE_ARC_LEFT_KEEP(len, cruise, turn_spd, keep_side) \
+    { (len), 0U, LEFT,       (cruise), (turn_spd), (float)(keep_side), true, 0.0f, 0.0f }
+#define ROUTE_ARC_RIGHT_KEEP(len, cruise, turn_spd, keep_side) \
+    { (len), 0U, RIGHT,      (cruise), (turn_spd), (float)(keep_side), true, 0.0f, 0.0f }
 #define ROUTE_PIVOT_LEFT(len, cruise, turn_spd, approach) \
     { (len), 0U, LEFT,       (cruise), (turn_spd), 0.0f, false, (approach), 0.0f }
 #define ROUTE_PIVOT_RIGHT(len, cruise, turn_spd, approach) \
@@ -53,6 +58,9 @@ typedef struct {
     { (len), 0U, STRAIGHT,   (cruise), (pass_spd), 0.0f, false, (min_cm), 0.0f }
 #define ROUTE_STOP(len, cruise, stop_spd) \
     { (len), 0U, STOP,       (cruise), (stop_spd), 0.0f, false, 0.0f, 0.0f }
+/* 终点全速冲线：不减速直接冲过终点横线，过门禁并连续丢线 >= loss_cm 后停车完成。 */
+#define ROUTE_STOP_SPRINT(len, cruise) \
+    { (len), 0U, STOP,       (cruise), (float)(cruise), 0.0f, false, 5.0f, 0.0f }
 #define ROUTE_CUSTOM_TURN(len, cruise, turn_spd, deg, arc, approach) \
     { (len), 0U, CUSTOM_TURN, (cruise), (turn_spd), (deg), (arc), (approach), 0.0f }
 #define ROUTE_CUSTOM_TURN_R(len, cruise, turn_spd, deg, arc, approach, radius_cm) \
@@ -259,10 +267,13 @@ Action route_current_action(const RoutePlanner *planner);
 bool route_action_is_fork(Action action);
 /* 返回当前是否处于分叉选边高速巡线模式：-1 靠左、+1 靠右、0 普通巡线。 */
 int route_fork_bias_dir(const RoutePlanner *planner, float distance_cm);
+/* 返回旁侧平行虚线守实线方向：-1 守左(右侧虚线)、+1 守右(左侧虚线)、0 普通巡线。 */
+int route_side_dash_keep_dir(const RoutePlanner *planner);
 /* Effective LEFT/RIGHT above includes CUSTOM_TURN direction; signed target stays unwrapped. */
 bool route_uses_corner_arc(const RoutePlanner *planner);
 bool route_is_ins_straight_push(const RoutePlanner *planner);
 bool route_is_ins_hexagon_arc(const RoutePlanner *planner);
+bool route_is_stop_sprint(const RoutePlanner *planner);
 float route_step_arc_radius_cm(const RouteStep *step);
 float route_step_hexagon_radius_cm(const RouteStep *step);
 float route_arc_radius_cm(const RoutePlanner *planner);
