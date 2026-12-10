@@ -23,7 +23,7 @@ float esc_ramp_update(EscRamp *ramp, bool active, float target_throttle,
                       float slew_per_s, float dt);
 
 /* 将油门 [0.0, 1.0] 映射为电调 PWM 脉宽（us）：
- * idle_us 为零油门/解锁脉宽（AM32 双向 3D 默认 1500 us；单向模式 1000 us），
+ * idle_us 为零油门/解锁脉宽（BLHeli_S 单向默认 1000 us；双向模式 1500 us），
  * max_us 为满油门脉宽（2000 us）。非法/非正油门恒返回 idle_us。 */
 uint16_t esc_throttle_to_pulse_us(float throttle, uint16_t idle_us, uint16_t max_us);
 
@@ -34,7 +34,7 @@ void esc_safe_gpio_init(void);
 bool esc_init(void);
 /* 下发油门 [0.0, 1.0] -> [ESC_IDLE_US, ESC_MAX_US]；非法值或未就绪立即停转。 */
 void esc_set_throttle(float throttle);
-/* 紧急/正常停转：立即写入 ESC_IDLE_US（双向 1500 us / 单向 1000 us）。 */
+/* 紧急/正常停转：立即写入 ESC_IDLE_US（BLHeli_S 单向默认 1000 us / 双向 1500 us）。 */
 void esc_stop(void);
 #endif
 

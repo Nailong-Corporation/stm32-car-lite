@@ -217,8 +217,8 @@
 
 /* ==================== 无刷负压风扇启用开关与动态协同油门 ====================
  * 0：关闭负压风扇动态油门（PB11/TIM2_CH4 仍持续输出 ESC_IDLE_US 零油门脉宽
- *    [AM32 双向默认 1500 us / 单向 1000 us] 让已接电调解锁静音，
- *    强制锁定停转并跳过 START 后 0.25 s 预增压直接起步）；
+ *    [BLHeli_S 单向默认 1000 us / 双向 1500 us] 让已接电调解锁静音，
+ *    强制锁定停转并跳过 START 后 3.0 s 预增压直接起步）；
  * 1：启用无刷负压风扇动态协同控制（可通过 -DESC_ENABLED=1 编译参数覆盖）。
  * 待机/停车/IMU 校准恒为 0；START 后先按 ESC_PRECHARGE_THROTTLE 预建立负压再放车轮起步；
  * 行驶中随直道 / 弯前重刹 / 圆弧过弯动态调节负压，兼顾抓地力与电池压降。 */
@@ -232,7 +232,7 @@
 #define ESC_PRECHARGE_THROTTLE        0.35f
 #endif
 #ifndef ESC_PRECHARGE_TIME_S
-#define ESC_PRECHARGE_TIME_S          0.25f
+#define ESC_PRECHARGE_TIME_S          3.0f
 #endif
 #ifndef ESC_CRUISE_THROTTLE
 #define ESC_CRUISE_THROTTLE           0.35f

@@ -25,51 +25,57 @@ static void test_esc_ramp_and_interlock(void)
     EscRamp ramp;
     esc_ramp_init(&ramp);
 
+    assert(nearf(ESC_PRECHARGE_TIME_S, 3.0f, 1e-4f));
+
     /* 待机与非法输入恒为 0 */
-    assert(esc_ramp_update(&ramp, false, 0.8f, 0.45f, 0.25f, 3.5f, 0.002f) == 0.0f);
+    assert(esc_ramp_update(&ramp, false, 0.8f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, 3.5f, 0.002f) == 0.0f);
     assert(!ramp.active && !ramp.precharge_done);
 
-    /* START 预增压：0.25 s 内按 precharge_throttle(0.45) 爬升，未满时间 precharge_done=false */
+    /* START 预增压：3.0 s 内按 ESC_PRECHARGE_THROTTLE 爬升，未满时间 precharge_done=false */
     float out = 0.0f;
-    for (int i = 0; i < 100; ++i) { /* 200 ms */
-        out = esc_ramp_update(&ramp, true, 0.90f, 0.45f, 0.25f, 3.5f, 0.002f);
+    for (int i = 0; i < 1499; ++i) { /* 2998 ms */
+        out = esc_ramp_update(&ramp, true, 0.90f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, 3.5f, 0.002f);
     }
     assert(ramp.active && !ramp.precharge_done);
-    assert(nearf(out, 0.45f, 0.01f));
+    assert(nearf(out, ESC_PRECHARGE_THROTTLE, 0.01f));
 
-    /* 再跑 60 ms -> 完成预增压并向目标 0.90 爬升 */
-    for (int i = 0; i < 30; ++i) {
-        out = esc_ramp_update(&ramp, true, 0.90f, 0.45f, 0.25f, 3.5f, 0.002f);
+    /* 再跑 4 ms（累计 3.002 s）-> 完成预增压并向目标 0.90 爬升 */
+    for (int i = 0; i < 2; ++i) {
+        out = esc_ramp_update(&ramp, true, 0.90f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, 3.5f, 0.002f);
     }
     assert(ramp.precharge_done);
-    assert(out > 0.45f && out <= 0.90f);
+    assert(out > ESC_PRECHARGE_THROTTLE && out <= 0.90f);
 
     /* 继续推进至 0.90 稳态，再验证直道回落到 0.40 */
     for (int i = 0; i < 100; ++i) {
-        out = esc_ramp_update(&ramp, true, 0.90f, 0.45f, 0.25f, 3.5f, 0.002f);
+        out = esc_ramp_update(&ramp, true, 0.90f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, 3.5f, 0.002f);
     }
     assert(nearf(out, 0.90f, 0.005f));
     for (int i = 0; i < 200; ++i) {
-        out = esc_ramp_update(&ramp, true, 0.40f, 0.45f, 0.25f, 3.5f, 0.002f);
+        out = esc_ramp_update(&ramp, true, 0.40f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, 3.5f, 0.002f);
     }
     assert(nearf(out, 0.40f, 0.005f));
 
     /* 急停/失能立即归零（无慢降延迟） */
-    out = esc_ramp_update(&ramp, false, 0.85f, 0.45f, 0.25f, 3.5f, 0.002f);
+    out = esc_ramp_update(&ramp, false, 0.85f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, 3.5f, 0.002f);
     assert(out == 0.0f && !ramp.active && !ramp.precharge_done);
 
-    /* AM32 双向/3D (1500~2000 us) 与单向 (1000~2000 us) 脉宽映射及越界/NaN 保护 */
+    /* BLHeli_S 单向 (1000~2000 us) 默认映射与可选双向 (1500~2000 us) 兼容映射及越界/NaN 保护 */
+    assert(esc_throttle_to_pulse_us(0.0f, 1000U, 2000U) == 1000U);
+    assert(esc_throttle_to_pulse_us(0.5f, 1000U, 2000U) == 1500U);
+    assert(esc_throttle_to_pulse_us(1.0f, 1000U, 2000U) == 2000U);
+    assert(esc_throttle_to_pulse_us(-0.3f, 1000U, 2000U) == 1000U);
+    assert(esc_throttle_to_pulse_us(NAN, 1000U, 2000U) == 1000U);
+    assert(esc_throttle_to_pulse_us(1.5f, 1000U, 2000U) == 2000U);
+    assert(esc_throttle_to_pulse_us(0.5f, 1000U, 1000U) == 1000U);
     assert(esc_throttle_to_pulse_us(0.0f, 1500U, 2000U) == 1500U);
     assert(esc_throttle_to_pulse_us(0.5f, 1500U, 2000U) == 1750U);
     assert(esc_throttle_to_pulse_us(1.0f, 1500U, 2000U) == 2000U);
     assert(esc_throttle_to_pulse_us(-0.3f, 1500U, 2000U) == 1500U);
     assert(esc_throttle_to_pulse_us(NAN, 1500U, 2000U) == 1500U);
     assert(esc_throttle_to_pulse_us(1.5f, 1500U, 2000U) == 2000U);
-    assert(esc_throttle_to_pulse_us(0.0f, 1000U, 2000U) == 1000U);
-    assert(esc_throttle_to_pulse_us(0.5f, 1000U, 2000U) == 1500U);
-    assert(esc_throttle_to_pulse_us(1.0f, 1000U, 2000U) == 2000U);
     assert(esc_throttle_to_pulse_us(0.5f, 1500U, 1500U) == 1500U);
-    printf("  [PASS] ESC precharge, dynamic throttle ramp, AM32 pulse mapping, and emergency cutoff\n");
+    printf("  [PASS] ESC precharge, dynamic throttle ramp, BLHeli_S pulse mapping, and emergency cutoff\n");
 }
 
 static void test_tilt_guard_vertical_and_inverted(void)

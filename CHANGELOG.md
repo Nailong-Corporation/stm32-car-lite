@@ -6,6 +6,41 @@
 
 ---
 
+## 2026-12-10
+
+### 优化降低 Flash 占用（回收 `2,672 B`，支持决赛路径同时开启 `ESC_ENABLED=1`）
+- **改动**：
+  - [`src/main.c`](src/main.c)：`clock_init()` 改为 CMSIS 寄存器直写（HSI/2 × PLL16 = 64 MHz、AHB=1、APB1=2、APB2=1、`FLASH_ACR_PRFTBE | LATENCY_2`，全等待带 `50000U` 超时保护 + `HAL_InitTick`），移除 `HAL_RCC_OscConfig` / `HAL_RCC_ClockConfig` 体积开销。
+  - [`src/gray_driver.c`](src/gray_driver.c)：`GRAY_BUS_ADC` 模式在 `STM32F1` 下将 `gray_driver_init()` 的 ADC1 时钟分频、单通道规则序列、`13.5` 周期采样与上电校准改为 CMSIS 直写（带 `50000U` 超时保护），移除 `HAL_ADC_Init` / `HAL_ADCEx_Calibration_Start` / `HAL_ADC_ConfigChannel` / `HAL_RCCEx_PeriphCLKConfig` 开销并节省 `s_gray_adc` RAM；主机测试（`#else`）保留 HAL 接口假件兼容。
+  - [`include/fast_math.h`](include/fast_math.h)、[`src/fast_math.c`](src/fast_math.c)：`STM32F1` 下将 `fast_wrap_rad()` 改为非内联函数减少多处内联膨胀，主机分支保留 `static inline`。
+- **验证与实测对比**：
+  - 默认构建 `pio run`（`PRESET_ROUTE_ENABLED=1, ESC_ENABLED=0`）：Flash 由 **`65,260 B (99.6%)`** 降至 **`62,588 B (95.5%)`**（节省 **`2,672 B`**，剩余 `2,948 B`），RAM 由 `7,680 B (37.5%)` 降至 `7,628 B (37.2%)`；`arm-none-eabi-nm` 确认 `SysTick_Handler (0x0800e950)`、`HardFault_Handler (0x0800e962)` 独立于 `Default_Handler (0x0800f060)`。
+  - 决赛路径 + 开负压 `PLATFORMIO_BUILD_FLAGS="-DESC_ENABLED=1" pio run`：由原先溢出 `800 B` 变为 **`[SUCCESS]`**，Flash **`63,384 / 65,536 B (96.7%)`**（剩余 `2,152 B`）、RAM `7,628 B (37.2%)`。
+  - 主机回归：`sh test/run_host_tests.sh` 全绿通过（exit code 0，含 `test_gray_16ch` ADC 假件测试）；`git diff --check` 退出码 `0`。
+  - 实车验证状态：尚未烧录、复位或上电实车验证（建议首次烧录后确认 64 MHz 时钟、ADC 采样及 500 Hz 周期正常）。
+
+### 发车负压预启动时间调整为 `3.0 s`（`ESC_PRECHARGE_TIME_S = 3.0f`）
+- **改动**：
+  - [`include/motion_config.h`](include/motion_config.h)：将 `ESC_PRECHARGE_TIME_S` 由 `0.25f` 改为 `3.0f` 并同步注释；开启 `ESC_ENABLED=1` 后，收到发车信号（无线 `g_control_request` 立即进入；物理按键 `PB10` 先经 `START_DELAY_MS = 5000U` 倒计时）先按 `ESC_PRECHARGE_THROTTLE` 预启动负压 `3.0 s`，待 `precharge_done` 置位后再放行车轮出发。
+  - [`test/test_lite_refactor.c`](test/test_lite_refactor.c)：更新 `test_esc_ramp_and_interlock()` 以验证 `ESC_PRECHARGE_TIME_S == 3.0f` 及 2998 ms 未就绪 / 3002 ms 就绪切换。
+  - [`README.md`](README.md)、[`AGENTS.md`](AGENTS.md)：同步更新预启动时长说明。
+- **验证与边界**：
+  - 主机回归：`sh test/run_lite_tests.sh` 与 `sh test/run_host_tests.sh` 均全绿通过（exit code 0）。
+  - ARM 交叉构建：默认 `pio run`（`ESC_ENABLED=0`）`[SUCCESS]`（RAM `7,680 / 20,480 B (37.5%)`，Flash `65,260 / 65,536 B (99.6%)`）；纯巡线开负压 `PLATFORMIO_BUILD_FLAGS="-DPRESET_ROUTE_ENABLED=0 -DESC_ENABLED=1" pio run` `[SUCCESS]`（RAM `7,608 / 20,480 B (37.1%)`，Flash `39,832 / 65,536 B (60.8%)`）。注：直接对默认决赛路径（`PRESET_ROUTE_ENABLED=1`）叠加 `-DESC_ENABLED=1` 会因既有 Flash 余量仅 276 B 而溢出 `800 bytes`。
+  - 实车验证状态：尚未烧录、复位或接电调/电机验证。
+
+### 电调切换为 8 位 BLHeli_S 架构（固定单向，`ESC_BIDIRECTIONAL=0`）
+- **改动**：
+  - [`include/board_config.h`](include/board_config.h)：将默认 `ESC_BIDIRECTIONAL` 由 `1` 改为 `0`（使 `ESC_IDLE_US` 默认等于 `ESC_MIN_US = 1000U`，`ESC_MAX_US = 2000U`，保留 `-DESC_BIDIRECTIONAL=1` 兼容覆盖），并将硬件型号与接线注释更新为 8 位 BLHeli_S 架构固定单向电调（`PB11` 信号、`GND` 共地、若带 BEC +5 V 红线不接；反风向对调任意两相线或 BLHeliSuite 改向）。
+  - [`include/esc.h`](include/esc.h)、[`src/esc.c`](src/esc.c)、[`include/motion_config.h`](include/motion_config.h)：同步更新解锁/停转零油门脉宽注释为 BLHeli_S 单向默认 `1000 us`（可选双向 `1500 us`）。
+  - [`test/test_lite_refactor.c`](test/test_lite_refactor.c)、[`test/test_motor_hal.c`](test/test_motor_hal.c)：补充单向 `1000~2000 us` 越界/NaN 映射用例并增加默认编译期宏断言（`ESC_BIDIRECTIONAL == 0 && ESC_IDLE_US == 1000U && ESC_MAX_US == 2000U`）。
+  - [`README.md`](README.md)、[`AGENTS.md`](AGENTS.md)：同步更新硬件选型、接线、解锁验证与配置说明。
+- **验证**：
+  - 源码/文档检索：`rg -n -i "am32" include src test README.md AGENTS.md` 无残留命中。
+  - 主机回归：`sh test/run_host_tests.sh` 端到端全绿通过（exit code 0）。
+  - ARM 交叉构建：`pio run`（`genericSTM32F103C8`）`[SUCCESS]`，RAM `7,680 / 20,480 B (37.5%)`、Flash `65,260 / 65,536 B (99.6%)`。
+  - 实车验证状态：尚未烧录、复位或上电驱动电机/风扇验证。
+
 ## 2026-12-09
 
 ### DAP 实车诊断修复第 27 行同侧虚线提前误转（收紧为单区连续 `>=9` 路覆盖最外 2 路实线 L 角）

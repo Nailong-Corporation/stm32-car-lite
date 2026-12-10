@@ -11,6 +11,7 @@ float fast_sqrtf(float x);
 #if defined(STM32F1)
 float fast_inv_sqrtf(float x);
 void fast_sincosf(float x, float *out_s, float *out_c);
+float fast_wrap_rad(float a);
 #else
 static inline float fast_inv_sqrtf(float x)
 {
@@ -22,8 +23,6 @@ static inline void fast_sincosf(float x, float *out_s, float *out_c)
     *out_s = sinf(x);
     *out_c = cosf(x);
 }
-#endif
-
 static inline float fast_wrap_rad(float a)
 {
     if (!isfinite(a)) return 0.0f;
@@ -37,6 +36,7 @@ static inline float fast_wrap_rad(float a)
     }
     return a;
 }
+#endif
 
 #if defined(STM32F1)
 #undef sinf

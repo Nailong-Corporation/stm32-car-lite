@@ -116,7 +116,7 @@ bool esc_init(void)
 
     TIM_OC_InitTypeDef oc = {0};
     oc.OCMode = TIM_OCMODE_PWM1;
-    oc.Pulse = ESC_IDLE_US; /* 上电立即输出零油门脉宽解锁电调（AM32 双向 1500 us / 单向 1000 us） */
+    oc.Pulse = ESC_IDLE_US; /* 上电立即输出零油门脉宽解锁电调（BLHeli_S 单向默认 1000 us / 双向 1500 us） */
     oc.OCPolarity = TIM_OCPOLARITY_HIGH;
     oc.OCFastMode = TIM_OCFAST_DISABLE;
     if (HAL_TIM_PWM_ConfigChannel(&s_esc_timer, &oc, ESC_PWM_CHANNEL) != HAL_OK ||

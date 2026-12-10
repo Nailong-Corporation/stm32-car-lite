@@ -141,12 +141,13 @@
 #define IMU_I2C_SCL_PIN GPIO_PIN_8
 #define IMU_I2C_SDA_PIN GPIO_PIN_9
 
-/* 负压无刷风扇电调（1103 8500KV + AM32 32位 3-6S 带 BEC 无刷电调）：
+/* 负压无刷风扇电调（1103 8500KV + 8 位 BLHeli_S 架构无刷电调，固定单向）：
  * 使用 PB11 (TIM2_CH4) 输出标准 PWM 信号。
- * 接线（三线杜邦信号线）：
- * - 黄线（S 信号）：接 PB11（建议外接 10 kΩ 下拉电阻到 GND，防止复位期间悬空误触发）；
- * - 棕线（GND）：必须接 STM32 GND 共地；
- * - 红线（板载 BEC +5V）：不接（退针并热缩管/胶带绝缘），因 STM32 有独立电源，禁止并联反灌。
+ * 接线（信号线）：
+ * - 信号线（S，白/黄线）：接 PB11（建议外接 10 kΩ 下拉电阻到 GND，防止复位期间悬空误触发）；
+ * - 地线（GND，黑/棕线）：必须接 STM32 GND 共地；
+ * - 若电调带 BEC +5V 红线：不接（退针并热缩管/胶带绝缘），因 STM32 有独立电源，禁止并联反灌。
+ * - 电机方向固定（单向运转）；若抽气方向反向，对调无刷电机任意两相线或使用 BLHeliSuite 改向。
  * 启用开关 ESC_ENABLED 在 include/motion_config.h 中配置（默认 0 关闭动态油门；
  * 无论 0/1，上电均持续输出 ESC_IDLE_US 零油门脉宽防止已接电调无信号报警）。
  * 启用 PB11 须配置 __HAL_AFIO_REMAP_TIM2_PARTIAL_2()（将 TIM2_CH3/CH4 映射到 PB10/PB11；
@@ -155,17 +156,17 @@
 #define ESC_PWM_PORT GPIOB
 #define ESC_PWM_PIN GPIO_PIN_11
 #define ESC_PWM_CHANNEL TIM_CHANNEL_4
-/* AM32 支持 50~400 Hz 标准 PWM；默认 400 Hz（周期 2500 us）获得 8x 动态负压响应，
+/* BLHeli_S 支持 50~400 Hz 标准 PWM；默认 400 Hz（周期 2500 us）获得 8x 动态负压响应，
  * 可用 -DESC_PWM_HZ=50U 回退至 50 Hz。 */
 #ifndef ESC_PWM_HZ
 #define ESC_PWM_HZ 400U
 #endif
-/* AM32 双向/3D 模式开关：
- * 1（默认）：双向/3D 出厂模式，1500 us 中位停转/解锁，油门 [0.0, 1.0] 映射至 [1500, 2000] us 正转；
- * 0：单向模式，1000 us 停转/解锁，油门 [0.0, 1.0] 映射至 [1000, 2000] us。
- * 若电调已通过 AM32 调参工具关闭双向模式，请用 -DESC_BIDIRECTIONAL=0 或改为 0。 */
+/* BLHeli_S 单向/双向模式开关：
+ * 0（默认）：BLHeli_S 单向固定方向模式，1000 us 停转/解锁，油门 [0.0, 1.0] 映射至 [1000, 2000] us 正转；
+ * 1：可选双向/3D 模式，1500 us 中位停转/解锁，油门 [0.0, 1.0] 映射至 [1500, 2000] us。
+ * 若电调已刷写双向模式，请用 -DESC_BIDIRECTIONAL=1 覆盖。 */
 #ifndef ESC_BIDIRECTIONAL
-#define ESC_BIDIRECTIONAL 1
+#define ESC_BIDIRECTIONAL 0
 #endif
 #if ESC_BIDIRECTIONAL != 0 && ESC_BIDIRECTIONAL != 1
 #error "ESC_BIDIRECTIONAL must be 0 or 1"

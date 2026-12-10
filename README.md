@@ -15,7 +15,7 @@ STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + **16 路多路复用数字
 ### A. 上电前机械与接线检查
 - [ ] **整车重心、轮距与探头前伸距**：16 路灰度杆总长 **`12 cm`**（间距 `0.8 cm`，半跨 `6.0 cm`），中心到驱动轮轴（枢轴）中心已配置为 **`17.0 cm`**（`GRAY_FORWARD_OFFSET_CM`），两轮中心间距已配置为 **`12.0 cm`**（`WHEEL_TRACK_CM`）；负压吸盘中心尽量紧贴驱动轮轴中心（或略靠前 1~2 cm），把下压力集中压在两只 `25 mm` 驱动轮上。
 - [ ] **裙边离地间隙**：25 mm 轮胎底盘很低，确认裙边不顶起驱动轮（建议柔性裙边或留 0.5~1 mm 缝隙）。
-- [ ] **供电与防反接**：确认电调独立从电池/大电流降压取电，避免负压满载瞬态压降把 STM32 3.3 V 拉复位；**AM32 3-6S 带 BEC 电调三线信号线只接黄线（信号→`PB11`）和棕线（`GND` 共地），红线（板载 BEC +5 V）必须退针悬空并绝缘不接**（STM32 有独立电源，严禁与板上 5 V 并联反灌）；`PB11` 建议接 `10 kΩ` 下拉电阻。**16 路灰度模块按丝印接 5 V 供电时，`As` 已改接 5 V 耐压 `FT` 引脚 `PA10`（`GPIO_NOPULL` 浮空输入）；严禁接回到不耐 5 V 的 `PA0` 等 `TTa` 引脚**。
+- [ ] **供电与防反接**：确认电调独立从电池/大电流降压取电，避免负压满载瞬态压降把 STM32 3.3 V 拉复位；**8 位 BLHeli_S 无刷电调（固定单向）信号线接 `PB11`、地线接 `GND` 共地，若电调带 BEC +5 V 红线必须退针悬空并绝缘不接**（STM32 有独立电源，严禁与板上 5 V 并联反灌）；`PB11` 建议接 `10 kΩ` 下拉电阻。**16 路灰度模块按丝印接 5 V 供电时，`As` 已改接 5 V 耐压 `FT` 引脚 `PA10`（`GPIO_NOPULL` 浮空输入）；严禁接回到不耐 5 V 的 `PA0` 等 `TTa` 引脚**。
 - [ ] **灰度总线模式核对**：确认 `include/gray_bus_config.h` 中 `GRAY_BUS_MODE` 与实物接线一致：
   - `GRAY_BUS_GPIO (0)`（默认，16 路方式二 5-GPIO）：模块从左到右 **`As -> PA10`**（5 V 耐压 `FT` 数字输入）、**`S0..S3 -> PA1..PA4`**（通道 `0..15` 选择；`PA0/PA5/PB0/PB1` 空闲）
   - `GRAY_BUS_I2C  (1)`（可选，8 路）：`PA4` (SCL) + `PA5` (SDA)（独立软件 I²C，与 MPU6050 `I2C1 PB8/PB9` 物理隔离）
@@ -39,10 +39,10 @@ STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + **16 路多路复用数字
 - [ ] **1 米直线实推复核**：把车在白线上沿直尺直线推进 `100.0 cm`，核对 `g_diagnostics.distance_cm` 误差 `< 1.0 cm`，必要时微调 `LEFT/RIGHT_WHEEL_DIAMETER_CM`（默认 `2.5 cm`）或 `ODOMETRY_DISTANCE_SCALE`。
 - [ ] **实测轮距 `WHEEL_TRACK_CM`**：用游标卡尺量两只 25 mm 轮胎接地中心距（cm），更新 `include/motion_config.h` 中的 `WHEEL_TRACK_CM`（当前默认 `12.0f`）。
 
-### D. 无刷负压风扇 AM32 ESC 解锁与联锁验证（务必注意扇叶安全！）
-- [ ] **三线信号线与 BEC 隔离**：确认 AM32（3-6S 带 BEC）信号线**红线（BEC +5 V）已退针绝缘不接**，仅接**黄线（信号 → `PB11`）**与**棕线（`GND` → STM32 `GND` 共地）**。
-- [ ] **默认关闭与上电中位零油门解锁**：默认 `ESC_ENABLED = 0`（无负压风扇；装机联调后再在 `include/motion_config.h` 中改为 `1`）、`ESC_PWM_HZ = 400U`、`ESC_BIDIRECTIONAL = 1`（AM32 双向/3D 出厂模式）。上电瞬间 `PB11` 输出 **`1500 µs`（中位零油门）**，确认电调发出正常解锁提示音且**风扇不转**（严禁未按 START 误转；若已用 AM32 调参工具关闭双向模式，需将 `ESC_BIDIRECTIONAL` 设为 `0` 切回 `1000 µs` 解锁）。
-- [ ] **5 秒延时启动、预增压软启动与急停联锁**：按 START 进入 `START_DELAY_MS (5000 ms)` 倒计时（倒计时期间电机与风扇均停转，再次按键或触发拿起保护立即取消；可通过 `g_diagnostics.start_delay_active` / `start_delay_remaining_ms` 观察）；满 5 秒后若启用风扇则按 `ESC_PRECHARGE_THROTTLE` 爬升 `0.25 s`（油门 `[0.0, 1.0]` 映射至 `1500~2000 µs` 正转）建立负压再放车轮；按 STOP 或触发拿起保护 `LINE_STOP_TILT` 时风扇**毫秒级归回 `1500 µs` 停转**。首次联调请先不装扇叶或做好防护，核对正转方向为向下抽气。
+### D. 无刷负压风扇 BLHeli_S ESC 解锁与联锁验证（务必注意扇叶安全！）
+- [ ] **信号线与 BEC 隔离**：确认 8 位 BLHeli_S 电调仅接**信号线（→ `PB11`）**与**地线（`GND` → STM32 `GND` 共地）**；若电调自带 BEC +5 V 红线，**必须退针绝缘不接**。电机转向固定（单向运转）；如抽气方向反，直接对调无刷电机任意两相线或用 BLHeliSuite 改向。
+- [ ] **默认关闭与上电零油门解锁**：默认 `ESC_ENABLED = 0`（无负压风扇；装机联调后再在 `include/motion_config.h` 中改为 `1`）、`ESC_PWM_HZ = 400U`、`ESC_BIDIRECTIONAL = 0`（BLHeli_S 单向固定方向模式）。上电瞬间 `PB11` 输出 **`1000 µs`（最低油门/停转解锁）**，确认电调发出正常解锁提示音且**风扇不转**（严禁未按 START 误转；若电调刷写了双向模式，可用 `-DESC_BIDIRECTIONAL=1` 切回 `1500 µs` 解锁）。
+- [ ] **5 秒延时启动、3 秒负压预启动与急停联锁**：按物理 START 键先进入 `START_DELAY_MS (5000 ms)` 倒计时（倒计时期间电机与风扇均停转，再次按键或触发拿起保护立即取消；可通过 `g_diagnostics.start_delay_active` / `start_delay_remaining_ms` 观察），无线/指令发车（`g_control_request`）跳过 5 s 延时；随后若启用风扇（`ESC_ENABLED = 1`）则先以 `ESC_PRECHARGE_THROTTLE` 预启动 **`3.0 s`**（油门 `[0.0, 1.0]` 映射至 `1000~2000 µs` 固定方向正转）建立负压，满 3 秒后再放行车轮出发；按 STOP 或触发拿起保护 `LINE_STOP_TILT` 时风扇**毫秒级归回 `1000 µs` 停转**。首次联调请先不装扇叶或做好防护，核对固定转向为向下抽气。
 - [ ] **振动隔离核对**：风扇开到目标油门静止压地，观察 `g_diagnostics.imu_gyro_raw` 抖动与 `pitch_deg`（应 `< 5°`），若加速度计或角速度环受高频振动污染，给 MPU6050 加薄硅胶减振垫或把 `MPU6050_DLPF_CFG` 从 `2 (98 Hz)` 降到 `3 (42 Hz)` 或 `4 (20 Hz)`。
 
 ### E. 灰度巡线、500 Hz 串级 LADRC/PD、满速前馈与高速圆弧逐级标定
@@ -73,7 +73,7 @@ STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + **16 路多路复用数字
 - **陀螺仪满量程 `±2000 °/s` 软硬件对齐**：MPU6050 硬件配为 `±2000 °/s`（`0x18U`）+ DLPF `98 Hz (0x02U)`，软件合法角速度天花板 `MPU6050_MAX_YAW_RATE_RAD_S = 34.0 rad/s (~1948 °/s)`，消除急弯高角速度伪故障降级；[`platformio.ini`](platformio.ini) 禁用 `-flto` 避免 `SysTick_Handler` 被覆盖。
 - **16 路 5-GPIO 多路复用与尺寸同步（2026-12-02）**：[`include/gray_bus_config.h`](include/gray_bus_config.h)、[`include/board_config.h`](include/board_config.h) 与 [`src/gray_driver.c`](src/gray_driver.c) 将默认 `GRAY_BUS_MODE` 切回 `GRAY_BUS_GPIO (0)` 并升级为 16 路方式二 5-GPIO 采集（`PA10=As [5V 耐压 FT]`, `PA1..PA4=S0..S3`，切道建立 `4 µs`，全帧约 `64 µs`），全链路掩码扩宽至 `uint16_t`；同步更新 [`include/motion_config.h`](include/motion_config.h) 几何尺寸：16 路传感器宽 **`12.0 cm`**（间距 `0.8 cm`、半跨 `6.0 cm`）、前伸距 `GRAY_FORWARD_OFFSET_CM = 17.0 cm`、轮距 `WHEEL_TRACK_CM = 12.0 cm`，并优化 16 路 135° 锐角线索门槛（`GRAY_CORNER_CUE_ASYM_CH = 2.5f`、`PURE_CORNER_CLEAR_CM = 5.0f`）。
 - **2026 决赛正式赛道预设路径与通用过弯增强（2026-12-05）**：默认 `PRESET_ROUTE_ENABLED=1`（`ROUTE_TRACK_SIDE=0` 赛道 A · `ROUTE_GRID_MODE=138` 方案 1，Flash `54236 B / 82.8%`，RAM `7456 B / 36.4%`；`-DPRESET_ROUTE_ENABLED=0` 纯高速巡线为 Flash `35872 B / 54.7%`、RAM `7560 B / 36.9%`）；已彻底清除旧电子元器件特例，支持 `ROUTE_REPEAT_COUNT = 1U` 默认单圈于 `STOP` 停机、`15°–90°` `CUSTOM_TURN` 无岔路 `bend_gate` 过弯（覆盖五边形 `72°` 折角）、未折叠紧凑切点枢轴航向差（支持 `±180°` 发卡折返）、取消 `<= 70 cm` 短段 `60 cm/s` 强制截断、按转角检验滚动圆弧出弯腿长、切点枢轴平滑平方根收敛及 `HEXAGON` 统一使用 `ODOMETRY_HEADING_SCALE`。
-- **无刷负压风扇与灰度多模总线**：[`src/esc.c`](src/esc.c)（`PB11 / TIM2_CH4`，适配 **AM32 32 位带 BEC 电调**，红线 BEC 不接，默认 `400 Hz` PWM、`ESC_BIDIRECTIONAL=1` 中位 `1500 µs` 解锁、`1500~2000 µs` 正转，`ESC_ENABLED` 默认 `0`，置 `1` 启用）START `0.25 s` 预增压、直道/过弯大偏角/制动动态调压；[`include/gray_bus_config.h`](include/gray_bus_config.h) 按 `GRAY_BUS_MODE` 三选一仅编译所选接口。
+- **无刷负压风扇与灰度多模总线**：[`src/esc.c`](src/esc.c)（`PB11 / TIM2_CH4`，适配 **8 位 BLHeli_S 固定单向电调**，信号线接 `PB11`、`GND` 共地，若带 BEC 红线不接，默认 `400 Hz` PWM、`ESC_BIDIRECTIONAL=0` 单向 `1000 µs` 解锁、`1000~2000 µs` 油门映射，`ESC_ENABLED` 默认 `0`，置 `1` 启用）START `3.0 s` 预启动建立负压后再发车、直道/过弯大偏角/制动动态调压；[`include/gray_bus_config.h`](include/gray_bus_config.h) 按 `GRAY_BUS_MODE` 三选一仅编译所选接口。
 - **探头与机械初值**：探头前伸 `GRAY_FORWARD_OFFSET_CM = 17.0 cm`、16 路跨度 `12.0 cm`（半跨 `6.0 cm`）、轮距 `WHEEL_TRACK_CM = 12.0 cm`、局部 INS 滚动圆弧半径 `CORNER_ARC_RADIUS_CM = 11.5 cm`、25 mm 轮 + 1000 线 × 1:10 编码器（`PULSE_DIR` 默认 `10000` 计数/圈）、[`src/mpu6050.c`](src/mpu6050.c) / [`src/tilt_guard.c`](src/tilt_guard.c) 支持任意 3D 竖装轴映射与 3D 重力防拿起保护。
 
 历史版本记录与原始证据见 [`CHANGELOG.md`](CHANGELOG.md) 与 [`docs/evidence/`](docs/evidence/README.md)。当前生效的工程规则见 [`AGENTS.md`](AGENTS.md)。
@@ -116,7 +116,7 @@ git diff --check                                                             # �
 | 系统时钟 | 内部 HSI 8 MHz / 2 × PLL16 = 名义 64 MHz |
 | APB1 / APB2 | 32 MHz / 64 MHz；TIM3 时钟名义 64 MHz |
 | TIM3 PWM | PSC=0、ARR=6399，名义 10 kHz，两路 PWM1 |
-| TIM2 ESC PWM | PB11 (`TIM2_PARTIAL_2`, CH4)，1 µs/tick，默认 **400 Hz**（兼容 50 Hz），AM32 双向默认 `1500~2000 µs`（`ESC_BIDIRECTIONAL=0` 时 `1000~2000 µs`） |
+| TIM2 ESC PWM | PB11 (`TIM2_PARTIAL_2`, CH4)，1 µs/tick，默认 **400 Hz**（兼容 50 Hz），BLHeli_S 固定单向默认 `1000~2000 µs`（`ESC_BIDIRECTIONAL=1` 时 `1500~2000 µs`） |
 | TIM1 / TIM4 编码器 | PSC=0、ARR=65535、默认 Pulse+DIR 模式（`TIM_CLOCKSOURCE_TI1` 硬件上升沿计脉冲 + GPIO 读 `DIR`，零中断），输入滤波 2 |
 | 控制周期 | **2 ms（500 Hz）**，最大允许间隔 6 ms，外环/内环/速度环均使用实际控制间隔 `dt` |
 
@@ -155,7 +155,7 @@ git diff --check                                                             # �
 | MPU6050 VCC / GND | +3V3 / GND | 模块必须兼容 3.3 V；AD0 接 GND = 0x68 |
 | 状态灯 | PC13 | 低电平点亮（`STATUS_LED_ACTIVE_LOW=1`），仅指示灯、不接负载 |
 | SWD | PA13、PA14 | 保留 SWDIO / SWCLK，另接调试器 GND |
-| 负压无刷电调 PWM（AM32 3-6S 带 BEC） | **PB11 / TIM2_CH4**、**GND** | **黄线→PB11**（`TIM2_PARTIAL_2`，400 Hz PWM，双向中位 `1500 µs` 解锁，建议外接 10 kΩ 下拉）、**棕线→GND 共地**、**红线（BEC +5 V）不接**（退针绝缘） |
+| 负压无刷电调 PWM（8 位 BLHeli_S，固定单向） | **PB11 / TIM2_CH4**、**GND** | **信号线→PB11**（`TIM2_PARTIAL_2`，400 Hz PWM，单向 `1000 µs` 解锁 / `1000~2000 µs` 油门，建议外接 10 kΩ 下拉）、**地线→GND 共地**、**若带 BEC +5 V 红线不接**（退针绝缘）；转向固定，反风向对调任意两相线或 BLHeliSuite 改向 |
 
 - `PA9` 已给左编码器、`PA10` 已给 5 V 耐压灰度 `As` 输入，`PA9/PA10` 不再作为 USART1 接线。
 - 引脚极性：[`include/board_config.h`](include/board_config.h) 定义 `MOTOR_LEFT_FORWARD_IN1_HIGH=0`、`MOTOR_RIGHT_FORWARD_IN1_HIGH=1`；

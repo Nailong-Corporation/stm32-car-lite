@@ -45,22 +45,39 @@ void route_stop_callback(size_t step_index, void *context)
 
 static bool clock_init(void)
 {
-    RCC_OscInitTypeDef osc = {0};
-    osc.OscillatorType = RCC_OSCILLATORTYPE_HSI;
-    osc.HSIState = RCC_HSI_ON;
-    osc.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
-    osc.PLL.PLLState = RCC_PLL_ON;
-    osc.PLL.PLLSource = RCC_PLLSOURCE_HSI_DIV2;
-    osc.PLL.PLLMUL = RCC_PLL_MUL16;
-    if (HAL_RCC_OscConfig(&osc) != HAL_OK) return false;
-    RCC_ClkInitTypeDef clocks = {0};
-    clocks.ClockType = RCC_CLOCKTYPE_SYSCLK | RCC_CLOCKTYPE_HCLK | RCC_CLOCKTYPE_PCLK1 | RCC_CLOCKTYPE_PCLK2;
-    clocks.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
-    clocks.AHBCLKDivider = RCC_SYSCLK_DIV1;
-    clocks.APB1CLKDivider = RCC_HCLK_DIV2;
-    clocks.APB2CLKDivider = RCC_HCLK_DIV1;
-    return HAL_RCC_ClockConfig(&clocks, FLASH_LATENCY_2) == HAL_OK &&
-           HAL_RCC_GetSysClockFreq() == BOARD_SYSCLK_HZ;
+    uint32_t spin = 0U;
+    SET_BIT(RCC->CR, RCC_CR_HSION);
+    while ((RCC->CR & RCC_CR_HSIRDY) == 0U) {
+        if (++spin > 50000U) return false;
+    }
+    if ((RCC->CFGR & RCC_CFGR_SWS) == RCC_CFGR_SWS_PLL) {
+        MODIFY_REG(RCC->CFGR, RCC_CFGR_SW, RCC_CFGR_SW_HSI);
+        spin = 0U;
+        while ((RCC->CFGR & RCC_CFGR_SWS) != RCC_CFGR_SWS_HSI) {
+            if (++spin > 50000U) return false;
+        }
+    }
+    CLEAR_BIT(RCC->CR, RCC_CR_PLLON);
+    spin = 0U;
+    while ((RCC->CR & RCC_CR_PLLRDY) != 0U) {
+        if (++spin > 50000U) return false;
+    }
+    MODIFY_REG(FLASH->ACR, FLASH_ACR_LATENCY, FLASH_ACR_PRFTBE | FLASH_ACR_LATENCY_2);
+    MODIFY_REG(RCC->CFGR,
+               RCC_CFGR_HPRE | RCC_CFGR_PPRE1 | RCC_CFGR_PPRE2 | RCC_CFGR_PLLSRC | RCC_CFGR_PLLMULL,
+               RCC_CFGR_HPRE_DIV1 | RCC_CFGR_PPRE1_DIV2 | RCC_CFGR_PPRE2_DIV1 | RCC_CFGR_PLLMULL16);
+    SET_BIT(RCC->CR, RCC_CR_PLLON);
+    spin = 0U;
+    while ((RCC->CR & RCC_CR_PLLRDY) == 0U) {
+        if (++spin > 50000U) return false;
+    }
+    MODIFY_REG(RCC->CFGR, RCC_CFGR_SW, RCC_CFGR_SW_PLL);
+    spin = 0U;
+    while ((RCC->CFGR & RCC_CFGR_SWS) != RCC_CFGR_SWS_PLL) {
+        if (++spin > 50000U) return false;
+    }
+    SystemCoreClock = BOARD_SYSCLK_HZ;
+    return HAL_InitTick(TICK_INT_PRIORITY) == HAL_OK;
 }
 
 static void button_gpio_init(void)

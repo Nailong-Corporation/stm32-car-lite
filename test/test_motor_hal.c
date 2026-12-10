@@ -119,6 +119,7 @@ int main(void)
            (MOTOR_LEFT_IN1|MOTOR_LEFT_IN2|MOTOR_RIGHT_IN1|MOTOR_RIGHT_IN2));
     assert(fake_tim3.compare[0]==0 && fake_tim3.compare[1]==0);
     motor_stop();assert(!(fake_gpio_b.output & MOTOR_STBY_PIN));
+    assert(ESC_BIDIRECTIONAL == 0 && ESC_IDLE_US == 1000U && ESC_MAX_US == 2000U);
     puts("PASS: simulated HAL motor startup, 5 init failure paths, directions, PWM and independent stop");
     return 0;
 }

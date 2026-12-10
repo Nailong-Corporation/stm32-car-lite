@@ -425,7 +425,9 @@ bool gray_driver_healthy(void)
 
 #elif GRAY_BUS_MODE == GRAY_BUS_ADC
 
+#if !defined(STM32F1)
 static ADC_HandleTypeDef s_gray_adc;
+#endif
 static bool s_gray_adc_ready = false;
 static bool s_gray_adc_ok = false;
 static uint16_t s_adc_raw[16];
@@ -438,6 +440,9 @@ bool gray_driver_init(void)
     __HAL_RCC_ADC1_CLK_ENABLE();
 
     /* APB2 = 64 MHz，STM32F103 ADC 时钟上限 14 MHz，选 DIV6 = 10.67 MHz。 */
+#if defined(STM32F1)
+    MODIFY_REG(RCC->CFGR, RCC_CFGR_ADCPRE, RCC_CFGR_ADCPRE_DIV6);
+#else
     RCC_PeriphCLKInitTypeDef periph_clk = {0};
     periph_clk.PeriphClockSelection = RCC_PERIPHCLK_ADC;
     periph_clk.AdcClockSelection = RCC_ADCPCLK2_DIV6;
@@ -445,6 +450,7 @@ bool gray_driver_init(void)
         s_gray_adc_ready = false;
         return false;
     }
+#endif
 
     /* 预装选择线 S0~S3 为低电平后再切推挽输出，默认选中通道 0。 */
     HAL_GPIO_WritePin(GRAY_MUX_SEL_PORT, GRAY_MUX_SEL_PINS, GPIO_PIN_RESET);
@@ -462,6 +468,42 @@ bool gray_driver_init(void)
     ain.Pull = GPIO_NOPULL;
     HAL_GPIO_Init(GRAY_MUX_ADC_PORT, &ain);
 
+#if defined(STM32F1)
+    ADC_TypeDef *adc = GRAY_MUX_ADC_INSTANCE;
+    uint32_t ch = (uint32_t)(GRAY_MUX_ADC_CHANNEL & 0x1FU);
+    adc->CR1 = 0U;
+    /* 预使能 ADC1 并开启软件外部触发，运行期单通道只需直接写 SWSTART，避免每通道 HAL 开销。 */
+    adc->CR2 = ADC_CR2_EXTSEL | ADC_CR2_EXTTRIG;
+    adc->SQR1 = 0U;
+    adc->SQR2 = 0U;
+    adc->SQR3 = ch;
+    if (ch < 10U) {
+        uint32_t shift = ch * 3U;
+        MODIFY_REG(adc->SMPR2, 0x7UL << shift, 0x2UL << shift);
+    } else {
+        uint32_t shift = (ch - 10U) * 3U;
+        MODIFY_REG(adc->SMPR1, 0x7UL << shift, 0x2UL << shift);
+    }
+    adc->CR2 |= ADC_CR2_ADON;
+    for (volatile uint32_t delay = 0U; delay < 128U; ++delay) {
+    }
+    adc->CR2 |= ADC_CR2_RSTCAL;
+    uint32_t spin = 0U;
+    while ((adc->CR2 & ADC_CR2_RSTCAL) != 0U) {
+        if (++spin > 50000U) {
+            s_gray_adc_ready = false;
+            return false;
+        }
+    }
+    adc->CR2 |= ADC_CR2_CAL;
+    spin = 0U;
+    while ((adc->CR2 & ADC_CR2_CAL) != 0U) {
+        if (++spin > 50000U) {
+            s_gray_adc_ready = false;
+            return false;
+        }
+    }
+#else
     s_gray_adc.Instance = GRAY_MUX_ADC_INSTANCE;
     s_gray_adc.Init.ScanConvMode = ADC_SCAN_DISABLE;
     s_gray_adc.Init.ContinuousConvMode = DISABLE;
@@ -489,6 +531,7 @@ bool gray_driver_init(void)
 #if defined(ADC_CR2_ADON) && defined(ADC_CR2_EXTTRIG)
     /* 预使能 ADC1 并开启软件外部触发，运行期单通道只需直接写 SWSTART，避免每通道 HAL 开销。 */
     GRAY_MUX_ADC_INSTANCE->CR2 |= (ADC_CR2_ADON | ADC_CR2_EXTTRIG);
+#endif
 #endif
 
     for (uint8_t i = 0U; i < 16U; ++i) s_adc_raw[i] = 0U;
