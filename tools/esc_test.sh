@@ -1,5 +1,5 @@
 #!/bin/sh
-# 负压无刷风扇 (PB11 / TIM2_CH4) 在线测试脚本：
+# 负压无刷风扇 (PA15 / TIM2_CH1) 在线测试脚本：
 #   - 软启动至指定脉宽并持续保持，车轮全程停转；
 #   - 按 Ctrl+C 立即将油门归零 (1000 us) 并恢复 MCU 运行。
 #
@@ -16,6 +16,10 @@ case "$RAW_ARG" in
         case "$PCT" in
             ''|*[!0-9]*) echo "错误：无效百分比 '$RAW_ARG'（示例：10% 或 1150）" >&2; exit 2 ;;
         esac
+        # 去掉前导 0，避免 POSIX sh 将 08/09 当作非法八进制
+        while [ "${#PCT}" -gt 1 ] && [ "${PCT#0}" != "$PCT" ]; do
+            PCT="${PCT#0}"
+        done
         if [ "$PCT" -gt 80 ]; then
             echo "错误：为安全起见，测试油门上限为 80%（1800 us）" >&2
             exit 2
@@ -26,6 +30,9 @@ case "$RAW_ARG" in
         case "$RAW_ARG" in
             ''|*[!0-9]*) echo "错误：无效脉宽 '$RAW_ARG'（示例：1150 或 15%）" >&2; exit 2 ;;
         esac
+        while [ "${#RAW_ARG}" -gt 1 ] && [ "${RAW_ARG#0}" != "$RAW_ARG" ]; do
+            RAW_ARG="${RAW_ARG#0}"
+        done
         TARGET_US="$RAW_ARG"
         ;;
 esac
@@ -41,57 +48,156 @@ if [ ! -x "$OPENOCD" ]; then
     exit 1
 fi
 
+TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/esc_test.XXXXXX")
+RUN_FLAG="$TMP_DIR/running"
+STOP_FLAG="$TMP_DIR/stop"
 PID=""
 CLEANED=0
+INTERRUPTED=0
+OPENOCD_RC=0
+
+wait_for_openocd_exit() {
+    local_i=0
+    while [ "$local_i" -lt 20 ]; do
+        if ! kill -0 "$PID" 2>/dev/null; then
+            return 0
+        fi
+        sleep 0.1
+        local_i=$((local_i + 1))
+    done
+    return 1
+}
+
+fallback_stop_esc() {
+    "$OPENOCD" -f interface/cmsis-dap.cfg -c "transport select swd" -f target/stm32f1x.cfg \
+        -c 'if {[catch {gdb port disabled}]} { catch {gdb_port disabled} }' \
+        -c 'if {[catch {telnet port disabled}]} { catch {telnet_port disabled} }' \
+        -c 'if {[catch {tcl port disabled}]} { catch {tcl_port disabled} }' \
+        -c 'init; halt; mww 0x40000034 1000; mww 0x40003000 0xAAAA; resume; shutdown' \
+        >/dev/null 2>&1 || true
+}
 
 cleanup() {
     if [ "$CLEANED" -eq 1 ]; then
         return
     fi
     CLEANED=1
-    printf '\n正在停止负压风扇并恢复 1000 us 零油门...\n'
+    : > "$STOP_FLAG"
     if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
-        kill "$PID" 2>/dev/null || true
-        wait "$PID" 2>/dev/null || true
+        if [ -f "$RUN_FLAG" ] || [ "$INTERRUPTED" -eq 1 ]; then
+            printf '\n正在停止负压风扇并恢复 1000 us 零油门...\n'
+        fi
+        if ! wait_for_openocd_exit; then
+            kill -KILL "$PID" 2>/dev/null || true
+            wait "$PID" 2>/dev/null || true
+            if [ -f "$RUN_FLAG" ]; then
+                fallback_stop_esc
+            fi
+        else
+            wait "$PID" 2>/dev/null || OPENOCD_RC=$?
+            if [ -f "$RUN_FLAG" ] && [ "$OPENOCD_RC" -ne 0 ]; then
+                fallback_stop_esc
+            fi
+        fi
+        if [ -f "$RUN_FLAG" ]; then
+            printf '已停止（CCR1=1000 us）。\n'
+        fi
+    elif [ -f "$RUN_FLAG" ]; then
+        if [ "$INTERRUPTED" -eq 1 ] || [ "$OPENOCD_RC" -ne 0 ]; then
+            printf '\n正在停止负压风扇并恢复 1000 us 零油门...\n'
+            fallback_stop_esc
+            printf '已停止（CCR1=1000 us）。\n'
+        fi
     fi
-    "$OPENOCD" -f interface/cmsis-dap.cfg -c "transport select swd" -f target/stm32f1x.cfg \
-        -c 'init; halt; mww 0x40000040 1000; mww 0x40003000 0xAAAA; resume; shutdown' \
-        >/dev/null 2>&1 || true
-    printf '已停止（CCR4=1000 us）。\n'
+    rm -rf "$TMP_DIR"
 }
 
-trap 'cleanup; exit 0' INT TERM
+trap 'INTERRUPTED=1; cleanup; exit 0' INT TERM
 
 PCT_SHOW=$(( (TARGET_US - 1000) / 10 ))
-printf '启动负压测试：目标 PB11(TIM2_CH4) = %u us (%u%% 油门)，车轮保持停转。\n' "$TARGET_US" "$PCT_SHOW"
+printf '启动负压测试：目标 PA15(TIM2_CH1) = %u us (%u%% 油门)，车轮保持停转。\n' "$TARGET_US" "$PCT_SHOW"
 printf '按 Ctrl+C 立即停止。\n'
 
-"$OPENOCD" -f interface/cmsis-dap.cfg -c "transport select swd" -f target/stm32f1x.cfg -c "
+ESC_TEST_TARGET_US="$TARGET_US" \
+ESC_TEST_PCT_SHOW="$PCT_SHOW" \
+ESC_TEST_RUN_FLAG="$RUN_FLAG" \
+ESC_TEST_STOP_FLAG="$STOP_FLAG" \
+"$OPENOCD" -f interface/cmsis-dap.cfg -c "transport select swd" -f target/stm32f1x.cfg -c '
+if {[catch {gdb port disabled}]} { catch {gdb_port disabled} }
+if {[catch {telnet port disabled}]} { catch {telnet_port disabled} }
+if {[catch {tcl port disabled}]} { catch {tcl_port disabled} }
+
+set target $env(ESC_TEST_TARGET_US)
+set pct $env(ESC_TEST_PCT_SHOW)
+set run_flag $env(ESC_TEST_RUN_FLAG)
+set stop_flag $env(ESC_TEST_STOP_FLAG)
+
 init
 halt
-set cr1 [mrw 0x40000000]
-set arr [mrw 0x4000002C]
-if {(\$cr1 & 1) != 1 || \$arr != 19999} {
-    echo [format {ABORT: TIM2 未就绪 (CR1=0x%08x ARR=%u)，请确认已烧录 ESC_ENABLED=1 固件} \$cr1 \$arr]
+if {[file exists $stop_flag]} {
     resume
     shutdown
-    exit 1
 }
+
+set cr1 [mrw 0x40000000]
+set ccmr1 [mrw 0x40000018]
+set ccer [mrw 0x40000020]
+set psc [mrw 0x40000028]
+set arr [mrw 0x4000002C]
+set init_ccr [mrw 0x40000034]
+set mapr [mrw 0x40010004]
+set pb_odr [mrw 0x40010C0C]
+
+if {($cr1 & 1) != 1 || $psc != 63 || ($ccer & 0x0003) != 0x0001 || ($ccmr1 & 0x0073) != 0x0060 || ($mapr & 0x300) != 0x100 || $arr < 2100 || $arr > 20000 || $arr <= $target} {
+    echo [format {ABORT: TIM2_CH1(PA15) 未就绪 (CR1=0x%08x PSC=%u ARR=%u CCER=0x%08x CCMR1=0x%08x MAPR=0x%08x)，请确认已烧录包含 esc_init() 的固件} $cr1 $psc $arr $ccer $ccmr1 $mapr]
+    resume
+    shutdown error
+}
+if {($pb_odr & 0x0020) != 0} {
+    echo [format {ABORT: MOTOR_STBY(PB5) 为高电平 (GPIOB_ODR=0x%08x)，车轮驱动未停机，拒绝执行风扇测试} $pb_odr]
+    resume
+    shutdown error
+}
+if {$init_ccr == 1500} {
+    echo {ABORT: 检测到 CCR1=1500 us（双向电调中位解锁），本测试脚本仅适用于单向 BLHeli_S 1000 us 解锁固件}
+    resume
+    shutdown error
+}
+
+close [open $run_flag w]
+set pwm_hz [expr {1000000 / ($arr + 1)}]
+echo [format {TIM2 就绪 (PWM=%u Hz, ARR=%u, 初始 CCR1=%u us)，开始软启动...} $pwm_hz $arr $init_ccr]
+
 set cur 1000
-set target $TARGET_US
-while {\$cur < \$target} {
-    set cur [expr {\$cur + 40}]
-    if {\$cur > \$target} { set cur \$target }
-    mww 0x40000040 \$cur
+if {$init_ccr > 1000 && $init_ccr < $target} {
+    set cur $init_ccr
+}
+while {$cur < $target && ![file exists $stop_flag]} {
+    set cur [expr {$cur + 40}]
+    if {$cur > $target} { set cur $target }
+    mww 0x40000034 $cur
     mww 0x40003000 0xAAAA
     after 150
 }
-echo [format {ESC RUNNING: CCR4=%u us (%u%%) — 按 Ctrl+C 停止} \$target $PCT_SHOW]
-while {1} {
+if {![file exists $stop_flag]} {
+    mww 0x40000034 $target
     mww 0x40003000 0xAAAA
-    after 200
+    echo [format {ESC RUNNING: CCR1=%u us (%u%% @ %u Hz) — 按 Ctrl+C 停止} $target $pct $pwm_hz]
+    while {![file exists $stop_flag]} {
+        mww 0x40003000 0xAAAA
+        after 100
+    }
 }
-" &
+
+mww 0x40000034 1000
+mww 0x40003000 0xAAAA
+resume
+shutdown
+' &
 PID=$!
-wait "$PID" || true
+wait "$PID" || OPENOCD_RC=$?
 cleanup
+if [ "${OPENOCD_RC}" -ne 0 ]; then
+    echo "错误：电调在线测试未启动或异常退出（exit=${OPENOCD_RC}）。若探针被占用，请先运行 sh tools/free_dap.sh。" >&2
+    exit "${OPENOCD_RC}"
+fi

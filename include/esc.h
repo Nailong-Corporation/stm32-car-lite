@@ -28,9 +28,9 @@ float esc_ramp_update(EscRamp *ramp, bool active, float target_throttle,
 uint16_t esc_throttle_to_pulse_us(float throttle, uint16_t idle_us, uint16_t max_us);
 
 #ifndef HOST_UNIT_TEST
-/* 上电早期将 PB11 预装低电平，防止电调误触发。 */
+/* 上电早期释放 PA15 (JTDI，保留 SWD PA13/PA14) 并预装低电平，防止电调误触发。 */
 void esc_safe_gpio_init(void);
-/* 初始化 TIM2_CH4 (PB11) 1 us 分辨率 PWM（默认 400 Hz）并立即发送 ESC_IDLE_US 解锁脉宽。 */
+/* 初始化 TIM2_CH1 (PA15, TIM2_PARTIAL_1) 1 us 分辨率 PWM（默认 400 Hz）并立即发送 ESC_IDLE_US 解锁脉宽。 */
 bool esc_init(void);
 /* 下发油门 [0.0, 1.0] -> [ESC_IDLE_US, ESC_MAX_US]；非法值或未就绪立即停转。 */
 void esc_set_throttle(float throttle);

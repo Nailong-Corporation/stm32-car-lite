@@ -142,20 +142,20 @@
 #define IMU_I2C_SDA_PIN GPIO_PIN_9
 
 /* 负压无刷风扇电调（1103 8500KV + 8 位 BLHeli_S 架构无刷电调，固定单向）：
- * 使用 PB11 (TIM2_CH4) 输出标准 PWM 信号。
+ * 使用 PA15 (TIM2_CH1) 输出标准 PWM 信号（对应 A15 载板 J18 "PWM G" 焊盘与 R5 10 kΩ 下拉，亦引出至 J11.9）。
  * 接线（信号线）：
- * - 信号线（S，白/黄线）：接 PB11（建议外接 10 kΩ 下拉电阻到 GND，防止复位期间悬空误触发）；
+ * - 信号线（S，白/黄线）：接 PA15（因 PA15 复位默认呈 JTDI 内部弱上拉，必须保留 10 kΩ 下拉电阻到 GND [A15 载板 R5 已内置]，防止复位期间悬空误触发）；
  * - 地线（GND，黑/棕线）：必须接 STM32 GND 共地；
  * - 若电调带 BEC +5V 红线：不接（退针并热缩管/胶带绝缘），因 STM32 有独立电源，禁止并联反灌。
  * - 电机方向固定（单向运转）；若抽气方向反向，对调无刷电机任意两相线或使用 BLHeliSuite 改向。
  * 启用开关 ESC_ENABLED 在 include/motion_config.h 中配置（默认 0 关闭动态油门；
  * 无论 0/1，上电均持续输出 ESC_IDLE_US 零油门脉宽防止已接电调无信号报警）。
- * 启用 PB11 须配置 __HAL_AFIO_REMAP_TIM2_PARTIAL_2()（将 TIM2_CH3/CH4 映射到 PB10/PB11；
- * 仅启用 CH4 复用输出，PB10 仍为普通 GPIO_MODE_INPUT 按键输入，不冲突且无需动 JTAG/SWD）。 */
+ * 启用 PA15 须先配置 __HAL_AFIO_REMAP_TIM2_PARTIAL_1()（将 TIM2_CH1 映射到 PA15，不触碰 PB10 按键与 PB11），
+ * 再配置 __HAL_AFIO_REMAP_SWJ_NOJTAG()（释放 PA15/JTDI 为普通 I/O 且保留 SWD PA13/PA14）。 */
 #define ESC_PWM_TIMER TIM2
-#define ESC_PWM_PORT GPIOB
-#define ESC_PWM_PIN GPIO_PIN_11
-#define ESC_PWM_CHANNEL TIM_CHANNEL_4
+#define ESC_PWM_PORT GPIOA
+#define ESC_PWM_PIN GPIO_PIN_15
+#define ESC_PWM_CHANNEL TIM_CHANNEL_1
 /* BLHeli_S 支持 50~400 Hz 标准 PWM；默认 400 Hz（周期 2500 us）获得 8x 动态负压响应，
  * 可用 -DESC_PWM_HZ=50U 回退至 50 Hz。 */
 #ifndef ESC_PWM_HZ

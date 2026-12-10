@@ -31,6 +31,17 @@
 #error "FLOOR_SEAM_FILTER_ENABLED must be 0 or 1"
 #endif
 
+/* 黑匣子运行日志开关：修改后须重新编译，可通过 -DBLACKBOX_LOG_ENABLED=0/1 覆盖。
+ * 1：启用黑匣子数据记录（navigation_trace 64 帧控制周期环缓冲、turn_trace 32 帧转弯环缓冲、
+ *    turn_exit[2] 离口诊断与 stop_snapshot 停车快照），供停稳后通过 SWD/DAP 事后分析；
+ * 0：关闭黑匣子数据记录，运行时不再写入/拷贝上述黑匣子缓冲并释放对应 RAM 与 Flash。 */
+#ifndef BLACKBOX_LOG_ENABLED
+#define BLACKBOX_LOG_ENABLED        1
+#endif
+#if BLACKBOX_LOG_ENABLED != 0 && BLACKBOX_LOG_ENABLED != 1
+#error "BLACKBOX_LOG_ENABLED must be 0 or 1"
+#endif
+
 /* 控制时基：500 Hz (2 ms) 控制周期（64 MHz 无 FPU 下实测 LINE_TRACKING 约 1.2~1.5 ms，
  * 1 ms 周期会触发 timing_guard 超时锁存 LINE_STOP_FAULT；2 ms 与 500 Hz 陀螺角速度内环配合，
  * 直连 MPU6050 1 kHz 零滞后输出并留足计算余量）。

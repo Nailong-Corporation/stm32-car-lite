@@ -1,4 +1,5 @@
 #include "esc.h"
+#include "fast_math.h"
 #include <math.h>
 #include <string.h>
 
@@ -70,7 +71,10 @@ static bool s_esc_ready = false;
 
 void esc_safe_gpio_init(void)
 {
-    __HAL_RCC_GPIOB_CLK_ENABLE();
+    __HAL_RCC_AFIO_CLK_ENABLE();
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    /* 释放 PA15 (JTDI) 为普通 I/O，保留 SWD (PA13/PA14)；先写低电平再切推挽输出防止毛刺。 */
+    __HAL_AFIO_REMAP_SWJ_NOJTAG();
     HAL_GPIO_WritePin(ESC_PWM_PORT, ESC_PWM_PIN, GPIO_PIN_RESET);
     GPIO_InitTypeDef pin = {0};
     pin.Pin = ESC_PWM_PIN;
@@ -92,16 +96,12 @@ bool esc_init(void)
 {
     s_esc_ready = false;
     __HAL_RCC_AFIO_CLK_ENABLE();
-    __HAL_RCC_GPIOB_CLK_ENABLE();
+    __HAL_RCC_GPIOA_CLK_ENABLE();
     __HAL_RCC_TIM2_CLK_ENABLE();
-    /* TIM2 部分重映射 2：将 CH3/CH4 映射到 PB10/PB11；仅启用 CH4(PB11) 复用，PB10 仍保持普通输入按键。 */
-    __HAL_AFIO_REMAP_TIM2_PARTIAL_2();
-
-    GPIO_InitTypeDef pin = {0};
-    pin.Pin = ESC_PWM_PIN;
-    pin.Mode = GPIO_MODE_AF_PP;
-    pin.Speed = GPIO_SPEED_FREQ_HIGH;
-    HAL_GPIO_Init(ESC_PWM_PORT, &pin);
+    /* TIM2 部分重映射 1：将 CH1 映射到 PA15（不触碰 PB10 按键与 PB11）；
+     * 先配 TIM2 重映射、后执行 SWJ_NOJTAG，确保保留 I2C1/TIM2 重映射的同时精确写入 JTAGDISABLE 且保留 SWD。 */
+    __HAL_AFIO_REMAP_TIM2_PARTIAL_1();
+    __HAL_AFIO_REMAP_SWJ_NOJTAG();
 
     uint32_t period_us = 1000000U / ESC_PWM_HZ;
     if (period_us <= ESC_MAX_US + 100U) return false;
@@ -123,6 +123,14 @@ bool esc_init(void)
         HAL_TIM_PWM_Start(&s_esc_timer, ESC_PWM_CHANNEL) != HAL_OK) {
         return false;
     }
+
+    /* 在 TIM2_CH1 已输出稳定 ESC_IDLE_US 后再将 PA15 从低电平输出切到复用推挽，避免切换瞬间毛刺。 */
+    GPIO_InitTypeDef pin = {0};
+    pin.Pin = ESC_PWM_PIN;
+    pin.Mode = GPIO_MODE_AF_PP;
+    pin.Speed = GPIO_SPEED_FREQ_HIGH;
+    HAL_GPIO_Init(ESC_PWM_PORT, &pin);
+
     s_esc_ready = true;
     esc_stop();
     return true;

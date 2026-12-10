@@ -1,6 +1,7 @@
 #include "motor.h"
 #include "board_config.h"
 #include "control_config.h"
+#include "fast_math.h"
 #include "motion_config.h"
 #include <math.h>
 

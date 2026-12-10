@@ -38,13 +38,17 @@ typedef struct {
     uint8_t route_candidate_samples;
     float route_turn_rad;
     uint32_t route_index, route_stop_events, route_stopped_step;
+#if BLACKBOX_LOG_ENABLED
     LineStopSnapshot stop_snapshot; /* 当前停车快照；接受 START/自动恢复时清空。 */
     LineStopSnapshot auto_resume_snapshot; /* 最近一次自动恢复前的快照。 */
+#endif
     uint32_t auto_resume_count, auto_resume_last_ms;
     uint16_t route_junctions_seen;
     bool route_final_segment_active;
     float route_final_segment_progress_cm;
+#if BLACKBOX_LOG_ENABLED
     TurnExitDiagnostics turn_exit[2];
+#endif
     float imu_yaw_rate_rad_s;
     float outer_omega_ref_rad_s;
     float ladrc_z1_rad_s;
@@ -94,6 +98,7 @@ typedef struct {
     bool start_delay_active;
     uint32_t start_delay_remaining_ms;
     bool start_line_seeking;
+    bool blackbox_log_enabled;
     uint16_t phase_gray_us, phase_imu_us, phase_follow_us, phase_tail_us;
     uint16_t phase_gray_peak_us, phase_imu_peak_us, phase_follow_peak_us, phase_tail_peak_us;
 } ControlDiagnostics;

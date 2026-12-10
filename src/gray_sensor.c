@@ -1,4 +1,5 @@
 #include "gray_sensor.h"
+#include "fast_math.h"
 #include <math.h>
 #include <string.h>
 

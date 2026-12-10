@@ -15,7 +15,7 @@ STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + **16 路多路复用数字
 ### A. 上电前机械与接线检查
 - [ ] **整车重心、轮距与探头前伸距**：16 路灰度杆总长 **`12 cm`**（间距 `0.8 cm`，半跨 `6.0 cm`），中心到驱动轮轴（枢轴）中心已配置为 **`17.0 cm`**（`GRAY_FORWARD_OFFSET_CM`），两轮中心间距已配置为 **`12.0 cm`**（`WHEEL_TRACK_CM`）；负压吸盘中心尽量紧贴驱动轮轴中心（或略靠前 1~2 cm），把下压力集中压在两只 `25 mm` 驱动轮上。
 - [ ] **裙边离地间隙**：25 mm 轮胎底盘很低，确认裙边不顶起驱动轮（建议柔性裙边或留 0.5~1 mm 缝隙）。
-- [ ] **供电与防反接**：确认电调独立从电池/大电流降压取电，避免负压满载瞬态压降把 STM32 3.3 V 拉复位；**8 位 BLHeli_S 无刷电调（固定单向）信号线接 `PB11`、地线接 `GND` 共地，若电调带 BEC +5 V 红线必须退针悬空并绝缘不接**（STM32 有独立电源，严禁与板上 5 V 并联反灌）；`PB11` 建议接 `10 kΩ` 下拉电阻。**16 路灰度模块按丝印接 5 V 供电时，`As` 已改接 5 V 耐压 `FT` 引脚 `PA10`（`GPIO_NOPULL` 浮空输入）；严禁接回到不耐 5 V 的 `PA0` 等 `TTa` 引脚**。
+- [ ] **供电与防反接**：确认电调独立从电池/大电流降压取电，避免负压满载瞬态压降把 STM32 3.3 V 拉复位；**8 位 BLHeli_S 无刷电调（固定单向）信号线接 `PA15`（A15 载板 `J18` `PWM G`，亦引出至 `J11.9`）、地线接 `GND` 共地，若电调带 BEC +5 V 红线必须退针悬空并绝缘不接**（STM32 有独立电源，严禁与板上 5 V 并联反灌）；`PA15` 复位默认呈 JTDI 内部弱上拉，**必须接 `10 kΩ` 下拉电阻到 `GND`（A15 载板 `R5` 已内置）**。**16 路灰度模块按丝印接 5 V 供电时，`As` 已改接 5 V 耐压 `FT` 引脚 `PA10`（`GPIO_NOPULL` 浮空输入）；严禁接回到不耐 5 V 的 `PA0` 等 `TTa` 引脚**。
 - [ ] **灰度总线模式核对**：确认 `include/gray_bus_config.h` 中 `GRAY_BUS_MODE` 与实物接线一致：
   - `GRAY_BUS_GPIO (0)`（默认，16 路方式二 5-GPIO）：模块从左到右 **`As -> PA10`**（5 V 耐压 `FT` 数字输入）、**`S0..S3 -> PA1..PA4`**（通道 `0..15` 选择；`PA0/PA5/PB0/PB1` 空闲）
   - `GRAY_BUS_I2C  (1)`（可选，8 路）：`PA4` (SCL) + `PA5` (SDA)（独立软件 I²C，与 MPU6050 `I2C1 PB8/PB9` 物理隔离）
@@ -40,8 +40,9 @@ STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + **16 路多路复用数字
 - [ ] **实测轮距 `WHEEL_TRACK_CM`**：用游标卡尺量两只 25 mm 轮胎接地中心距（cm），更新 `include/motion_config.h` 中的 `WHEEL_TRACK_CM`（当前默认 `12.0f`）。
 
 ### D. 无刷负压风扇 BLHeli_S ESC 解锁与联锁验证（务必注意扇叶安全！）
-- [ ] **信号线与 BEC 隔离**：确认 8 位 BLHeli_S 电调仅接**信号线（→ `PB11`）**与**地线（`GND` → STM32 `GND` 共地）**；若电调自带 BEC +5 V 红线，**必须退针绝缘不接**。电机转向固定（单向运转）；如抽气方向反，直接对调无刷电机任意两相线或用 BLHeliSuite 改向。
-- [ ] **默认关闭与上电零油门解锁**：默认 `ESC_ENABLED = 0`（无负压风扇；装机联调后再在 `include/motion_config.h` 中改为 `1`）、`ESC_PWM_HZ = 400U`、`ESC_BIDIRECTIONAL = 0`（BLHeli_S 单向固定方向模式）。上电瞬间 `PB11` 输出 **`1000 µs`（最低油门/停转解锁）**，确认电调发出正常解锁提示音且**风扇不转**（严禁未按 START 误转；若电调刷写了双向模式，可用 `-DESC_BIDIRECTIONAL=1` 切回 `1500 µs` 解锁）。
+- [ ] **信号线与 BEC 隔离**：确认 8 位 BLHeli_S 电调仅接**信号线（→ `PA15` / A15 载板 `J18` `PWM G`）**与**地线（`GND` → STM32 `GND` 共地）**；若电调自带 BEC +5 V 红线，**必须退针绝缘不接**。电机转向固定（单向运转）；如抽气方向反，直接对调无刷电机任意两相线或用 BLHeliSuite 改向。
+- [ ] **上电零油门解锁**：`include/motion_config.h` 默认 `ESC_ENABLED = 1`（纯验证或暂不启扇可改 `0` 或 `-DESC_ENABLED=0`）、`ESC_PWM_HZ = 400U`、`ESC_BIDIRECTIONAL = 0`（BLHeli_S 单向固定方向模式）。上电瞬间 `PA15` 先在 `esc_safe_gpio_init()` 释放 JTDI（保留 SWD `PA13/PA14`）并拉低，随后立即输出 **`1000 µs`（最低油门/停转解锁）**，确认电调发出正常解锁提示音且**风扇不转**（严禁未按 START 误转；若电调刷写了双向模式，可用 `-DESC_BIDIRECTIONAL=1` 切回 `1500 µs` 解锁）。
+- [ ] **单机负压在线测试**：确认扇叶安全后运行 `sh tools/esc_test.sh`（默认 `1150 µs` / `15%` 油门，支持 `1000..1800` 或 `0%..80%`；自动兼容 `400 Hz [ARR=2499]` 与 `50 Hz [ARR=19999]`、`TIM2_CH1 (PA15)`、`MOTOR_STBY` 停机校验与单向 `1000 µs` 解锁，按 `Ctrl+C` 立即归零 `1000 µs` 并恢复 MCU 运行）。
 - [ ] **5 秒延时启动、3 秒负压预启动与急停联锁**：按物理 START 键先进入 `START_DELAY_MS (5000 ms)` 倒计时（倒计时期间电机与风扇均停转，再次按键或触发拿起保护立即取消；可通过 `g_diagnostics.start_delay_active` / `start_delay_remaining_ms` 观察），无线/指令发车（`g_control_request`）跳过 5 s 延时；随后若启用风扇（`ESC_ENABLED = 1`）则先以 `ESC_PRECHARGE_THROTTLE` 预启动 **`3.0 s`**（油门 `[0.0, 1.0]` 映射至 `1000~2000 µs` 固定方向正转）建立负压，满 3 秒后再放行车轮出发；按 STOP 或触发拿起保护 `LINE_STOP_TILT` 时风扇**毫秒级归回 `1000 µs` 停转**。首次联调请先不装扇叶或做好防护，核对固定转向为向下抽气。
 - [ ] **振动隔离核对**：风扇开到目标油门静止压地，观察 `g_diagnostics.imu_gyro_raw` 抖动与 `pitch_deg`（应 `< 5°`），若加速度计或角速度环受高频振动污染，给 MPU6050 加薄硅胶减振垫或把 `MPU6050_DLPF_CFG` 从 `2 (98 Hz)` 降到 `3 (42 Hz)` 或 `4 (20 Hz)`。
 
@@ -66,14 +67,15 @@ STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + **16 路多路复用数字
   - 外环采用**二次项非线性 PD**（`OUTER_KP1_RAD_S=0.040f`、`OUTER_KP2_RAD_S=0.032f`、`OUTER_KD_RAD_S=0.0014f`，严格 $I=0$）；在 `|e| <= 3` 保持柔和抑制直道画龙，默认主参数下当 `|e| > 3` 进入外侧通道时平滑 `C¹` 接入边缘高阶增益 `OUTER_EDGE_KP2_RAD_S = 0.270f`（并允许速度放缩上限 `OUTER_CURVE_SPEED_MAX_SCALE = 2.2f`）。纯巡线模式（`PRESET_ROUTE_ENABLED=0`）在 `|position| > 1.0 && fwd > 20 cm/s` 时平滑叠加 `0.85 × blend × sign × fwd × κ_preview` 前瞻纯追踪曲率前馈，并通过 `steer_curve_speed_limit()` 按摩擦圆横向加速度 `PROFILE_LAT_ACCEL_CM_S2` 对前瞻曲率与实测曲率动态限速；速度环同步施加 `PROFILE_TRACTION_ACCEL_CM_S2` 纵向牵引加速限幅防打滑。
   - 遇到全白（`0x00` 断线/虚线）、全黑（`0xFF` 十字）或多区域（斑马线 `0x66`/`0x55` 等）干扰，冻结外环 PD 切入 `LINE_GAP_HOLD`，通过 16 槽环形缓冲锁存**进入干扰前 20 ms 的历史干净陀螺航向**；纯巡线模式（`PRESET_ROUTE_ENABLED=0`）下，若完全失线前 `120 ms / 10 cm` 内记住了有效单边急弯（`|pos| >= 3.5` 或 `steer_corner_cue_direction` 单侧偏置线索），则自动进入 `pure_corner_searching` 沿动态收紧半径（`9.5 cm` 在转角 `1.0~1.6 rad` 线性收紧至 `6.0 cm`）与摩擦圆外轮限速有界搜线（边界 `40 cm / 1200 ms / 3.3 rad`，支持 120°~135° 锐角折弯并屏蔽反侧假边线），辅以 `PURE_CURVE_SLOWDOWN_MAX = 0.35` 弯道适度降速。
 - **可移植物理抓地模型与三档速度配置（`SPEED_PROFILE=1/2/3`，赛道无关）**：[`include/motion_config.h`](include/motion_config.h) 内置 200 g 车重（`VEHICLE_MASS_KG=0.2`）、1~5 N 负压（`DOWNFORCE_MIN/MAX_N=1/5`）、静/动摩擦系数（`TIRE_MU_STATIC=0.75`、`TIRE_MU_KINETIC=0.55`）参数（均支持 `-D` 覆盖），提供三档编译期配置，不绑定特定赛道几何：
-  - **`SPEED_PROFILE=1`（稳定版 `STABLE`，默认）**：按最差负压 `1.0 N` 与 `0.8×μ_k` 保守限速，无负压 `60/45 cm/s`、开负压 `120/100 cm/s`、`ESC=0.85`，稳定通过各类弯道与参数波动；
-  - **`SPEED_PROFILE=2`（快速版 `FAST`）**：提速并按 `2.0 N / μ_k` 设定抓地，无负压 `75/55 cm/s`、开负压 `150/120 cm/s`、`ESC=0.90`；
-  - **`SPEED_PROFILE=3`（极速版 `EXTREME`）**：按 `3.5 N / 0.9×μ_s` 满负压（`ESC=1.00`）优化速度，无负压 `90/65 cm/s`、开负压 `165/140 cm/s`。
+  - **`SPEED_PROFILE=1`（稳定版 `STABLE`，默认）**：按最差负压 `1.0 N` 与 `0.8×μ_k` 保守限速，无负压 `100/80 cm/s`、开负压 `120/100 cm/s`、`ESC=0.60`（`1600 µs`），稳定通过各类弯道与参数波动；
+  - **`SPEED_PROFILE=2`（快速版 `FAST`）**：提速并按 `2.0 N / μ_k` 设定抓地，无负压 `125/100 cm/s`、开负压 `150/120 cm/s`、`ESC=0.70`（`1700 µs`）；
+  - **`SPEED_PROFILE=3`（极速版 `EXTREME`）**：按 `3.5 N / 0.9×μ_s` 满负压（`ESC=0.80`，`1800 µs`）优化速度，无负压 `145/115 cm/s`、开负压 `165/140 cm/s`。
+  - （注：默认 `PRESET_ROUTE_ENABLED=1` 比赛路径模式下，`ESC_PRECHARGE_THROTTLE` / `ESC_CRUISE_THROTTLE` / `ESC_BRAKE_THROTTLE` / `ESC_CORNER_THROTTLE` 均设为 **`0.60f`（`1600 µs`）**。）
 - **灰度总线运行时健康门控**：[`src/main.c`](src/main.c) 与 [`src/line_follow.c`](src/line_follow.c) 协同处理 `gray_driver_read()` 失败，不再静默喂给控制器缓存旧掩码：异常帧立即置 `GRAY_NONE`、禁止带总线故障 `START`，连续 `3` 帧且超过 `200 ms`（或超失线距离）直接触发保护停机（诊断 `gray_bus_healthy / gray_fault_streak / gray_fault_count`）。
 - **陀螺仪满量程 `±2000 °/s` 软硬件对齐**：MPU6050 硬件配为 `±2000 °/s`（`0x18U`）+ DLPF `98 Hz (0x02U)`，软件合法角速度天花板 `MPU6050_MAX_YAW_RATE_RAD_S = 34.0 rad/s (~1948 °/s)`，消除急弯高角速度伪故障降级；[`platformio.ini`](platformio.ini) 禁用 `-flto` 避免 `SysTick_Handler` 被覆盖。
 - **16 路 5-GPIO 多路复用与尺寸同步（2026-12-02）**：[`include/gray_bus_config.h`](include/gray_bus_config.h)、[`include/board_config.h`](include/board_config.h) 与 [`src/gray_driver.c`](src/gray_driver.c) 将默认 `GRAY_BUS_MODE` 切回 `GRAY_BUS_GPIO (0)` 并升级为 16 路方式二 5-GPIO 采集（`PA10=As [5V 耐压 FT]`, `PA1..PA4=S0..S3`，切道建立 `4 µs`，全帧约 `64 µs`），全链路掩码扩宽至 `uint16_t`；同步更新 [`include/motion_config.h`](include/motion_config.h) 几何尺寸：16 路传感器宽 **`12.0 cm`**（间距 `0.8 cm`、半跨 `6.0 cm`）、前伸距 `GRAY_FORWARD_OFFSET_CM = 17.0 cm`、轮距 `WHEEL_TRACK_CM = 12.0 cm`，并优化 16 路 135° 锐角线索门槛（`GRAY_CORNER_CUE_ASYM_CH = 2.5f`、`PURE_CORNER_CLEAR_CM = 5.0f`）。
 - **2026 决赛正式赛道预设路径与通用过弯增强（2026-12-05）**：默认 `PRESET_ROUTE_ENABLED=1`（`ROUTE_TRACK_SIDE=0` 赛道 A · `ROUTE_GRID_MODE=138` 方案 1，Flash `54236 B / 82.8%`，RAM `7456 B / 36.4%`；`-DPRESET_ROUTE_ENABLED=0` 纯高速巡线为 Flash `35872 B / 54.7%`、RAM `7560 B / 36.9%`）；已彻底清除旧电子元器件特例，支持 `ROUTE_REPEAT_COUNT = 1U` 默认单圈于 `STOP` 停机、`15°–90°` `CUSTOM_TURN` 无岔路 `bend_gate` 过弯（覆盖五边形 `72°` 折角）、未折叠紧凑切点枢轴航向差（支持 `±180°` 发卡折返）、取消 `<= 70 cm` 短段 `60 cm/s` 强制截断、按转角检验滚动圆弧出弯腿长、切点枢轴平滑平方根收敛及 `HEXAGON` 统一使用 `ODOMETRY_HEADING_SCALE`。
-- **无刷负压风扇与灰度多模总线**：[`src/esc.c`](src/esc.c)（`PB11 / TIM2_CH4`，适配 **8 位 BLHeli_S 固定单向电调**，信号线接 `PB11`、`GND` 共地，若带 BEC 红线不接，默认 `400 Hz` PWM、`ESC_BIDIRECTIONAL=0` 单向 `1000 µs` 解锁、`1000~2000 µs` 油门映射，`ESC_ENABLED` 默认 `0`，置 `1` 启用）START `3.0 s` 预启动建立负压后再发车、直道/过弯大偏角/制动动态调压；[`include/gray_bus_config.h`](include/gray_bus_config.h) 按 `GRAY_BUS_MODE` 三选一仅编译所选接口。
+- **无刷负压风扇与灰度多模总线**：[`src/esc.c`](src/esc.c)（`PA15 / TIM2_CH1`，`TIM2_PARTIAL_1` + `SWJ_NOJTAG` 保留 SWD `PA13/PA14`，适配 **8 位 BLHeli_S 固定单向电调**，信号线接 `PA15` / A15 载板 `J18` 含 `R5` `10 kΩ` 下拉、`GND` 共地，若带 BEC 红线不接，默认 `400 Hz` PWM、`ESC_BIDIRECTIONAL=0` 单向 `1000 µs` 解锁、`1000~2000 µs` 油门映射，`ESC_ENABLED` 默认 `1`，设 `0` 可关闭动态油门）START `3.0 s` 预启动建立负压后再发车、直道/过弯大偏角/制动动态调压；[`include/gray_bus_config.h`](include/gray_bus_config.h) 按 `GRAY_BUS_MODE` 四选一仅编译所选接口。
 - **探头与机械初值**：探头前伸 `GRAY_FORWARD_OFFSET_CM = 17.0 cm`、16 路跨度 `12.0 cm`（半跨 `6.0 cm`）、轮距 `WHEEL_TRACK_CM = 12.0 cm`、局部 INS 滚动圆弧半径 `CORNER_ARC_RADIUS_CM = 11.5 cm`、25 mm 轮 + 1000 线 × 1:10 编码器（`PULSE_DIR` 默认 `10000` 计数/圈）、[`src/mpu6050.c`](src/mpu6050.c) / [`src/tilt_guard.c`](src/tilt_guard.c) 支持任意 3D 竖装轴映射与 3D 重力防拿起保护。
 
 历史版本记录与原始证据见 [`CHANGELOG.md`](CHANGELOG.md) 与 [`docs/evidence/`](docs/evidence/README.md)。当前生效的工程规则见 [`AGENTS.md`](AGENTS.md)。
@@ -116,7 +118,7 @@ git diff --check                                                             # �
 | 系统时钟 | 内部 HSI 8 MHz / 2 × PLL16 = 名义 64 MHz |
 | APB1 / APB2 | 32 MHz / 64 MHz；TIM3 时钟名义 64 MHz |
 | TIM3 PWM | PSC=0、ARR=6399，名义 10 kHz，两路 PWM1 |
-| TIM2 ESC PWM | PB11 (`TIM2_PARTIAL_2`, CH4)，1 µs/tick，默认 **400 Hz**（兼容 50 Hz），BLHeli_S 固定单向默认 `1000~2000 µs`（`ESC_BIDIRECTIONAL=1` 时 `1500~2000 µs`） |
+| TIM2 ESC PWM | PA15 (`TIM2_PARTIAL_1`, CH1; `SWJ_NOJTAG` 保留 SWD)，1 µs/tick，默认 **400 Hz**（兼容 50 Hz），BLHeli_S 固定单向默认 `1000~2000 µs`（`ESC_BIDIRECTIONAL=1` 时 `1500~2000 µs`） |
 | TIM1 / TIM4 编码器 | PSC=0、ARR=65535、默认 Pulse+DIR 模式（`TIM_CLOCKSOURCE_TI1` 硬件上升沿计脉冲 + GPIO 读 `DIR`，零中断），输入滤波 2 |
 | 控制周期 | **2 ms（500 Hz）**，最大允许间隔 6 ms，外环/内环/速度环均使用实际控制间隔 `dt` |
 
@@ -155,7 +157,7 @@ git diff --check                                                             # �
 | MPU6050 VCC / GND | +3V3 / GND | 模块必须兼容 3.3 V；AD0 接 GND = 0x68 |
 | 状态灯 | PC13 | 低电平点亮（`STATUS_LED_ACTIVE_LOW=1`），仅指示灯、不接负载 |
 | SWD | PA13、PA14 | 保留 SWDIO / SWCLK，另接调试器 GND |
-| 负压无刷电调 PWM（8 位 BLHeli_S，固定单向） | **PB11 / TIM2_CH4**、**GND** | **信号线→PB11**（`TIM2_PARTIAL_2`，400 Hz PWM，单向 `1000 µs` 解锁 / `1000~2000 µs` 油门，建议外接 10 kΩ 下拉）、**地线→GND 共地**、**若带 BEC +5 V 红线不接**（退针绝缘）；转向固定，反风向对调任意两相线或 BLHeliSuite 改向 |
+| 负压无刷电调 PWM（8 位 BLHeli_S，固定单向） | **PA15 / TIM2_CH1**、**GND** | **信号线→PA15**（A15 载板 `J18` `PWM G` 或 `J11.9`；`TIM2_PARTIAL_1` + `SWJ_NOJTAG` 保留 SWD `PA13/PA14`，400 Hz PWM，单向 `1000 µs` 解锁 / `1000~2000 µs` 油门，需保留 `10 kΩ` 下拉电阻 `R5`）、**地线→GND 共地**、**若带 BEC +5 V 红线不接**（退针绝缘）；转向固定，反风向对调任意两相线或 BLHeliSuite 改向 |
 
 - `PA9` 已给左编码器、`PA10` 已给 5 V 耐压灰度 `As` 输入，`PA9/PA10` 不再作为 USART1 接线。
 - 引脚极性：[`include/board_config.h`](include/board_config.h) 定义 `MOTOR_LEFT_FORWARD_IN1_HIGH=0`、`MOTOR_RIGHT_FORWARD_IN1_HIGH=1`；
@@ -272,7 +274,7 @@ right_pwm = base_pwm - correction_pwm
 
 | 量 | 值（源码 `include/motion_config.h`） |
 |---|---|
-| 纯巡线三档速度配置（`SPEED_PROFILE=1/2/3`，`PRESET_ROUTE_ENABLED=0`） | **`1` 稳定版 (`STABLE`，默认)**：`ESC=0` `60/45`、`ESC=1` `120/100 cm/s`（`1.0 N / 0.8·μ_k / ESC=0.85`）；<br>**`2` 快速版 (`FAST`)**：`ESC=0` `75/55`、`ESC=1` `150/120 cm/s`（`2.0 N / μ_k / ESC=0.90`）；<br>**`3` 极速版 (`EXTREME`)**：`ESC=0` `90/65`、`ESC=1` `165/140 cm/s`（`3.5 N / 0.9·μ_s / ESC=1.00`） |
+| 纯巡线三档速度配置（`SPEED_PROFILE=1/2/3`，`PRESET_ROUTE_ENABLED=0`） | **`1` 稳定版 (`STABLE`，默认)**：`ESC=0` `100/80`、`ESC=1` `120/100 cm/s`（`1.0 N / 0.8·μ_k / ESC=0.60 [1600 µs]`）；<br>**`2` 快速版 (`FAST`)**：`ESC=0` `125/100`、`ESC=1` `150/120 cm/s`（`2.0 N / μ_k / ESC=0.70 [1700 µs]`）；<br>**`3` 极速版 (`EXTREME`)**：`ESC=0` `145/115`、`ESC=1` `165/140 cm/s`（`3.5 N / 0.9·μ_s / ESC=0.80 [1800 µs]`） |
 | 段内巡航（所有正段距行） | 直接按表内 `cruise_speed` 执行（已移除 `≤ 70 cm` 强制降到 `60 cm/s` 钳位） |
 | 弯前包络 | `base ≤ sqrt(v_entry² + 2·350·d)`，末 `4 cm` 硬压到入口速度；进入包络/圆弧收尾时激活 `decel_engaged` 连续线性撤除共模前馈 |
 | 入弯上限 / 转弯外轮 / 滚动圆弧 / 环岛圆弧轴速 | 表内 `turn_speed`（≤ `WHEEL_TARGET_MAX_CM_S`） |
@@ -350,6 +352,7 @@ SysTick 只做 1 ms 计数 + 置标志，判定与相位在控制循环 `status_
 
 | 位置 | 常量 / 字段 | 说明 |
 |---|---|---|
+| `control_config.h` | `BLACKBOX_LOG_ENABLED` | 黑匣子日志开关：默认 `1`（开启 `navigation_trace`/`turn_trace`/`turn_exit`/`stop_snapshot`）；设 `0` 或 `-DBLACKBOX_LOG_ENABLED=0` 关闭后运行时不记录黑匣子数据并释放对应 RAM/Flash |
 | `motion_config.h` | `PRESET_ROUTE_ENABLED` / `ROUTE_TRACK_SIDE` / `ROUTE_GRID_MODE` / `STEER_INNER_MODE` / `ESC_ENABLED` | 默认 `PRESET_ROUTE_ENABLED=1`（赛道 A · 九宫格 138，`-DPRESET_ROUTE_ENABLED=0` 切纯巡线）+ `1` 一阶 LADRC + `ESC_ENABLED=1` |
 | `motion_config.h` | `OUTER_KP1/KP2/EDGE_KP2/KD_RAD_S` / `LADRC_B0/WC/WO` | 外环二次项 PD 与内环 500 Hz LADRC 核心整定参数 |
 | `motion_config.h` | `ROUTE_START_X_CM/Y_CM/HEADING_RAD` | 随 `ROUTE_SCHEME_SELECT` 自动切换赛道 A `(51.8128, 158.2066, -π/2)` / 赛道 B `(51.8128, 121.7934, +π/2)` |
@@ -366,7 +369,8 @@ SysTick 只做 1 ms 计数 + 置标志，判定与相位在控制循环 `status_
 
 ## 11. 诊断与现场只读
 
-- 停车快照 `g_diagnostics.stop_snapshot`：原因、阶段、灰度、计数、角度、清零前目标/实测、恢复年龄位移。
+- `BLACKBOX_LOG_ENABLED`（[`include/control_config.h`](include/control_config.h)）：黑匣子日志总开关（默认 `1`）；设为 `0` 时编译期关闭 `stop_snapshot`、`turn_exit`、`turn_trace` 与 `navigation_trace` 记录，运行期可通过 `g_diagnostics.blackbox_log_enabled` 确认开关状态。
+- 停车快照 `g_diagnostics.stop_snapshot`（仅 `BLACKBOX_LOG_ENABLED=1`）：原因、阶段、灰度、计数、角度、清零前目标/实测、恢复年龄位移。
   **RAM 复位即丢失，结构体布局随版本变化，现场必须用读取时 ELF 解释。**
 - `route_failure`：1 非法、4 候选超时、5 动作/离口超时、6 过转、7 错向、8 图形恢复超限、
   10 入口制动超限、11 已捕获出口再次失线、12 直行离口未恢复、13 末段余量耗尽仍超速（2/3/9 停用）。
@@ -401,7 +405,7 @@ flowchart LR
     ODO --> SPEED[双轮速度环 + 弯前撤前馈]
     MIX --> SPEED
     SPEED --> MOTOR[TB6612 10kHz PWM]
-    ROUTE --> FAN[可选无刷负压风扇 ESC PB11]
+    ROUTE --> FAN[可选无刷负压风扇 ESC PA15]
     OUTER --> FAN
     ODO --> GUARD[堵转 / 反向 / 跳变 / DWT时序]
     IMU --> GUARD2[3D重力防拿起]

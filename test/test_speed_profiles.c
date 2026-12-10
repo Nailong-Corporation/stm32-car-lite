@@ -111,13 +111,13 @@ static void test_profile_constants_and_pure_behavior(void)
     CHECK(PROFILE_TRACTION_ACCEL_CM_S2 > 300.0f);
 #if SPEED_PROFILE == SPEED_PROFILE_STABLE
     CHECK(nearf(LINE_FOLLOW_SPEED_CM_S, ESC_ENABLED ? 120.0f : 100.0f, 1.0e-3f));
-    CHECK(nearf(PROFILE_ESC_CRUISE_THROTTLE, 0.35f, 1.0e-3f));
+    CHECK(nearf(PROFILE_ESC_CRUISE_THROTTLE, 0.60f, 1.0e-3f));
 #elif SPEED_PROFILE == SPEED_PROFILE_FAST
     CHECK(nearf(LINE_FOLLOW_SPEED_CM_S, ESC_ENABLED ? 150.0f : 125.0f, 1.0e-3f));
-    CHECK(nearf(PROFILE_ESC_CRUISE_THROTTLE, 0.50f, 1.0e-3f));
+    CHECK(nearf(PROFILE_ESC_CRUISE_THROTTLE, 0.70f, 1.0e-3f));
 #else
     CHECK(nearf(LINE_FOLLOW_SPEED_CM_S, ESC_ENABLED ? 165.0f : 145.0f, 1.0e-3f));
-    CHECK(nearf(PROFILE_ESC_CRUISE_THROTTLE, 0.70f, 1.0e-3f));
+    CHECK(nearf(PROFILE_ESC_CRUISE_THROTTLE, 0.80f, 1.0e-3f));
 #endif
 
     /* Verify pure-mode ESC throttle & differential-drive yaw preservation */

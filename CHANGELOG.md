@@ -8,6 +8,99 @@
 
 ## 2026-12-10
 
+### 修复实车负压预增压 3 s 起步入线后立即因 2 ms 周期超时（`timing_guard`）停机
+- **实车只读 DAP 诊断证据**（未烧录/未复位/未驱动电机；探针 `CH570RF0002` SWD；读取时 ELF `.pio/build/genericSTM32F103C8/firmware.elf` 与片上 62,724 B Flash SHA-256 `5d0c1284...` 完全一致 `IDENTICAL`）：
+  - `g_diagnostics.state = LINE_STOPPED`、`stop_reason = LINE_STOP_FAULT`，`speed_fault = SPEED_FAULT_NONE`、`route_failure = ROUTE_FAILURE_NONE`、`imu_ok_count = 52619 / fault = 0`、`gray_bus_healthy = true`。
+  - `timing_guard = {budget_us = 2000, hard_limit_us = 4000, peak_us = 2197, fault_us = 2083, overrun_streak = 2}`；分段耗时峰值 `phase_gray_peak_us = 237 µs`、`phase_imu_peak_us = 481 µs`、`phase_follow_peak_us = 1497 µs`、`phase_tail_peak_us = 142 µs`（即便在 `LINE_STOPPED` 空转下也达 `1000~1041 µs`）。
+  - `navigation_trace` 显示：负压预增压 3 s 结束后小车按预期进入 `start_line_seeking` 直行出框（`ms = 9706..9816`，`dt = 2.00 ms` 稳定无超限）；在 `ms = 9818` 连续 3 帧捕获白线切入 `LINE_TRACKING` 后，单周期耗时飙至 `2197 µs`（下一帧滑移至 `ms = 9821` / `dt = 3.00 ms`），次帧稳态 `LINE_TRACKING` 仍达 `2083 µs`，连续 2 周期超出 `2000 µs` 预算触发 `timing_guard` 锁存 `LINE_STOP_FAULT` 并同步停止电机与电调负压。
+  - **硬件寄存器根因定位**：读取片上 `FLASH->ACR (0x40022000) = 0x00000034`（`LATENCY = 4`），溯源 [`src/main.c`](src/main.c) `clock_init()` 误用 CMSIS 位掩码宏 `FLASH_ACR_LATENCY_2`（`0x04`，bit 2 = 4 等待周期）而非 HAL 常量 `FLASH_LATENCY_2`（`0x02` = 2 等待周期），导致 64 MHz 下所有 Flash 跳转与文字池读取遭受双倍等待周期惩罚；叠加软浮点路径中 128 处 `isfinite()`（每处展开为 `__aeabi_fcmpun` + `__aeabi_fcmpgt` 双调用）、157 处 `fminf`/`fmaxf`（每处 4 层嵌套 libm `__fpclassifyf` 调用）以及 `tilt_guard_update()` 每 2 ms 冗余的 `fast_inv_sqrtf`。
+- **改动**（未放宽 `timing_guard` 2000 µs 预算）：
+  - [`src/main.c`](src/main.c)：`clock_init()` 将 `FLASH_ACR_LATENCY_2`（`0x04`）修正为 `FLASH_LATENCY_2`（`0x02`，2 等待周期，反汇编核对写入 `0x12 = FLASH_ACR_PRFTBE | FLASH_LATENCY_2`）。
+  - [`include/fast_math.h`](include/fast_math.h)、[`src/fast_math.c`](src/fast_math.c)：新增 IEEE-754 位精确整数实现 `fast_isfinitef()`（内联 2 条整数指令）与 `fast_fminf()`/`fast_fmaxf()`（无软浮点/libm 嵌套调用，兼容 NaN/±0/±Inf/次正规数），在 `STM32F1` 下覆盖 `isfinite`/`fminf`/`fmaxf`；将 `fast_inv_sqrtf()` 调整为 2 轮牛顿迭代（相对误差 `< 5e-6`）；在 [`src/pid.c`](src/pid.c)、[`src/speed_control.c`](src/speed_control.c)、[`src/esc.c`](src/esc.c)、[`src/gray_sensor.c`](src/gray_sensor.c)、[`src/motor.c`](src/motor.c)、[`src/motor_command.c`](src/motor_command.c) 引入 `fast_math.h`。
+  - [`src/tilt_guard.c`](src/tilt_guard.c)：`baseline_valid` 路径改用 `raw_dot >= 0 && raw_dot^2 >= cos^2(40°) * mag_sq` 判定瞬时俯仰合格，省去每 2 ms 一次冗余 `fast_inv_sqrtf`，并在 `dot >= 1` / `<= -1` 时直接短路返回 `0°` / `180°`。
+  - [`test/test_lite_refactor.c`](test/test_lite_refactor.c)：新增 `test_fast_math_primitives()` 验证 `fast_isfinitef`/`fast_fminf`/`fast_fmaxf` 全边界用例（NaN、±0、±Inf、次正规数）。
+- **验证**：
+  - 主机全量回归 `sh test/run_host_tests.sh` 退出码 `0`，全绿通过（含新增 `fast_math IEEE-754 isfinite/fminf/fmaxf edge cases` 与全部核心/决赛/16 路矩阵用例）；
+  - ARM 交叉构建：默认 `pio run` `[SUCCESS]`（RAM `7,628 / 20,480 B (37.2%)`，Flash 降至 **`59,844 / 65,536 B (91.3%)`**，较修复前节省 **2,880 B**）；`-DPRESET_ROUTE_ENABLED=0` `[SUCCESS]`（RAM `7,560 B (36.9%)`，Flash `35,276 B (53.8%)`）；`arm-none-eabi-objdump` / `nm` 确认 `FLASH->ACR` 写入 `0x12`，ELF 中 `__aeabi_fcmpun` / newlib `fminf` / `fmaxf` / `__fpclassifyf` 均已归零，`SysTick_Handler (0x0800e018)` / `HardFault_Handler (0x0800e02a)` 独立于 `Default_Handler (0x0800e5a8)`。
+  - 实车验证状态：尚未烧录更新后固件到开发板实车复测（待用户确认烧录后读 DAP 核对 `FLASH->ACR = 0x32` 与运行期 `task_overrun_peak_us`）。
+
+### 比赛运行负压油门定稿回调至 `0.60`（`60%` / `1600 µs`）
+- **实车测试依据**：继 `1800 µs` 实测负压过大后，经 `1500 µs` 与 `70%` 迭代调整，最终定稿至 **`60%`（`0.60f`，对应默认 `1000..2000 µs` 映射 `1600 µs`）**。
+- **改动**：
+  - [`include/motion_config.h`](include/motion_config.h)：将比赛路径模式下的 `ESC_PRECHARGE_THROTTLE`、`ESC_CRUISE_THROTTLE`、`ESC_BRAKE_THROTTLE`、`ESC_CORNER_THROTTLE` 统一设为 **`0.60f`**（`1600 µs`）；将纯巡线三档配置（`SPEED_PROFILE=1/2/3`）的 `PROFILE_ESC_CRUISE_THROTTLE` 调整为 **`0.60f / 0.70f / 0.80f`**（对应 `1600 / 1700 / 1800 µs`）。
+  - [`test/test_lite_refactor.c`](test/test_lite_refactor.c)、[`test/test_speed_profiles.c`](test/test_speed_profiles.c)：同步 `ESC_*_THROTTLE -> 1600U` 与 `PROFILE_ESC_CRUISE_THROTTLE`（`0.60f / 0.70f / 0.80f`）断言。
+  - [`README.md`](README.md)、[`AGENTS.md`](AGENTS.md)：同步三档速度表与默认 `0.60`（`1600 µs`）负压参数说明。
+- **验证**：
+  - 主机全量回归 `sh test/run_host_tests.sh` 退出码 `0`（含 `test_lite_refactor` `esc=0.60`、`test_speed_profiles` 三档等全部主机用例）。
+  - 默认交叉编译 `pio run` 通过（RAM `37.2%` `7628 B` / Flash `95.3%` `62448 B`），ELF 已核对 `line_follow_recommended_esc_throttle` / `main` 内 `0x3f19999a`（`0.60f`）及中断向量符号；隔离 `-DPRESET_ROUTE_ENABLED=0` 纯巡线构建通过（RAM `36.9%` `7560 B` / Flash `57.0%` `37336 B`）。
+  - 实车状态：仅完成本地源码与固件编译，尚未烧录到开发板实车试跑。
+
+### 比赛运行负压油门提高至 `0.80`（`1800 µs`）
+- **实车测试依据**：用户实测 `1400 µs` 时电调一转一停，高于 `1400 µs` 后运转稳定。
+- **改动**：
+  - [`include/motion_config.h`](include/motion_config.h)：将比赛路径模式下的 `ESC_PRECHARGE_THROTTLE`、`ESC_CRUISE_THROTTLE`、`ESC_BRAKE_THROTTLE`、`ESC_CORNER_THROTTLE` 统一设为 **`0.80f`**（按默认 `1000..2000 µs` 映射即 **`1800 µs`**，确保 `3.0 s` 预增压及直道/刹车/弯道全程稳态运行于 `1800 µs`）；同时将纯巡线三档配置（`SPEED_PROFILE=1/2/3`）的 `PROFILE_ESC_CRUISE_THROTTLE` 从 `0.35 / 0.50 / 0.70` 提高至 **`0.80 / 0.85 / 0.90`**（对应 `1800 / 1850 / 1900 µs`），避免纯巡线直道回落至 `<= 1400 µs` 断续区间。
+  - [`test/test_lite_refactor.c`](test/test_lite_refactor.c)、[`test/test_speed_profiles.c`](test/test_speed_profiles.c)：补充 `ESC_*_THROTTLE -> 1800U` 脉宽映射断言并同步 `PROFILE_ESC_CRUISE_THROTTLE` 期望值。
+  - [`README.md`](README.md)、[`AGENTS.md`](AGENTS.md)：同步三档速度表与默认 `1800 µs` 负压参数说明。
+- **验证与边界**：
+  - 主机全量回归：`sh test/run_host_tests.sh` 端到端全绿 PASS（退出码 `0`）；
+  - ARM 交叉构建：默认 `pio run`（`PRESET_ROUTE_ENABLED=1, ESC_ENABLED=1`）`[SUCCESS]`（RAM `7,628 / 20,480 B (37.2%)`，Flash `62,448 / 65,536 B (95.3%)`）；`-DPRESET_ROUTE_ENABLED=0` `[SUCCESS]`（RAM `7,560 B (36.9%)`，Flash `37,336 B (57.0%)`）；`arm-none-eabi-nm` 确认 `SysTick_Handler (0x0800e8c4)`、`HardFault_Handler (0x0800e8d6)` 独立于 `Default_Handler (0x0800efd4)`；
+  - 实车验证状态：尚未将更新后固件烧录至主板实车运行。
+
+### 电调信号线由 `PB11` 切换为未使用引脚 `PA15 / TIM2_CH1`（A15 载板 `J18`）
+- **改动**：
+  - [`include/board_config.h`](include/board_config.h)、[`include/esc.h`](include/esc.h)、[`include/motion_config.h`](include/motion_config.h)：将无刷负压风扇电调 PWM 引脚由 `PB11 / TIM2_CH4` 改回未使用引脚 **`PA15 / TIM2_CH1`**（`ESC_PWM_PORT = GPIOA`、`ESC_PWM_PIN = GPIO_PIN_15`、`ESC_PWM_CHANNEL = TIM_CHANNEL_1`），释放 `PB11` 不再占用；对应 A15 载板（[`PCB design/stm32PCB.epro2`](PCB%20design/stm32PCB.epro2)）专设电调接口 `J18`（`PWM G` / `PA15` + `GND`）及板载 `10 kΩ` 下拉电阻 `R5`（亦引出至 `J11.9`）。
+  - [`src/esc.c`](src/esc.c)：`esc_safe_gpio_init()` 上电先使能 `AFIO`/`GPIOA` 并调用 `__HAL_AFIO_REMAP_SWJ_NOJTAG()` 释放 `PA15 (JTDI)`（保留 SWD `PA13/PA14`）、预装低电平再切推挽输出；`esc_init()` 先配置 `__HAL_AFIO_REMAP_TIM2_PARTIAL_1()`（`TIM2_CH1 -> PA15`，不触碰 `PB10` 按键与 `PB11`）再执行 `__HAL_AFIO_REMAP_SWJ_NOJTAG()`，并在 `TIM2_CH1` 启动输出 `ESC_IDLE_US` 后再将 `PA15` 切为复用推挽输出，消除切换瞬间毛刺。
+  - [`tools/esc_test.sh`](tools/esc_test.sh)：将寄存器校验与脉宽注入同步至 `TIM2_CH1 (PA15)`（`CCMR1` `0x40000018`、`CCER` `0x40000020`、`CCR1` `0x40000034` 及 `AFIO_MAPR & 0x300 == 0x100`）。
+  - [`test/fakes/stm32f1xx_hal.h`](test/fakes/stm32f1xx_hal.h)、[`test/test_esc_hal.c`](test/test_esc_hal.c)、[`test/run_lite_tests.sh`](test/run_lite_tests.sh)：新增 `test_esc_hal.c` 主机 HAL 假件回归，验证 `PA15/TIM2_CH1` 引脚定义、AFIO 重映射顺序、上电低电平预装、定时器失败保护与 `400 Hz / 50 Hz × ESC_BIDIRECTIONAL=0/1 × ESC_ENABLED=0/1` 脉宽输出。
+  - [`README.md`](README.md)、[`AGENTS.md`](AGENTS.md)：同步更新接线说明、结构图与规则。
+- **验证与边界**：
+  - 主机全量回归：`sh test/run_host_tests.sh`（含新增 `test_esc_hal.c` 3 组配置及全部核心套件）端到端全绿 PASS（退出码 `0`）；
+  - 在线测试脚本验证：`sh -n tools/esc_test.sh` 与 OpenOCD 0.12.0 `adapter driver dummy` 假件测试（覆盖 `400 Hz + 08% + SIGINT`、`MAPR=0x202` 旧引脚拦截、`MOTOR_STBY` 高电平拦截、`CCR1=1500` 双向拦截与 `50 Hz ARR=19999 + SIGTERM`）全部 PASS；
+  - ARM 交叉构建：默认 `pio run`（`PRESET_ROUTE_ENABLED=1, ESC_ENABLED=1, GRAY_BUS_MODE=3`）`[SUCCESS]`（RAM `7,628 / 20,480 B (37.2%)`，Flash `62,628 / 65,536 B (95.6%)`）；`-DPRESET_ROUTE_ENABLED=0`（Flash `37,396 B / 57.1%`、RAM `7,560 B / 36.9%`）、`-DESC_ENABLED=0`（Flash `61,836 B / 94.4%`、RAM `7,628 B / 37.2%`）及 `-DGRAY_BUS_MODE=0`（Flash `62,200 B / 94.9%`、RAM `7,588 B / 37.1%`）均 `[SUCCESS]`；`arm-none-eabi-nm` 与 `arm-none-eabi-objdump` 核对 `SysTick_Handler (0x0800e978)`、`HardFault_Handler (0x0800e98a)` 独立于 `Default_Handler (0x0800f088)`，且 `esc_safe_gpio_init` / `esc_init` 汇编指令顺序与寄存器掩码符合预期；
+  - 实车验证状态：尚未烧录、复位或上电实车/电调验证（若电调线未接在内置 `R5` 的 A15 `J18` 接口而使用排针，须外接 `10 kΩ` 下拉电阻到 `GND`）。
+
+### 修复电调在线测试脚本 `tools/esc_test.sh` 无法启动与 `Ctrl+C` 停止阻塞
+- **实车只读 DAP 证据**（未烧录/未复位/未驱动电机）：
+  - 读取连接在 `CH570RF0002` 上 STM32 的外设寄存器：`TIM2 CR1=0x00000001`、`PSC=63`、`ARR=2499`（400 Hz）、`CCR4=1000`、`CCER=0x00001000`、`CCMR2=0x00006800`、`AFIO_MAPR=0x00000202`（`TIM2_PARTIAL_2`）、`GPIOB_CRH=0x2222b8ff`、`RCC_APB1ENR=0x00200007`；硬件已按 `400 Hz / 1000 µs` 输出使 BLHeli_S 电调正常唱歌解锁。
+- **根因**：
+  1. `tools/esc_test.sh` 仍沿用旧 50 Hz 周期硬编码校验 `$arr != 19999`，导致在当前 `ESC_PWM_HZ = 400U`（`ARR = 2499`）固件下必报 `ABORT: TIM2 未就绪` 而无法启动；
+  2. OpenOCD 0.12.0 在 `-c` Tcl `while {1}` 循环内会忽略 `SIGTERM`，原 `cleanup()` 调用 `kill "$PID"` 后 `wait "$PID"` 会永久阻塞；且早退 `ABORT` 时 OpenOCD 先 `shutdown` 再 `exit 1` 会返回 `0` 并误触发 `cleanup()` 假提示 `已停止`。
+- **改动**：
+  - [`tools/esc_test.sh`](tools/esc_test.sh)：
+    - 放宽并补全 `TIM2_CH4(PB11)` 就绪校验：`CR1 & 1 == 1`、`PSC == 63`（1 µs/tick）、`CCER & 0x3000 == 0x1000`、`CCMR2 & 0x7300 == 0x6000`、`AFIO_MAPR & 0x300 == 0x200`（`PB11` 复用）、`ARR ∈ [2100, 20000]` 且 `ARR > target`（同时兼容 400 Hz `ARR=2499` 与 50 Hz `ARR=19999`）；新增 `MOTOR_STBY (PB5)` 低电平停机校验与 `CCR4 == 1500` 双向固件防误触保护；
+    - 使用退出标志文件 `STOP_FLAG` 让单次 OpenOCD 会话在 `Ctrl+C`（`INT`/`TERM`）时于 100 ms 内跳出循环并写入 `CCR4=1000`、喂 IWDG、`resume` 与 `shutdown`（超 2 s 才强杀兜底），并用 `RUN_FLAG` + `shutdown error` 区分早退与运行期停止，同时禁用默认 3333/4444/6666 端口避免冲突；修复 `${OPENOCD_RC}` 与前导 `0` 百分比（如 `08%`）在 POSIX `sh` 中的解析问题。
+  - [`README.md`](README.md)：在 D 节补充 `sh tools/esc_test.sh` 自查说明。
+- **验证**：
+  - 语法与 OpenOCD 假件回归：`sh -n tools/esc_test.sh`、非法参数校验、`adapter driver dummy` 假件测试（覆盖 400 Hz `ARR=2499` + `08%` + `SIGINT`、50 Hz `ARR=19999` + `SIGTERM`、非法 `ARR` / 双向 `1500` / `MOTOR_STBY` 高电平 / 探针失败早退）全部 PASS；
+  - 主机全量回归：`sh test/run_host_tests.sh`（含 `BLACKBOX_LOG_ENABLED=0`）全绿 PASS（退出码 `0`）；
+  - ARM 交叉构建：`pio run` `[SUCCESS]`（RAM `7,628 / 20,480 B (37.2%)`，Flash `62,576 / 65,536 B (95.5%)`，`SysTick_Handler (0x0800e944)` 与 `HardFault_Handler (0x0800e956)` 独立于 `Default_Handler (0x0800f054)`）；
+  - 实车验证状态：仅做只读 DAP 寄存器核对，尚未运行实车风扇驱动。
+
+### 新增黑匣子运行日志开关（`BLACKBOX_LOG_ENABLED`，默认 `1`）
+- **改动**：
+  - [`include/control_config.h`](include/control_config.h)：新增编译期开关 `BLACKBOX_LOG_ENABLED`（默认 `1`，可置 `0` 或 `-DBLACKBOX_LOG_ENABLED=0` 覆盖）。
+  - [`include/line_follow.h`](include/line_follow.h)、[`src/line_follow.c`](src/line_follow.c)、[`include/main.h`](include/main.h)、[`src/main.c`](src/main.c)：当 `BLACKBOX_LOG_ENABLED == 0` 时，停用并裁除黑匣子记录结构与运行时写入/拷贝（`navigation_trace` 64 帧控制环缓冲、`turn_trace` 32 帧转弯环缓冲、`turn_exit[2]`、`stop_snapshot` 及 `auto_resume_snapshot`），并新增 `g_diagnostics.blackbox_log_enabled` 诊断开关标识；实时控制与基础遥测不受影响。
+  - [`test/run_lite_tests.sh`](test/run_lite_tests.sh)：新增 `-DBLACKBOX_LOG_ENABLED=0` 回归用例。
+  - [`README.md`](README.md)：补充 `BLACKBOX_LOG_ENABLED` 配置与诊断说明。
+- **验证与实测对比**：
+  - 主机回归：`sh test/run_lite_tests.sh`（覆盖 `BLACKBOX_LOG_ENABLED=1` 与 `0`）及 `sh test/run_host_tests.sh` 全绿通过（exit code 0）。
+  - 默认构建 `pio run`（`BLACKBOX_LOG_ENABLED=1, ESC_ENABLED=0`）：RAM `7,628 / 20,480 B (37.2%)`，Flash `61,784 / 65,536 B (94.3%)`；`arm-none-eabi-nm` 确认 `SysTick_Handler (0x0800e62c)`、`HardFault_Handler (0x0800e63e)` 独立于 `Default_Handler (0x0800ed3c)`。
+  - 关闭黑匣子 `PLATFORMIO_BUILD_FLAGS="-DBLACKBOX_LOG_ENABLED=0" pio run`：`[SUCCESS]`，RAM 降至 **`2,392 / 20,480 B (11.7%)`**（节省 **`5,236 B`**），Flash 降至 **`60,384 / 65,536 B (92.1%)`**（节省 **`1,400 B`**）。
+  - 关闭黑匣子 + 开负压 `PLATFORMIO_BUILD_FLAGS="-DBLACKBOX_LOG_ENABLED=0 -DESC_ENABLED=1" pio run`：`[SUCCESS]`，RAM `2,392 / 20,480 B (11.7%)`，Flash `61,208 / 65,536 B (93.4%)`。
+  - `git diff --check` 退出码 `0`。
+  - 实车验证状态：尚未烧录、复位或上电实车验证。
+
+### 按决赛赛道特征简化路径模式巡线（裁剪大圆弧前瞻与急弯盲搜/偏置线索）
+- **改动**：
+  - [`src/line_follow.c`](src/line_follow.c)：在 `PRESET_ROUTE_ENABLED=1` 路径模式下，将直道大圆弧前瞻曲率前馈（`steer_line_preview_curvature`）与已停用但仍驻留的急弯盲搜/单侧偏置线索（`steer_corner_cue_direction`、`pure_corner_dir`、`opposite_search_edge`、`passing_corner_escape`、`pure_corner_overturned`）整体移入 `#if !PRESET_ROUTE_ENABLED` 仅服务纯巡线模式。
+  - 保留项：保留 `gray_classify()` 2 区域连续性与 `gray_select_fork_position()`、`route_side_dash_keep_dir()` 与 Row 27 同侧虚线 L 角过滤（服务 U 型槽三边平行虚线与 U 型阶梯 60 cm 虚线缺口直冲），保留 `FLOOR_SEAM_FILTER_ENABLED` 编译开关（默认已为 `0`，不占默认固件 Flash）以及 `PRESET_ROUTE_ENABLED=0` 纯巡线全部逻辑。
+- **验证与实测对比**：
+  - 默认构建 `pio run`（`PRESET_ROUTE_ENABLED=1, ESC_ENABLED=0`）：Flash 从 `62,588 B (95.5%)` 进一步降至 **`61,776 / 65,536 B (94.3%)`**（再减 **`812 B`**，剩余 `3,760 B`），RAM `7,628 / 20,480 B (37.2%)`；`arm-none-eabi-nm` 确认 `steer_line_preview_curvature` 与 `steer_corner_cue_direction` 已从 `firmware.elf` 裁剪，且 `SysTick_Handler (0x0800e624)`、`HardFault_Handler (0x0800e636)` 独立于 `Default_Handler (0x0800ed34)`。
+  - 决赛路径 + 开负压 `PLATFORMIO_BUILD_FLAGS="-DESC_ENABLED=1" pio run`：`[SUCCESS]`，Flash **`62,576 / 65,536 B (95.5%)`**（剩余 `2,960 B`），RAM `7,628 B (37.2%)`。
+  - 纯巡线模式 `PLATFORMIO_BUILD_FLAGS="-DPRESET_ROUTE_ENABLED=0" pio run`：`[SUCCESS]`，Flash `36,660 / 65,536 B (55.9%)`，RAM `7,560 B (36.9%)`。
+  - 主机回归：`sh test/run_host_tests.sh` 端到端全绿通过（exit code 0）；`git diff --check` 退出码 `0`。
+  - 实车验证状态：尚未烧录、复位或上电实车验证。
+
 ### 优化降低 Flash 占用（回收 `2,672 B`，支持决赛路径同时开启 `ESC_ENABLED=1`）
 - **改动**：
   - [`src/main.c`](src/main.c)：`clock_init()` 改为 CMSIS 寄存器直写（HSI/2 × PLL16 = 64 MHz、AHB=1、APB1=2、APB2=1、`FLASH_ACR_PRFTBE | LATENCY_2`，全等待带 `50000U` 超时保护 + `HAL_InitTick`），移除 `HAL_RCC_OscConfig` / `HAL_RCC_ClockConfig` 体积开销。

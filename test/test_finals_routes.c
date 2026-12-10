@@ -720,57 +720,81 @@ static void test_u_step_dashed_shortcut_support(void)
         }
     }
 
-    /* 4) Same-side dash Row 27 (RIGHT with keep_side=-1): close merged or outer-reaching 7..8-bit
-     *    dash must NOT false-trigger, while real unbroken >=9-bit far-edge L-corner or GRAY_NONE triggers RIGHT. */
+    /* 4) Same-side dash Row 27 (Track A: RIGHT with keep_side=-1; Track B: LEFT with keep_side=+1):
+     *    even a 10-bit bridged solid+dash mask (0xFFC0 / 0x03FF, observed on real hardware) must NOT
+     *    false-trigger early inside the gate window; only real end-of-line GRAY_NONE past probe offset
+     *    (130 - 17 = 113 cm) triggers the 90° arc turn cleanly. */
     {
-        const RouteStep steps[] = {
+        const RouteStep steps_a[] = {
             ROUTE_ARC_RIGHT_KEEP(130.0f, 240, 65.0f, -1),
             ROUTE_STOP(81.0f, 195, 65.0f),
         };
         RoutePlanner p;
-        route_init(&p, steps, 2U, NULL, NULL);
+        route_init(&p, steps_a, 2U, NULL, NULL);
         assert(p.valid && route_side_dash_keep_dir(&p) == -1);
         route_start(&p, 0.0f, 0U);
         route_set_speed(&p, 55.0f, 55.0f);
-        float d = 109.0f;
+        float d = 107.5f;
         uint32_t now = 200U;
         for (int i = 0; i < 4; ++i) {
             d += 0.2f; now += 2U;
             route_update_pose(&p, gray_classify(0x0180U, true, 0.0f), d, 0.0f, now, d, 0.0f);
         }
-        /* Merged 7-bit dash (0x3F80), 8-bit dash reaching bit 15 (0xFF00), and 1-bit-gap 8-bit
-         * dash (0xF780) must ALL be rejected as side-dash artifacts. */
-        const uint16_t false_dashes[3] = { 0x3F80U, 0xFF00U, 0xF780U };
-        for (int f_idx = 0; f_idx < 3; ++f_idx) {
+        /* Merged 7..11-bit dashes (including real-hardware bridged 0xFFC0 = 65472) must ALL be
+         * rejected inside the gate window so the car cannot turn early on a dashed square. */
+        const uint16_t false_dashes_a[5] = { 0x3F80U, 0xFF00U, 0xF780U, 0xFFC0U, 0xFFE0U };
+        for (int f_idx = 0; f_idx < 5; ++f_idx) {
             for (int i = 0; i < 6; ++i) {
                 d += 0.2f; now += 2U;
-                route_update_pose(&p, gray_classify(false_dashes[f_idx], true, 0.0f), d, 0.0f, now, d, 0.0f);
+                route_update_pose(&p, gray_classify(false_dashes_a[f_idx], true, 0.0f), d, 0.0f, now, d, 0.0f);
                 assert(p.state == ROUTE_FOLLOW);
             }
         }
-        /* Real solid 90° L-corner (10 unbroken bits 6..15 = 0xFFC0) triggers RIGHT cleanly. */
+        /* Real end-of-line GRAY_NONE past probe offset (130 - 17 = 113 cm) triggers RIGHT cleanly. */
+        d = 114.0f;
         for (int i = 0; i < 4 && p.state != ROUTE_EXECUTING; ++i) {
             d += 0.2f; now += 2U;
-            route_update_pose(&p, gray_classify(0xFFC0U, true, 0.0f), d, 0.0f, now, d, 0.0f);
+            route_update_pose(&p, gray_classify(0U, true, 0.0f), d, 0.0f, now, d, 0.0f);
         }
         assert(p.state == ROUTE_EXECUTING && p.failure == ROUTE_FAILURE_NONE);
 
-        /* Also verify end-of-line GRAY_NONE past probe offset (130 - 17 = 113 cm) triggers RIGHT. */
-        RoutePlanner p2;
-        route_init(&p2, steps, 2U, NULL, NULL);
-        route_start(&p2, 0.0f, 0U);
-        route_set_speed(&p2, 55.0f, 55.0f);
-        d = 109.0f; now = 200U;
+        /* Track B mirror: LEFT with keep_side=+1 rejects bridged 10-bit left dash (0x03FF) and
+         * triggers LEFT cleanly on GRAY_NONE past probe offset. */
+        const RouteStep steps_b[] = {
+            ROUTE_ARC_LEFT_KEEP(130.0f, 240, 65.0f, 1),
+            ROUTE_STOP(81.0f, 195, 65.0f),
+        };
+        RoutePlanner pb;
+        route_init(&pb, steps_b, 2U, NULL, NULL);
+        assert(pb.valid && route_side_dash_keep_dir(&pb) == 1);
+        route_start(&pb, 0.0f, 0U);
+        route_set_speed(&pb, 55.0f, 55.0f);
+        d = 107.5f; now = 200U;
         for (int i = 0; i < 4; ++i) {
             d += 0.2f; now += 2U;
-            route_update_pose(&p2, gray_classify(0x0180U, true, 0.0f), d, 0.0f, now, d, 0.0f);
+            route_update_pose(&pb, gray_classify(0x0180U, true, 0.0f), d, 0.0f, now, d, 0.0f);
+        }
+        const uint16_t false_dashes_b[4] = { 0x01FCU, 0x00FFU, 0x03FFU, 0x07FFU };
+        for (int f_idx = 0; f_idx < 4; ++f_idx) {
+            for (int i = 0; i < 6; ++i) {
+                d += 0.2f; now += 2U;
+                route_update_pose(&pb, gray_classify(false_dashes_b[f_idx], true, 0.0f), d, 0.0f, now, d, 0.0f);
+                assert(pb.state == ROUTE_FOLLOW);
+            }
+        }
+        /* GRAY_NONE before probe offset (d < 113 cm) must NOT trigger early. */
+        d = 110.0f;
+        for (int i = 0; i < 4; ++i) {
+            d += 0.2f; now += 2U;
+            route_update_pose(&pb, gray_classify(0U, true, 0.0f), d, 0.0f, now, d, 0.0f);
+            assert(pb.state == ROUTE_FOLLOW);
         }
         d = 114.0f;
-        for (int i = 0; i < 4 && p2.state != ROUTE_EXECUTING; ++i) {
+        for (int i = 0; i < 4 && pb.state != ROUTE_EXECUTING; ++i) {
             d += 0.2f; now += 2U;
-            route_update_pose(&p2, gray_classify(0U, true, 0.0f), d, 0.0f, now, d, 0.0f);
+            route_update_pose(&pb, gray_classify(0U, true, 0.0f), d, 0.0f, now, d, 0.0f);
         }
-        assert(p2.state == ROUTE_EXECUTING && p2.failure == ROUTE_FAILURE_NONE);
+        assert(pb.state == ROUTE_EXECUTING && pb.failure == ROUTE_FAILURE_NONE);
     }
 #endif
 }

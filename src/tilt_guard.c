@@ -11,8 +11,8 @@ static float tilt_angle_deg_with_inv_norm(const TiltGuard *g, float ax, float ay
     if (g->baseline_valid) {
         if (!isfinite(inv_norm) || inv_norm > 10.0f) return NAN;
         float dot = (ax * g->base_x_g + ay * g->base_y_g + az * g->base_z_g) * inv_norm;
-        if (dot > 1.0f) dot = 1.0f;
-        else if (dot < -1.0f) dot = -1.0f;
+        if (dot >= 1.0f) return 0.0f;
+        if (dot <= -1.0f) return 180.0f;
         /* 用项目已链接的 atan2f + sqrtf 替代 acosf，避免 newlib 引入额外数学库占用 Flash。 */
         float sin_mag = sqrtf(fmaxf(0.0f, 1.0f - dot * dot));
         return atan2f(sin_mag, dot) * 57.2957795131f;
@@ -55,7 +55,6 @@ bool tilt_guard_update(TiltGuard *g, float ax, float ay, float az, float dt)
         g->above_threshold_s = 0.0f;
         return true;
     }
-    float inv_mag = fast_inv_sqrtf(mag_sq);
     if (!g->primed) {
         g->x_g = ax;
         g->y_g = ay;
@@ -71,10 +70,13 @@ bool tilt_guard_update(TiltGuard *g, float ax, float ay, float az, float dt)
     if (!isfinite(g->pitch_deg)) return false;
     bool current_ok;
     if (g->baseline_valid) {
-        if (!isfinite(inv_mag) || inv_mag > 10.0f) return false;
-        float dot = (ax * g->base_x_g + ay * g->base_y_g + az * g->base_z_g) * inv_mag;
-        current_ok = dot >= PITCH_STOP_COS_THRESHOLD;
+        /* raw_dot / sqrt(mag_sq) >= cos(40°) 等价于 raw_dot >= 0 且 raw_dot^2 >= cos^2(40°) * mag_sq，
+         * 免除每 2 ms 一次冗余 fast_inv_sqrtf。 */
+        float raw_dot = ax * g->base_x_g + ay * g->base_y_g + az * g->base_z_g;
+        current_ok = (raw_dot >= 0.0f) &&
+                     (raw_dot * raw_dot >= (PITCH_STOP_COS_THRESHOLD * PITCH_STOP_COS_THRESHOLD) * mag_sq);
     } else {
+        float inv_mag = fast_inv_sqrtf(mag_sq);
         float current_pitch = tilt_angle_deg_with_inv_norm(g, ax, ay, az, inv_mag);
         if (!isfinite(current_pitch)) return false;
         current_ok = current_pitch <= MPU6050_PITCH_STOP_DEG;

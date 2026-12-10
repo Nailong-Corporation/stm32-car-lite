@@ -10,7 +10,7 @@
 
 ## 0. 工作边界与报告口径
 
-- 本项目（`stm32-car-lite`）：STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 / **8 位 BLHeli_S 架构电调（固定单向）**（`PB11/TIM2_CH4`，默认 `400 Hz` PWM、`ESC_BIDIRECTIONAL=0` 单向 `1000 µs` 解锁 / `1000~2000 µs` 固定方向油门映射；信号线接 `PB11`、地线接 `GND` 共地，若带 BEC +5 V 红线不接）+ **16 路多路复用数字灰度**（`GRAY_BUS_MODE` 编译期三选一：默认方式二 5-GPIO `PA10=As(5V耐压FT), PA1..PA4=S0..S3` / 8 路软件 I²C `PA4/PA5` / 8 路硬件 USART2 `PA2/PA3`）+ 1000 线 1:10 编码器（25 mm 轮）+ MPU6050（支持任意 3D 竖装轴映射），C / STM32Cube HAL，
+- 本项目（`stm32-car-lite`）：STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 / **8 位 BLHeli_S 架构电调（固定单向）**（`PA15/TIM2_CH1`，`TIM2_PARTIAL_1` + `SWJ_NOJTAG` 保留 SWD `PA13/PA14`，默认 `400 Hz` PWM、`ESC_BIDIRECTIONAL=0` 单向 `1000 µs` 解锁 / `1000~2000 µs` 固定方向油门映射；信号线接 `PA15` [A15 载板 `J18` 含 `R5` `10 kΩ` 下拉]、地线接 `GND` 共地，若带 BEC +5 V 红线不接）+ **16 路多路复用数字灰度**（`GRAY_BUS_MODE` 编译期四选一：默认 `GRAY_BUS_ADC` `PA0=As, PA1..PA4=S0..S3` / 方式二 5-GPIO `PA10=As(5V耐压FT), PA1..PA4=S0..S3` / 8 路软件 I²C `PA4/PA5` / 8 路硬件 USART2 `PA2/PA3`）+ 1000 线 1:10 编码器（25 mm 轮）+ MPU6050（支持任意 3D 竖装轴映射），C / STM32Cube HAL，
   HSI/2 × PLL16 = 64 MHz，唯一 PlatformIO 环境 `genericSTM32F103C8`。
 - **默认只做软件与主机验证**：可以读代码、改固件/测试/文档、跑 `sh test/run_host_tests.sh` 与 `pio run`。
 - **不要擅自烧录、复位、写内存、发 START 或驱动电机**。需要现场信息时，先只读（DAP halt → 读 → resume → detach），
@@ -105,7 +105,7 @@
 | 入口速度上限 / 转弯外轮 / 角点横线保持 / 滚动与环岛圆弧轴速 | 表内 `turn_speed`（≤ `WHEEL_TARGET_MAX_CM_S`）；实测轮速超限 → `ROUTE_BRAKING`（双轮 0） |
 | 入口 BRAKING 界限 | `2000 ms` / `24 cm` / 航向变化超限 → 转 `RECOVERING`（**不是**无线起转） |
 | 出弯 CLEARING 与提速 | 非圆弧 `min(turn_speed, JUNCTION_EXIT_SPEED_CM_S = 60)`；滚动圆弧保持 `arc_exit_speed_cm_s`（`turn_speed`）。圆弧与非圆弧转弯离口后经 `post_turn_aligning` 门禁（连续 3 帧窄线居中 `\|position\|<=1.5`、航向 `<=0.06 rad`、角速度 `<=0.50 rad/s`）：未达标前按 `POST_TURN_SLOW_ACCEL_CM_S2(250)` 缓升并封顶 `90 cm/s`，达标后切 `TURN_EXIT_ACCEL_CM_S2(1000)` 弹射提速 |
-| 纯巡线三档速度配置（`SPEED_PROFILE=1/2/3`，`PRESET_ROUTE_ENABLED=0`） | 赛道无关物理抓地模型（`VEHICLE_MASS_KG=0.2`、`DOWNFORCE_MIN/MAX_N=1/5`、`TIRE_MU_STATIC/KINETIC=0.75/0.55`，均支持 `-D` 覆盖）：<br>• **`1` 稳定版 (`STABLE`，默认)**：`ESC=0` `100/80`、`ESC=1` `120/100 cm/s`，假设负压 `1.0 N`、`μ_lat=0.8·μ_k`、`ESC_CRUISE=0.35`（弯道动态增压至 `0.65`）<br>• **`2` 快速版 (`FAST`)**：`ESC=0` `125/100`、`ESC=1` `150/120 cm/s`，假设负压 `2.0 N`、`μ_lat=μ_k`、`ESC_CRUISE=0.50`<br>• **`3` 极速版 (`EXTREME`)**：`ESC=0` `145/115`、`ESC=1` `165/140 cm/s`，假设负压 `3.5 N`、`μ_lat=0.9·μ_s`、`ESC_CRUISE=0.70` |
+| 纯巡线三档速度配置（`SPEED_PROFILE=1/2/3`，`PRESET_ROUTE_ENABLED=0`） | 赛道无关物理抓地模型（`VEHICLE_MASS_KG=0.2`、`DOWNFORCE_MIN/MAX_N=1/5`、`TIRE_MU_STATIC/KINETIC=0.75/0.55`，均支持 `-D` 覆盖）：<br>• **`1` 稳定版 (`STABLE`，默认)**：`ESC=0` `100/80`、`ESC=1` `120/100 cm/s`，假设负压 `1.0 N`、`μ_lat=0.8·μ_k`、`ESC_CRUISE=0.60`（`1600 µs`，比赛路径 `PRECHARGE/CRUISE/BRAKE/CORNER` 均默认 `0.60` / `1600 µs`）<br>• **`2` 快速版 (`FAST`)**：`ESC=0` `125/100`、`ESC=1` `150/120 cm/s`，假设负压 `2.0 N`、`μ_lat=μ_k`、`ESC_CRUISE=0.70`<br>• **`3` 极速版 (`EXTREME`)**：`ESC=0` `145/115`、`ESC=1` `165/140 cm/s`，假设负压 `3.5 N`、`μ_lat=0.9·μ_s`、`ESC_CRUISE=0.80` |
 | 通过型节点 | 不降速、不置 `post_turn_slow`（已删除 `<3` 口行 `COMPONENT_RECOVERY_SPEED_CM_S` 降速特例） |
 | 满速 / 前馈 | `VEHICLE_MAX_SPEED_CM_S = 240`（初值，待 25 mm 轮实测），`SPEED_FEEDFORWARD = 255/240` |
 | 单轮天花板 | `WHEEL_TARGET_MAX_CM_S = 500`（`route_init()` 额外校验 `cruise_speed <= min(VEHICLE_MAX_SPEED_CM_S, WHEEL_TARGET_MAX_CM_S)`） |
@@ -183,7 +183,7 @@
   连续 2 周期超 `2000 µs` 或单次 `>= 4000 µs` 才锁存 `LINE_STOP_FAULT`，仅在受控行驶时 arm；tolerates 单帧 2 ms I²C 重试超时）。
   触发值写 `task_timing_fault_us`，IDLE/STOPPED 只留峰值 `task_overrun_peak_us`。
 - `platformio.ini` **禁止开启 `-flto`**：GCC 7.2.1 下 `-flto` 会导致 `src/stm32f1xx_it.c` 中的 `SysTick_Handler` / `HardFault_Handler` 被汇编启动文件的 `.weak Default_Handler` 覆盖而死锁；交叉构建后可用 `arm-none-eabi-nm` 复核 `SysTick_Handler` 地址独立于 `Default_Handler`。
-- 无刷负压风扇（`src/esc.c`）：`PB11 / TIM2_CH4`（`TIM2_PARTIAL_2`），上电 `1000 µs` 解锁，IMU 校准期间停转，START 先软启动预增压 `3.0 s` 再起步，直道/刹车/圆弧及纯巡线高偏角/高角速度（`>= 2.5 rad/s`）动态协同，任何停止或异常立即归零停转。
+- 无刷负压风扇（`src/esc.c`）：`PA15 / TIM2_CH1`（`TIM2_PARTIAL_1` + `SWJ_NOJTAG` 保留 SWD `PA13/PA14`，`PB11` 释放不再占用），上电先拉低 `PA15` 再输出 `1000 µs` 解锁，IMU 校准期间停转，START 先软启动预增压 `3.0 s` 再起步，直道/刹车/圆弧及纯巡线高偏角/高角速度（`>= 2.5 rad/s`）动态协同，任何停止或异常立即归零停转。
   **不要放宽计时保护**：若超预算，先看 `imu_retry_count/imu_fault_count` 与 `task_overrun_peak_us`。
 - IWDG 只作卡死复位退路；不要在运行中冻结看门狗后宣称“暂停会安全停车”。
 

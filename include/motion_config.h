@@ -216,32 +216,32 @@
 #endif
 
 /* ==================== 无刷负压风扇启用开关与动态协同油门 ====================
- * 0：关闭负压风扇动态油门（PB11/TIM2_CH4 仍持续输出 ESC_IDLE_US 零油门脉宽
+ * 0：关闭负压风扇动态油门（PA15/TIM2_CH1 仍持续输出 ESC_IDLE_US 零油门脉宽
  *    [BLHeli_S 单向默认 1000 us / 双向 1500 us] 让已接电调解锁静音，
  *    强制锁定停转并跳过 START 后 3.0 s 预增压直接起步）；
  * 1：启用无刷负压风扇动态协同控制（可通过 -DESC_ENABLED=1 编译参数覆盖）。
  * 待机/停车/IMU 校准恒为 0；START 后先按 ESC_PRECHARGE_THROTTLE 预建立负压再放车轮起步；
  * 行驶中随直道 / 弯前重刹 / 圆弧过弯动态调节负压，兼顾抓地力与电池压降。 */
 #ifndef ESC_ENABLED
-#define ESC_ENABLED                   0
+#define ESC_ENABLED                   1
 #endif
 #if ESC_ENABLED != 0 && ESC_ENABLED != 1
 #error "ESC_ENABLED must be 0 or 1"
 #endif
 #ifndef ESC_PRECHARGE_THROTTLE
-#define ESC_PRECHARGE_THROTTLE        0.35f
+#define ESC_PRECHARGE_THROTTLE        0.60f /* 60% 油门 -> 1600 us */
 #endif
 #ifndef ESC_PRECHARGE_TIME_S
 #define ESC_PRECHARGE_TIME_S          3.0f
 #endif
 #ifndef ESC_CRUISE_THROTTLE
-#define ESC_CRUISE_THROTTLE           0.35f
+#define ESC_CRUISE_THROTTLE           0.60f /* 60% 油门 -> 1600 us 稳态负压 */
 #endif
 #ifndef ESC_BRAKE_THROTTLE
-#define ESC_BRAKE_THROTTLE            0.65f
+#define ESC_BRAKE_THROTTLE            0.60f /* 60% 油门 -> 1600 us（不低于直道巡航负压） */
 #endif
 #ifndef ESC_CORNER_THROTTLE
-#define ESC_CORNER_THROTTLE           0.65f
+#define ESC_CORNER_THROTTLE           0.60f /* 60% 油门 -> 1600 us（过弯维持设定负压） */
 #endif
 #ifndef ESC_SLEW_PER_S
 #define ESC_SLEW_PER_S                3.5f
@@ -640,7 +640,7 @@
 #define PROFILE_DOWNFORCE_ASSUMED_N    DOWNFORCE_MIN_N
 #define PROFILE_GRIP_MU                (0.8f * TIRE_MU_KINETIC)
 #define PROFILE_TRACTION_MU            (0.85f * TIRE_MU_STATIC)
-#define PROFILE_ESC_CRUISE_THROTTLE    0.35f
+#define PROFILE_ESC_CRUISE_THROTTLE    0.60f
 #elif SPEED_PROFILE == SPEED_PROFILE_FAST
 #define PROFILE_LINE_SPEED_ESC_CM_S    150.0f
 #define PROFILE_LINE_SPEED_NO_ESC_CM_S 125.0f
@@ -649,7 +649,7 @@
 #define PROFILE_DOWNFORCE_ASSUMED_N    2.0f
 #define PROFILE_GRIP_MU                TIRE_MU_KINETIC
 #define PROFILE_TRACTION_MU            (0.5f * (TIRE_MU_KINETIC + TIRE_MU_STATIC))
-#define PROFILE_ESC_CRUISE_THROTTLE    0.50f
+#define PROFILE_ESC_CRUISE_THROTTLE    0.70f
 #else /* SPEED_PROFILE_EXTREME */
 #define PROFILE_LINE_SPEED_ESC_CM_S    165.0f
 #define PROFILE_LINE_SPEED_NO_ESC_CM_S 145.0f
@@ -658,7 +658,7 @@
 #define PROFILE_DOWNFORCE_ASSUMED_N    3.5f
 #define PROFILE_GRIP_MU                (0.9f * TIRE_MU_STATIC)
 #define PROFILE_TRACTION_MU            TIRE_MU_STATIC
-#define PROFILE_ESC_CRUISE_THROTTLE    0.70f
+#define PROFILE_ESC_CRUISE_THROTTLE    0.80f
 #endif
 
 #if ESC_ENABLED

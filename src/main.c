@@ -62,7 +62,9 @@ static bool clock_init(void)
     while ((RCC->CR & RCC_CR_PLLRDY) != 0U) {
         if (++spin > 50000U) return false;
     }
-    MODIFY_REG(FLASH->ACR, FLASH_ACR_LATENCY, FLASH_ACR_PRFTBE | FLASH_ACR_LATENCY_2);
+    /* 注意：CMSIS 中 FLASH_ACR_LATENCY_2 是位掩码 bit2 (0x04 = 4 WS)，
+     * 64 MHz 正确 2 个等待周期应使用 HAL 常量 FLASH_LATENCY_2 (0x02)。 */
+    MODIFY_REG(FLASH->ACR, FLASH_ACR_LATENCY, FLASH_ACR_PRFTBE | FLASH_LATENCY_2);
     MODIFY_REG(RCC->CFGR,
                RCC_CFGR_HPRE | RCC_CFGR_PPRE1 | RCC_CFGR_PPRE2 | RCC_CFGR_PLLSRC | RCC_CFGR_PLLMULL,
                RCC_CFGR_HPRE_DIV1 | RCC_CFGR_PPRE1_DIV2 | RCC_CFGR_PPRE2_DIV1 | RCC_CFGR_PLLMULL16);
@@ -240,6 +242,7 @@ int main(void)
     g_diagnostics.gray_channel_count = (uint8_t)GRAY_CHANNEL_COUNT;
     g_diagnostics.gray_adc_threshold = gray_driver_adc_threshold();
     g_diagnostics.esc_enabled = ESC_ENABLED != 0;
+    g_diagnostics.blackbox_log_enabled = BLACKBOX_LOG_ENABLED != 0;
     (void)button_press(init_ms);
     for (;;) {
         uint32_t now_ms = HAL_GetTick();
@@ -530,9 +533,11 @@ int main(void)
             g_diagnostics.route_arc_disabled_reason = follow.route.arc_disabled_reason;
             g_diagnostics.gray_fault_streak = follow.gray_fault_streak;
             g_diagnostics.gray_fault_count = follow.gray_fault_count;
+#if BLACKBOX_LOG_ENABLED
             g_diagnostics.stop_snapshot = follow.stop_snapshot;
             g_diagnostics.turn_exit[0] = follow.turn_exit[0];
             g_diagnostics.turn_exit[1] = follow.turn_exit[1];
+#endif
             g_diagnostics.imu_yaw_rate_rad_s = follow.yaw_rate_rad_s;
             g_diagnostics.outer_omega_ref_rad_s = follow.outer_omega_ref_rad_s;
             g_diagnostics.ladrc_z1_rad_s = follow.inner_yaw.z1;

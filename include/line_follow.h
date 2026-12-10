@@ -37,6 +37,7 @@ typedef struct {
     uint32_t ms;
     float heading_rad;
 } HeadingHistorySample;
+#if BLACKBOX_LOG_ENABLED
 /* 停车时在清零输出之前锁存；正常采样不覆盖，START/自动恢复接受后清空。
  * 只保存在 RAM，复位/断电后丢失；数据用于停稳后读取，不要求运行中断点。 */
 typedef struct {
@@ -116,6 +117,7 @@ typedef struct {
     NavigationTraceSample samples[NAVIGATION_TRACE_CAPACITY];
     uint16_t next, count;
 } NavigationTrace;
+#endif
 typedef struct {
     LineState state;
     LineStopReason stop_reason;
@@ -170,9 +172,11 @@ typedef struct {
     GrayObservation observation;
     EncoderCounts sample_counts;
     RouteState route_state_before_update;
+#if BLACKBOX_LOG_ENABLED
     LineStopSnapshot stop_snapshot;
     TurnExitDiagnostics turn_exit[2]; /* 前两个弯的离口角度记录，START清零。 */
     TurnTrace turn_trace; /* 接受人工 START 清零；停止后读取 follow.turn_trace。 */
+#endif
     HeadingSource heading_source;
     HeadingFallbackReason heading_fallback_reason;
     uint32_t heading_fallback_ms; /* Sticky until line_follow_init / MCU reset. */
@@ -204,7 +208,9 @@ typedef struct {
      * 旧换算 world = h − π/2 会把本行 waypoint 算到车后，位姿触发在 d≈0 就接受动作
      * （现场表现为一按 START 就左转，而不是先直行）。 */
     float imu_heading_offset_rad;
+#if BLACKBOX_LOG_ENABLED
     NavigationTrace navigation_trace;
+#endif
 } LineFollow;
 void line_follow_init(LineFollow *follow, OdometryCalibration calibration,
                        const RouteStep *steps, size_t count,

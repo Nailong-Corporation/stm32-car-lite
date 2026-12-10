@@ -28,6 +28,12 @@ typedef struct { void *Instance; I2C_InitTypeDef Init; } I2C_HandleTypeDef;
 #define __HAL_RCC_I2C1_FORCE_RESET() ((void)0)
 #define __HAL_RCC_I2C1_RELEASE_RESET() ((void)0)
 #define __HAL_AFIO_REMAP_I2C1_ENABLE() ((void)0)
+#ifndef __HAL_AFIO_REMAP_TIM2_PARTIAL_1
+#define __HAL_AFIO_REMAP_TIM2_PARTIAL_1() ((void)0)
+#endif
+#ifndef __HAL_AFIO_REMAP_SWJ_NOJTAG
+#define __HAL_AFIO_REMAP_SWJ_NOJTAG() ((void)0)
+#endif
 HAL_StatusTypeDef HAL_I2C_Init(I2C_HandleTypeDef *i2c);
 HAL_StatusTypeDef HAL_I2C_DeInit(I2C_HandleTypeDef *i2c);
 uint32_t HAL_I2C_GetError(I2C_HandleTypeDef *i2c);
@@ -49,12 +55,13 @@ typedef struct {
 } TIM_ClockConfigTypeDef;
 extern GPIO_TypeDef fake_gpio_a, fake_gpio_b, fake_gpio_c;
 extern TIM_TypeDef fake_tim3;
-extern TIM_TypeDef fake_tim1, fake_tim4;
+extern TIM_TypeDef fake_tim1, fake_tim2, fake_tim4;
 #define GPIOA (&fake_gpio_a)
 #define GPIOB (&fake_gpio_b)
 #define GPIOC (&fake_gpio_c)
 #define TIM3 (&fake_tim3)
 #define TIM1 (&fake_tim1)
+#define TIM2 (&fake_tim2)
 #define TIM4 (&fake_tim4)
 #define GPIO_PIN_0 (1U << 0)
 #define GPIO_PIN_1 (1U << 1)
@@ -100,6 +107,7 @@ extern TIM_TypeDef fake_tim1, fake_tim4;
 #define __HAL_RCC_GPIOC_CLK_ENABLE() ((void)0)
 #define __HAL_RCC_TIM3_CLK_ENABLE() ((void)0)
 #define __HAL_RCC_TIM1_CLK_ENABLE() ((void)0)
+#define __HAL_RCC_TIM2_CLK_ENABLE() ((void)0)
 #define __HAL_RCC_TIM4_CLK_ENABLE() ((void)0)
 #define __HAL_TIM_SET_COMPARE(timer, channel, value) ((timer)->Instance->compare[channel] = (value))
 #define __HAL_TIM_SET_COUNTER(timer, value) ((timer)->Instance->counter = (value))

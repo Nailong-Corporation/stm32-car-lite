@@ -7,6 +7,7 @@
 
 #include "control_config.h"
 #include "esc.h"
+#include "fast_math.h"
 #include "gray_sensor.h"
 #include "line_follow.h"
 #include "motion_config.h"
@@ -75,6 +76,10 @@ static void test_esc_ramp_and_interlock(void)
     assert(esc_throttle_to_pulse_us(NAN, 1500U, 2000U) == 1500U);
     assert(esc_throttle_to_pulse_us(1.5f, 1500U, 2000U) == 2000U);
     assert(esc_throttle_to_pulse_us(0.5f, 1500U, 1500U) == 1500U);
+    assert(esc_throttle_to_pulse_us(ESC_PRECHARGE_THROTTLE, 1000U, 2000U) == 1600U);
+    assert(esc_throttle_to_pulse_us(ESC_CRUISE_THROTTLE, 1000U, 2000U) == 1600U);
+    assert(esc_throttle_to_pulse_us(ESC_BRAKE_THROTTLE, 1000U, 2000U) == 1600U);
+    assert(esc_throttle_to_pulse_us(ESC_CORNER_THROTTLE, 1000U, 2000U) == 1600U);
     printf("  [PASS] ESC precharge, dynamic throttle ramp, BLHeli_S pulse mapping, and emergency cutoff\n");
 }
 
@@ -251,9 +256,49 @@ static void test_lite_corner_arc_and_esc_coordination(void)
            CORNER_ARC_RADIUS_CM, GRAY_FORWARD_OFFSET_CM, min_inner_target, corner_esc);
 }
 
+static void test_fast_math_primitives(void)
+{
+    assert(fast_isfinitef(0.0f) == 1);
+    assert(fast_isfinitef(-0.0f) == 1);
+    assert(fast_isfinitef(1.0e-40f) == 1);
+    assert(fast_isfinitef(-1.0e-40f) == 1);
+    assert(fast_isfinitef(3.4028234e38f) == 1);
+    assert(fast_isfinitef(-3.4028234e38f) == 1);
+    assert(fast_isfinitef(INFINITY) == 0);
+    assert(fast_isfinitef(-INFINITY) == 0);
+    assert(fast_isfinitef(NAN) == 0);
+    assert(fast_isfinitef(-NAN) == 0);
+
+    const float vals[] = {-INFINITY, -100.0f, -2.5f, -1.0f, -1.0e-40f, -0.0f,
+                          0.0f, 1.0e-40f, 1.0f, 2.5f, 100.0f, INFINITY};
+    size_t n = sizeof(vals) / sizeof(vals[0]);
+    for (size_t i = 0; i < n; ++i) {
+        for (size_t j = 0; j < n; ++j) {
+            float a = vals[i], b = vals[j];
+            float fmn = fast_fminf(a, b);
+            float fmx = fast_fmaxf(a, b);
+            float rmn = fminf(a, b);
+            float rmx = fmaxf(a, b);
+            assert(fmn == rmn && fmx == rmx);
+        }
+    }
+    assert(signbit(fast_fminf(-0.0f, 0.0f)) != 0);
+    assert(signbit(fast_fminf(0.0f, -0.0f)) != 0);
+    assert(signbit(fast_fmaxf(-0.0f, 0.0f)) == 0);
+    assert(signbit(fast_fmaxf(0.0f, -0.0f)) == 0);
+    assert(fast_fminf(NAN, 3.0f) == 3.0f);
+    assert(fast_fminf(3.0f, NAN) == 3.0f);
+    assert(fast_fmaxf(NAN, -3.0f) == -3.0f);
+    assert(fast_fmaxf(-3.0f, NAN) == -3.0f);
+    assert(isnan(fast_fminf(NAN, NAN)));
+    assert(isnan(fast_fmaxf(NAN, NAN)));
+    printf("  [PASS] fast_math IEEE-754 isfinite/fminf/fmaxf edge cases\n");
+}
+
 int main(void)
 {
     printf("Running stm32-car-lite refactor host tests...\n");
+    test_fast_math_primitives();
     test_esc_ramp_and_interlock();
     test_tilt_guard_vertical_and_inverted();
     test_odometry_25mm_1000line_500hz();

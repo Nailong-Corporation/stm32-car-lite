@@ -1,5 +1,6 @@
 #include "motor_command.h"
 #include "control_config.h"
+#include "fast_math.h"
 #include <math.h>
 
 /**

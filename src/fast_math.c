@@ -67,18 +67,42 @@ float fast_atan2f(float y, float x)
     return y < 0.0f ? -a : a;
 }
 
+static inline uint32_t float_sort_key(uint32_t bits)
+{
+    return (bits & 0x80000000U) ? ~bits : (bits | 0x80000000U);
+}
+
+float fast_fminf(float a, float b)
+{
+    uint32_t ba, bb;
+    memcpy(&ba, &a, sizeof(ba));
+    memcpy(&bb, &b, sizeof(bb));
+    if ((ba & 0x7FFFFFFFU) > 0x7F800000U) return b;
+    if ((bb & 0x7FFFFFFFU) > 0x7F800000U) return a;
+    return float_sort_key(ba) <= float_sort_key(bb) ? a : b;
+}
+
+float fast_fmaxf(float a, float b)
+{
+    uint32_t ba, bb;
+    memcpy(&ba, &a, sizeof(ba));
+    memcpy(&bb, &b, sizeof(bb));
+    if ((ba & 0x7FFFFFFFU) > 0x7F800000U) return b;
+    if ((bb & 0x7FFFFFFFU) > 0x7F800000U) return a;
+    return float_sort_key(ba) >= float_sort_key(bb) ? a : b;
+}
+
 #if defined(STM32F1)
 float fast_inv_sqrtf(float x)
 {
     if (!isfinite(x) || x <= 0.0f) return NAN;
-    /* 平方根倒数初值 + 3 轮牛顿迭代乘法（无浮点除法）：全 float32 精度。 */
+    /* 平方根倒数初值 + 2 轮牛顿迭代乘法（无浮点除法）：相对误差 < 5e-6。 */
     float half = 0.5f * x;
     uint32_t bits;
     memcpy(&bits, &x, sizeof(bits));
     bits = 0x5f375a86U - (bits >> 1);
     float y;
     memcpy(&y, &bits, sizeof(y));
-    y = y * (1.5f - half * y * y);
     y = y * (1.5f - half * y * y);
     y = y * (1.5f - half * y * y);
     return y;

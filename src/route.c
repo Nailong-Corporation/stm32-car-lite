@@ -1392,12 +1392,13 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         if (keep_dir != 0 && gate_ready && !keep_line_end && kind != JUNCTION_EVIDENCE_NONE) {
             bool same_side_dash = (s.action == RIGHT && keep_dir < 0) ||
                                   (s.action == LEFT && keep_dir > 0);
-            uint16_t far_target_mask = (s.action == RIGHT) ? 0xC000U : 0x0003U;
-            if (same_side_dash && o.line_mask != GRAY_MASK_ALL &&
-                (o.region_count != 1U || o.white_count < 9U ||
-                 (o.line_mask & far_target_mask) != far_target_mask)) {
-                /* 虚线与目标转向同侧（Row 27）：真实 90° 实线 L 折角必为单区连续 >=9 路且覆盖最外 2 路，
-                 * 彻底过滤带缝或贴边并线的 6~8 路平行虚线，防止在门禁区内提前误转。 */
+            if (same_side_dash && o.line_mask != GRAY_MASK_ALL) {
+                /* 虚线与目标转向同侧（Row 27：A 赛道右侧虚线+右转 / B 赛道左侧虚线+左转）：
+                 * 实测 16 路灰度在 keep 偏置下会把“实线 + 1 路蓝缝 + 虚线方块”桥接为 10 路连续宽带
+                 *（如 0xFFC0 / 0x03FF，已覆盖最外 2 路），单帧掩码与真实 90° L 折角不可区分，
+                 * 导致门禁区内（段距前 ~12 cm）即被虚线方块提前误转；
+                 * 因此同侧虚线行屏蔽非全白分支触发，仅在越过真实 L 折角尽头进入 GRAY_NONE
+                 *（keep_line_end，d - origin >= segment_length - GRAY_FORWARD_OFFSET_CM）时授权转向。 */
                 kind = JUNCTION_EVIDENCE_NONE;
                 sides = 0;
             } else if (p->capture_line_seen && o.white_count >= GRAY_JUNCTION_WIDE_MIN_BITS) {

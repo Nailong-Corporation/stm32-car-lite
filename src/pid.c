@@ -1,4 +1,5 @@
 #include "pid.h"
+#include "fast_math.h"
 #include <math.h>
 
 /**
