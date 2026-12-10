@@ -48,6 +48,10 @@ typedef struct {
     { (len), 0U, LEFT,       (cruise), (turn_spd), (float)(keep_side), true, 0.0f, 0.0f }
 #define ROUTE_ARC_RIGHT_KEEP(len, cruise, turn_spd, keep_side) \
     { (len), 0U, RIGHT,      (cruise), (turn_spd), (float)(keep_side), true, 0.0f, 0.0f }
+#define ROUTE_ARC_LEFT_KEEP_R(len, cruise, turn_spd, keep_side, radius_cm) \
+    { (len), 0U, LEFT,       (cruise), (turn_spd), (float)(keep_side), true, 0.0f, (radius_cm) }
+#define ROUTE_ARC_RIGHT_KEEP_R(len, cruise, turn_spd, keep_side, radius_cm) \
+    { (len), 0U, RIGHT,      (cruise), (turn_spd), (float)(keep_side), true, 0.0f, (radius_cm) }
 #define ROUTE_PIVOT_LEFT(len, cruise, turn_spd, approach) \
     { (len), 0U, LEFT,       (cruise), (turn_spd), 0.0f, false, (approach), 0.0f }
 #define ROUTE_PIVOT_RIGHT(len, cruise, turn_spd, approach) \

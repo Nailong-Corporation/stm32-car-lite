@@ -40,18 +40,19 @@ static void test_esc_ramp_and_interlock(void)
     assert(ramp.active && !ramp.precharge_done);
     assert(nearf(out, ESC_PRECHARGE_THROTTLE, 0.01f));
 
-    /* 再跑 4 ms（累计 3.002 s）-> 完成预增压并向目标 0.90 爬升 */
+    /* 再跑 4 ms（累计 3.002 s）-> 完成预增压并向目标爬升（目标 0.90 须受 ESC_MAX_THROTTLE=0.80 硬上限截断） */
     for (int i = 0; i < 2; ++i) {
         out = esc_ramp_update(&ramp, true, 0.90f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, 3.5f, 0.002f);
     }
     assert(ramp.precharge_done);
-    assert(out > ESC_PRECHARGE_THROTTLE && out <= 0.90f);
+    assert(out > ESC_PRECHARGE_THROTTLE && out <= ESC_MAX_THROTTLE);
 
-    /* 继续推进至 0.90 稳态，再验证直道回落到 0.40 */
+    /* 继续推进至稳态 -> 必须严格钳死在 ESC_MAX_THROTTLE (0.80f)，不得到达 0.90；再验证直道回落到 0.40 */
     for (int i = 0; i < 100; ++i) {
         out = esc_ramp_update(&ramp, true, 0.90f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, 3.5f, 0.002f);
     }
-    assert(nearf(out, 0.90f, 0.005f));
+    assert(nearf(out, ESC_MAX_THROTTLE, 0.005f));
+    assert(out <= 0.8001f);
     for (int i = 0; i < 200; ++i) {
         out = esc_ramp_update(&ramp, true, 0.40f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, 3.5f, 0.002f);
     }
@@ -76,10 +77,11 @@ static void test_esc_ramp_and_interlock(void)
     assert(esc_throttle_to_pulse_us(NAN, 1500U, 2000U) == 1500U);
     assert(esc_throttle_to_pulse_us(1.5f, 1500U, 2000U) == 2000U);
     assert(esc_throttle_to_pulse_us(0.5f, 1500U, 1500U) == 1500U);
+    assert(nearf(ESC_MAX_THROTTLE, 0.80f, 1e-4f));
     assert(esc_throttle_to_pulse_us(ESC_PRECHARGE_THROTTLE, 1000U, 2000U) == 1600U);
     assert(esc_throttle_to_pulse_us(ESC_CRUISE_THROTTLE, 1000U, 2000U) == 1600U);
-    assert(esc_throttle_to_pulse_us(ESC_BRAKE_THROTTLE, 1000U, 2000U) == 1600U);
-    assert(esc_throttle_to_pulse_us(ESC_CORNER_THROTTLE, 1000U, 2000U) == 1600U);
+    assert(esc_throttle_to_pulse_us(ESC_BRAKE_THROTTLE, 1000U, 2000U) == 1800U);
+    assert(esc_throttle_to_pulse_us(ESC_CORNER_THROTTLE, 1000U, 2000U) == 1800U);
     printf("  [PASS] ESC precharge, dynamic throttle ramp, BLHeli_S pulse mapping, and emergency cutoff\n");
 }
 
@@ -180,8 +182,178 @@ static void test_speed_control_steer_priority(void)
     /* 无转向优先时右轮 PWM ≈ 200*(255/240) - 1.2*20 ≈ 188.5；转向优先应显著压低右轮 */
     float no_prio_right = 200.0f * SPEED_FEEDFORWARD + SPEED_KP * (200.0f - 220.0f);
     assert(cmd.right < no_prio_right - 20.0f);
-    printf("  [PASS] Speed control steer-priority saturation (L=%.1f, R=%.1f < %.1f)\n",
-           cmd.left, cmd.right, no_prio_right);
+    float turn_right = cmd.right;
+    /* 2. 直道满速双轮同饱和（微小纠偏 lt=240, rt=239, lm=rm=200）：
+     * 仅保留真实差模（raw_l - raw_r ≈ 2.86 PWM），不得把纵向超调 (~72 PWM) 错扣到右轮！ */
+    speed_control_reset(&sc);
+    assert(speed_control_update_decel(&sc, 240.0f, 239.0f, 200.0f, 200.0f,
+                                      0.002f, false, false, &cmd));
+    assert(cmd.enabled);
+    assert(nearf(cmd.left, MOTOR_PWM_LIMIT, 0.1f));
+    assert(cmd.right > 250.0f && cmd.right < 254.0f);
+    printf("  [PASS] Speed control steer-priority saturation (turn R=%.1f < %.1f; straight L=%.1f, R=%.1f)\n",
+           turn_right, no_prio_right, cmd.left, cmd.right);
+}
+
+static void test_stop_sprint_esc_cutoff_and_no_brake_arc(void)
+{
+    /* 1. 末段 ROUTE_STOP_SPRINT：出弯回正前保负压，回正且 >=10 cm 且稳态后锁存归零，
+     * 距终点 <=25 cm 与过终点丢线 CANDIDATE 期间均不重启风扇；多圈非末轮不关闭。 */
+    static const RouteStep sprint_steps[] = {
+        ROUTE_ARC_RIGHT_KEEP_R(60.0f, 130, 130.0f, -1, 14.0f),
+        ROUTE_STOP_SPRINT(120.0f, 240),
+    };
+    OdometryCalibration cal = {
+        LEFT_WHEEL_DIAMETER_CM, RIGHT_WHEEL_DIAMETER_CM,
+        LEFT_COUNTS_PER_WHEEL_REV, RIGHT_COUNTS_PER_WHEEL_REV,
+        WHEEL_TRACK_CM, 1, 1, true
+    };
+    LineFollow f;
+    line_follow_init(&f, cal, sprint_steps, 2U, NULL, NULL);
+    assert(f.route.valid);
+    assert(nearf(route_step_arc_radius_cm(&sprint_steps[0]), 14.0f, 1e-4f));
+    assert(route_side_dash_keep_dir(&f.route) == -1);
+
+    /* 验证非九宫格弯前不降速圆弧（cruise==turn==130, R=14）允许微小超调（134 cm/s）不触发 ROUTE_BRAKING；
+     * 而大幅超调（155 cm/s）仍必须触发 ROUTE_BRAKING。 */
+    {
+        RoutePlanner p;
+        route_init(&p, sprint_steps, 2U, NULL, NULL);
+        route_start(&p, 0.0f, 0U);
+        GrayObservation center = {.kind = GRAY_VALID, .line_mask = 0x18U, .white_count = 2U, .region_count = 1U, .position = 0.0f};
+        GrayObservation branch = {.kind = GRAY_VALID, .line_mask = 0xF8U, .white_count = 5U, .region_count = 1U, .position = 3.0f};
+        route_set_speed(&p, 134.0f, 134.0f);
+        for (int i = 0; i < 4; ++i) route_update(&p, center, 35.0f + 0.3f * (float)i, 0.0f, (uint32_t)(i * 2));
+        for (int i = 0; i < 5; ++i) route_update(&p, branch, 42.0f + 0.3f * (float)i, 0.0f, (uint32_t)(10 + i * 2));
+        assert(p.state == ROUTE_EXECUTING); /* 微小超调 134 <= 136.5 直接入弧，不急刹 */
+
+        route_start(&p, 0.0f, 0U);
+        route_set_speed(&p, 155.0f, 155.0f);
+        for (int i = 0; i < 4; ++i) route_update(&p, center, 35.0f + 0.3f * (float)i, 0.0f, (uint32_t)(i * 2));
+        for (int i = 0; i < 5; ++i) route_update(&p, branch, 42.0f + 0.3f * (float)i, 0.0f, (uint32_t)(10 + i * 2));
+        assert(p.state == ROUTE_BRAKING); /* 大幅超调 155 > 136.5 仍受硬门禁拦截 */
+
+        /* 九宫格单步半径（CORNER_ARC_GRID_RADIUS_CM）严格保持零容差 */
+        static const RouteStep grid_steps[] = {
+            ROUTE_ARC_RIGHT_R(28.0f, 50, 50.0f, CORNER_ARC_GRID_RADIUS_CM),
+            ROUTE_STOP(60.0f, 50, 50.0f),
+        };
+        route_init(&p, grid_steps, 2U, NULL, NULL);
+        route_start(&p, 0.0f, 0U);
+        route_set_speed(&p, 52.0f, 52.0f);
+        for (int i = 0; i < 4; ++i) route_update(&p, center, 6.0f + 0.2f * (float)i, 0.0f, (uint32_t)(i * 2));
+        for (int i = 0; i < 5; ++i) route_update(&p, branch, 10.0f + 0.2f * (float)i, 0.0f, (uint32_t)(10 + i * 2));
+        assert(p.state == ROUTE_BRAKING);
+    }
+
+    /* 2. 验证 near_node 提前增压（cruise==turn 无减速包络时，距节点 <= ESC_NEAR_NODE_LOOKAHEAD_CM 提前拉升至 0.85）
+     * 以及末段冲刺回正后关闭负压的全生命周期。 */
+    GraySensor gs;
+    gray_sensor_init(&gs);
+    float dt = 0.002f;
+    float cm_per_cnt = 3.14159265f * LEFT_WHEEL_DIAMETER_CM / LEFT_COUNTS_PER_WHEEL_REV;
+    float l_cm = 0.0f, r_cm = 0.0f;
+    uint8_t raw_center = GRAY_INVERT_ENABLED ? (uint8_t)~0x18U : 0x18U;
+    /* 启动进入 step 0（长度 60 cm）：起步距节点 60 > 48 cm -> ESC_CRUISE_THROTTLE(0.60)，
+     * 推进到 d >= 15 cm（距节点 <= 45 <= 48 cm）-> 自动拉升至 ESC_CORNER_THROTTLE(0.85) */
+    for (int i = 0; i < 12; ++i) {
+        uint32_t now = (uint32_t)(i * 2);
+        GrayObservation obs = gray_sensor_update(&gs, raw_center, false, 0.0f);
+        EncoderCounts ec = { (uint16_t)((int32_t)(l_cm / cm_per_cnt)), (uint16_t)((int32_t)(r_cm / cm_per_cnt)) };
+        line_follow_update_heading_sample(&f, obs, ec, now, dt, i == 4, HEADING_SAMPLE_OK, 0.0f);
+        l_cm += 0.1f; r_cm += 0.1f;
+    }
+    assert(f.state == LINE_TRACKING && f.route.index == 0U);
+    assert(nearf(line_follow_recommended_esc_throttle(&f), ESC_CRUISE_THROTTLE, 1e-4f));
+    /* 推进里程至 15 cm（剩余 45 cm <= ESC_NEAR_NODE_LOOKAHEAD_CM=48）-> 非九宫格直角弯自动拉升至 0.80 */
+    f.odometry.distance_cm = 15.0f;
+    assert(nearf(line_follow_recommended_esc_throttle(&f), ESC_CORNER_THROTTLE, 1e-4f));
+    assert(line_follow_recommended_esc_throttle(&f) <= ESC_MAX_THROTTLE + 1e-6f);
+
+    /* 3. 验证九宫格内直角弯（CORNER_ARC_GRID_RADIUS_CM）全程恒定 0.60，不因 near_node/制动/过弯/高角速度临时升压 */
+    {
+        static const RouteStep grid_esc_steps[] = {
+            ROUTE_ARC_RIGHT_R(28.0f, 50, 50.0f, CORNER_ARC_GRID_RADIUS_CM),
+            ROUTE_ARC_LEFT_R(58.0f, 185, 50.0f, CORNER_ARC_GRID_RADIUS_CM),
+            ROUTE_STOP_SPRINT(120.0f, 240),
+        };
+        LineFollow fg;
+        line_follow_init(&fg, cal, grid_esc_steps, 3U, NULL, NULL);
+        fg.state = LINE_TRACKING;
+        fg.route.index = 0U;
+        fg.route.origin_cm = 0.0f;
+        fg.odometry.distance_cm = 20.0f; /* near_node 期内 */
+        fg.route.state = ROUTE_FOLLOW;
+        fg.observation.position = 6.0f;
+        fg.yaw_rate_rad_s = 10.0f;
+        fg.braking_active = true;
+        fg.braking_required_cm_s2 = 400.0f;
+        assert(nearf(line_follow_recommended_esc_throttle(&fg), ESC_CRUISE_THROTTLE, 1e-4f));
+        fg.route.state = ROUTE_CANDIDATE;
+        assert(nearf(line_follow_recommended_esc_throttle(&fg), ESC_CRUISE_THROTTLE, 1e-4f));
+        fg.route.state = ROUTE_BRAKING;
+        assert(nearf(line_follow_recommended_esc_throttle(&fg), ESC_CRUISE_THROTTLE, 1e-4f));
+        fg.route.state = ROUTE_EXECUTING;
+        fg.route.arc_active = true;
+        assert(nearf(line_follow_recommended_esc_throttle(&fg), ESC_CRUISE_THROTTLE, 1e-4f));
+        fg.route.state = ROUTE_CLEARING;
+        fg.route.arc_active = false;
+        fg.route.arc_just_exited = true;
+        assert(nearf(line_follow_recommended_esc_throttle(&fg), ESC_CRUISE_THROTTLE, 1e-4f));
+        /* 九宫格内直穿长格（58/185/50）同样不临时升压 */
+        fg.route.index = 1U;
+        fg.route.state = ROUTE_FOLLOW;
+        fg.route.arc_just_exited = false;
+        assert(nearf(line_follow_recommended_esc_throttle(&fg), ESC_CRUISE_THROTTLE, 1e-4f));
+    }
+
+    /* 切到末段 ROUTE_STOP_SPRINT（step 1），先模拟刚出弯 post_turn_aligning=true：必须保持负压 */
+    f.route.index = 1U;
+    f.route.state = ROUTE_FOLLOW;
+    f.route.origin_cm = 60.0f;
+    f.odometry.distance_cm = 75.0f;
+    f.post_turn_aligning = true;
+    f.stop_sprint_esc_off = false;
+    assert(route_is_stop_sprint(&f.route));
+    assert(line_follow_recommended_esc_throttle(&f) > 0.5f);
+
+    /* 出弯回正完成，但距离尚不足 10 cm -> 仍保负压；达到 >=10 cm 且角速度平稳 -> 锁存关闭归零 */
+    f.post_turn_aligning = false;
+    f.route.post_turn_slow = false;
+    f.route.arc_just_exited = false;
+    f.yaw_rate_rad_s = 0.2f;
+    uint32_t t_ms = 30U;
+    f.odometry.distance_cm = 65.0f; /* 5 cm < 10 cm */
+    GrayObservation obs_c = gray_sensor_update(&gs, raw_center, true, 0.0f);
+    EncoderCounts ec_hold = { f.odometry.previous.left, f.odometry.previous.right };
+    line_follow_update_heading_sample(&f, obs_c, ec_hold, t_ms, dt, false, HEADING_SAMPLE_OK, 0.0f);
+    assert(!f.stop_sprint_esc_off);
+    assert(nearf(line_follow_recommended_esc_throttle(&f), ESC_CRUISE_THROTTLE, 1e-4f));
+
+    f.odometry.distance_cm = 72.0f; /* 12 cm >= 10 cm */
+    t_ms += 2U;
+    obs_c = gray_sensor_update(&gs, raw_center, true, 0.0f);
+    line_follow_update_heading_sample(&f, obs_c, ec_hold, t_ms, dt, false, HEADING_SAMPLE_OK, 0.0f);
+    assert(f.stop_sprint_esc_off);
+    assert(line_follow_recommended_esc_throttle(&f) == 0.0f);
+
+    /* 冲到距终点 <= 25 cm 与跨过终点线进入 CANDIDATE 丢线期：负压仍严格为 0，不被 near_node 重启 */
+    f.odometry.distance_cm = 175.0f; /* 距终点 5 cm < 25 cm */
+    assert(line_follow_recommended_esc_throttle(&f) == 0.0f);
+    f.route.state = ROUTE_CANDIDATE;
+    assert(line_follow_recommended_esc_throttle(&f) == 0.0f);
+
+    /* 多圈非末轮时 route_is_stop_sprint=false：不得关闭负压 */
+    f.route.state = ROUTE_FOLLOW;
+    f.route.repeat_count = 2U;
+    f.route.completed_laps = 0U;
+    assert(!route_is_stop_sprint(&f.route));
+    assert(line_follow_recommended_esc_throttle(&f) > 0.5f);
+
+    /* 停机清零锁存位 */
+    line_follow_stop(&f, LINE_STOP_ROUTE_COMPLETE);
+    assert(!f.stop_sprint_esc_off && line_follow_recommended_esc_throttle(&f) == 0.0f);
+    printf("  [PASS] Stop-sprint ESC cutoff, near-node pre-boost, and no-brake corner-arc entry tolerance\n");
 }
 
 static void test_lite_corner_arc_and_esc_coordination(void)
@@ -303,6 +475,7 @@ int main(void)
     test_tilt_guard_vertical_and_inverted();
     test_odometry_25mm_1000line_500hz();
     test_speed_control_steer_priority();
+    test_stop_sprint_esc_cutoff_and_no_brake_arc();
     test_lite_corner_arc_and_esc_coordination();
     printf("All stm32-car-lite refactor tests PASSED!\n");
     return 0;

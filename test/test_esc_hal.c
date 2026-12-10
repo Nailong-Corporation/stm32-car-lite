@@ -145,7 +145,9 @@ int main(void)
 #endif
     esc_set_throttle(1.0f);
 #if ESC_ENABLED
-    assert(fake_tim2.compare[0] == ESC_MAX_US);
+    /* 全局硬上限 ESC_MAX_THROTTLE (0.80f)：即使请求 1.0f 也必须截断至 80% 脉宽 */
+    uint16_t expected_cap = esc_throttle_to_pulse_us(ESC_MAX_THROTTLE, ESC_IDLE_US, ESC_MAX_US);
+    assert(fake_tim2.compare[0] == expected_cap);
 #else
     assert(fake_tim2.compare[0] == ESC_IDLE_US);
 #endif

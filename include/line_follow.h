@@ -165,6 +165,7 @@ typedef struct {
     bool post_turn_aligning; /* 出弯未完成灰度居中+实际航向对准：期间缓慢提速，达标后切快速提速。 */
     uint8_t post_turn_align_samples;
     float post_turn_heading_rad; /* 本次转弯期望出弯航向（供非位姿或编码器降级对准判据使用）。 */
+    bool stop_sprint_esc_off; /* 末段全速冲刺确认出弯回正后锁存关闭负压风扇。 */
     float startup_elapsed_s; /* 每次明确 START 重新计时。 */
     uint32_t last_reliable_ms;
     uint32_t sample_ms;

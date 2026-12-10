@@ -76,7 +76,7 @@
 
 | 类型 | 识别依据 | 过弯方式 |
 |---|---|---|
-| **主模式：局部 INS 滚动圆弧** | `corner_arc_enabled = true` | 节点确认瞬间锁存局部 INS，按本行 `arc_radius_cm`（`0` 用全局 `CORNER_ARC_RADIUS_CM = 11.5 cm`，九宫格用 `CORNER_ARC_GRID_RADIUS_CM = 11.5 cm`）圆弧切入，内轮全程正转，陀螺仪达设定角退出并按 `extra_out` 回退下一段原点 |
+| **主模式：局部 INS 滚动圆弧** | `corner_arc_enabled = true` | 节点确认瞬间锁存局部 INS，按本行 `arc_radius_cm`（`0` 用全局 `CORNER_ARC_RADIUS_CM = 11.5 cm`，九宫格用 `CORNER_ARC_GRID_RADIUS_CM = 9.5 cm`，非九宫格不降速直角弯 `[25..27]` 用 `14.0 cm`）圆弧切入，内轮全程正转，陀螺仪达设定角退出并按 `extra_out` 回退下一段原点 |
 | **备用：紧凑切点枢轴** | `corner_arc_enabled = false` | 确认后直走表内 `turn_approach_cm`（默认 `5.5 cm`），再由陀螺仪闭环精准转到设定角退出 |
 
 - 旧版重车/24 cm 探头与旧赛道遗留的显式短连接特例（`short_link`）、紧接电阻角点特例（`close_corner`）、虚线行特例（`route_scenario_dashed_row`）、三极管提前量特例（`TRANSISTOR_PIVOT_APPROACH_MIN_CM`）、盲行搜口（`turn_exit_search`）、回拨（`turn_rewind`）与 `component_recovery` 均已移除。
@@ -100,12 +100,12 @@
 |---|---|
 | `segment_length_cm` / 长短段 | **不再对 `<= 70 cm` 段强制截断到 `60 cm/s`**，`route_cruise_speed()` 直接按表内 `cruise_speed` 执行（`route_init` 校验 `<= min(VEHICLE_MAX_SPEED_CM_S, WHEEL_TARGET_MAX_CM_S)`） |
 | 弯前包络 | `base ≤ sqrt(v_entry² + 2·a_safe·d)`，末 `BRAKING_ENVELOPE_MARGIN_CM = 4` 硬压到入口速度 |
-| `a_safe` | `BRAKING_SAFE_DECEL_CM_S2 = 350`（轻量化 <200g + 负压起调值，待实车标定） |
-| 弯前撤前馈减速 | 所有 `segment_length_cm > 0 && action != STOP` 行包络生效且 `fast_measured + BRAKING_DECEL_ENGAGE_LEAD_CM_S(4) >= envelope_cap`（及圆弧收尾 `in_settle` / 刚出弯超速段）时激活 `decel_engaged`：`speed_control_update_decel()` 在 `overspeed <= 0` 保持 100% 稳态前馈，在 `overspeed ∈ [0, max(3.0, 0.04·common_t)]` 连续线性撤除共模巡航前馈（保留 `diff > BRAKING_DECEL_STEER_MIN_CM_S(1.2)` 外轮差速前馈），并仅在 `overspeed > BRAKING_DECEL_INTEGRAL_CLEAR_CM_S(1.5)` 时清正向速度积分；正常驱动启用 `SPEED_STEER_PRIORITY_ENABLED=1` 转向优先防推头 |
-| 入口速度上限 / 转弯外轮 / 角点横线保持 / 滚动与环岛圆弧轴速 | 表内 `turn_speed`（≤ `WHEEL_TARGET_MAX_CM_S`）；实测轮速超限 → `ROUTE_BRAKING`（双轮 0） |
+| `a_safe` | `BRAKING_SAFE_DECEL_CM_S2 = 450`（轻量化 <200g + 负压滑行减速度标定值） |
+| 弯前撤前馈减速 | 所有 `segment_length_cm > 0 && action != STOP` 行包络生效且 `fast_measured + BRAKING_DECEL_ENGAGE_LEAD_CM_S(4) >= envelope_cap`（及圆弧收尾 `in_settle` / 刚出弯超速段）时激活 `decel_engaged`：`speed_control_update_decel()` 在 `overspeed <= 0` 保持 100% 稳态前馈，在 `overspeed ∈ [0, max(3.0, 0.04·common_t)]` 连续线性撤除共模巡航前馈（保留 `diff > BRAKING_DECEL_STEER_MIN_CM_S(1.2)` 外轮差速前馈），并仅在 `overspeed > BRAKING_DECEL_INTEGRAL_CLEAR_CM_S(1.5)` 时清正向速度积分；正常驱动启用 `SPEED_STEER_PRIORITY_ENABLED=1` 转向优先（仅保留真实差模 `max(0, raw_outer - raw_inner)`，不把纵向加速饱和错扣到内轮，避免直道 240 cm/s 双轮饱和震荡） |
+| 入口速度上限 / 转弯外轮 / 角点横线保持 / 滚动与环岛圆弧轴速 | 表内 `turn_speed`（≤ `WHEEL_TARGET_MAX_CM_S`）；实测轮速超限 → `ROUTE_BRAKING`（双轮 0）；非九宫格（`R != CORNER_ARC_GRID_RADIUS_CM`）且弯前不降速（`turn_speed == cruise_speed`）的滚动圆弧允许 `+max(6.0, 0.05*limit)` 速度 PID 超调容差，九宫格与减速弯严格零容差 |
 | 入口 BRAKING 界限 | `2000 ms` / `24 cm` / 航向变化超限 → 转 `RECOVERING`（**不是**无线起转） |
 | 出弯 CLEARING 与提速 | 非圆弧 `min(turn_speed, JUNCTION_EXIT_SPEED_CM_S = 60)`；滚动圆弧保持 `arc_exit_speed_cm_s`（`turn_speed`）。圆弧与非圆弧转弯离口后经 `post_turn_aligning` 门禁（连续 3 帧窄线居中 `\|position\|<=1.5`、航向 `<=0.06 rad`、角速度 `<=0.50 rad/s`）：未达标前按 `POST_TURN_SLOW_ACCEL_CM_S2(250)` 缓升并封顶 `90 cm/s`，达标后切 `TURN_EXIT_ACCEL_CM_S2(1000)` 弹射提速 |
-| 纯巡线三档速度配置（`SPEED_PROFILE=1/2/3`，`PRESET_ROUTE_ENABLED=0`） | 赛道无关物理抓地模型（`VEHICLE_MASS_KG=0.2`、`DOWNFORCE_MIN/MAX_N=1/5`、`TIRE_MU_STATIC/KINETIC=0.75/0.55`，均支持 `-D` 覆盖）：<br>• **`1` 稳定版 (`STABLE`，默认)**：`ESC=0` `100/80`、`ESC=1` `120/100 cm/s`，假设负压 `1.0 N`、`μ_lat=0.8·μ_k`、`ESC_CRUISE=0.60`（`1600 µs`，比赛路径 `PRECHARGE/CRUISE/BRAKE/CORNER` 均默认 `0.60` / `1600 µs`）<br>• **`2` 快速版 (`FAST`)**：`ESC=0` `125/100`、`ESC=1` `150/120 cm/s`，假设负压 `2.0 N`、`μ_lat=μ_k`、`ESC_CRUISE=0.70`<br>• **`3` 极速版 (`EXTREME`)**：`ESC=0` `145/115`、`ESC=1` `165/140 cm/s`，假设负压 `3.5 N`、`μ_lat=0.9·μ_s`、`ESC_CRUISE=0.80` |
+| 纯巡线三档速度配置（`SPEED_PROFILE=1/2/3`，`PRESET_ROUTE_ENABLED=0`） | 赛道无关物理抓地模型（`VEHICLE_MASS_KG=0.2`、`DOWNFORCE_MIN/MAX_N=1/5`、`TIRE_MU_STATIC/KINETIC=0.75/0.55`，均支持 `-D` 覆盖；全局负压硬上限 `ESC_MAX_THROTTLE=0.80f [1800 µs]`，控制层/斜坡层/驱动层三重钳位）：<br>• **`1` 稳定版 (`STABLE`，默认)**：`ESC=0` `100/80`、`ESC=1` `120/100 cm/s`，假设负压 `1.0 N`、`μ_lat=0.8·μ_k`、`ESC_CRUISE=0.60`（`1600 µs`；比赛路径 `PRECHARGE/CRUISE=0.60 [1600 µs]`、非九宫格 `BRAKE/CORNER=0.80 [1800 µs]` 且距门禁前 `25 cm` [`ESC_NEAR_NODE_LOOKAHEAD_CM=48`] 提前增压；九宫格内直角弯 `CORNER_ARC_GRID_RADIUS_CM` 全程恒定 `0.60` 不临时升压；末段 `ROUTE_STOP_SPRINT` 出弯回正且 `>=10 cm` 后锁存关闭归零）<br>• **`2` 快速版 (`FAST`)**：`ESC=0` `125/100`、`ESC=1` `150/120 cm/s`，假设负压 `2.0 N`、`μ_lat=μ_k`、`ESC_CRUISE=0.70`<br>• **`3` 极速版 (`EXTREME`)**：`ESC=0` `145/115`、`ESC=1` `165/140 cm/s`，假设负压 `3.5 N`、`μ_lat=0.9·μ_s`、`ESC_CRUISE=0.80` |
 | 通过型节点 | 不降速、不置 `post_turn_slow`（已删除 `<3` 口行 `COMPONENT_RECOVERY_SPEED_CM_S` 降速特例） |
 | 满速 / 前馈 | `VEHICLE_MAX_SPEED_CM_S = 240`（初值，待 25 mm 轮实测），`SPEED_FEEDFORWARD = 255/240` |
 | 单轮天花板 | `WHEEL_TARGET_MAX_CM_S = 500`（`route_init()` 额外校验 `cruise_speed <= min(VEHICLE_MAX_SPEED_CM_S, WHEEL_TARGET_MAX_CM_S)`） |
@@ -189,7 +189,7 @@
 
 ## 11. 路径表与预设路径状态
 
-- **`PRESET_ROUTE_ENABLED` 默认 `1`**（2026-12-09）：已内置 **2026 决赛正式赛道**（`840 × 280 cm` 场地，上下对称 A/B 双赛道 × `138`/`349`/`248` 三种 45° 菱形 3×3 九宫格走法，每方案 34 行；第 2 行采用 `ROUTE_STRAIGHT_GAP(22.00f, 240, 240.0f, 50.0f)` 直接高速直冲跨过 U 型阶梯顶边 `60 cm` 无白线缺口，触发瞬间锁定 20 ms 历史航向与局部 2D 锚点，由 500 Hz 内环按航向 + 横偏闭环保持位姿、丢线不降速，满 `50 cm` 最小跨缺口里程后容忍微偏心窄线重捕并归零重锚下一段；格内 7~22 行统一采用 `ROUTE_ARC_{LEFT,RIGHT}_R` 局部 INS 小半径滚动圆弧 `R = CORNER_ARC_GRID_RADIUS_CM = 11.5 cm`；右侧 8 字环岛 28~33 行采用 `U0` `±150°` 枢轴 `ap=10` + `ROUTE_HEXAGON_R` 局部 INS 圆弧 `R=28.5 cm / 95 cm/s / ∓120°` 绕过 `U1`/`U2` 两处 60° 尖角 + `U3` `24 cm` 门禁 `1 cm` `±6°` 过口 + `L5` `50 cm` 紧凑切点枢轴 `55 cm/s / ±78° / ap=5` 对齐实赛内收斜边 + `L4->ret_R` `54 cm` 门禁 `31 cm` 纯惯导直冲 `60 cm/s ±66°` 枢轴（跨隙判据兼容 `GRAY_NONE` 与仅外侧边缘残余竖直出口 `|pos|>=4.0 && wc<=4/2`）+ `680 cm` 终点 T 杠停车）；仍可通过 `-DPRESET_ROUTE_ENABLED=0` 切回纯高速巡线。
+- **`PRESET_ROUTE_ENABLED` 默认 `1`**（2026-12-10 负压提速优化）：已内置 **2026 决赛正式赛道**（`840 × 280 cm` 场地，上下对称 A/B 双赛道 × `138`/`349`/`248` 三种 45° 菱形 3×3 九宫格走法，每方案 34 行；第 2 行采用 `ROUTE_STRAIGHT_GAP(22.00f, 240, 240.0f, 50.0f)` 直接高速直冲跨过 U 型阶梯顶边 `60 cm` 无白线缺口；三角形 `[3..5]` 采用负压快枢轴 `105 cm/s / ap=5.5`；格内 `[7..22]` 16 行冻结保留 `ROUTE_ARC_{LEFT,RIGHT}_R` `R = CORNER_ARC_GRID_RADIUS_CM = 9.5 cm`；非九宫格直角弯 `[24]` `75/75 (R=11.5)` 与 `[25..27]` `ROUTE_ARC_*_KEEP_R` `130/130 (R=14.0)` 实现弯前不降速；右侧 8 字环岛 `[28..33]` 采用 `U0` `±150°` 枢轴 `95 cm/s / ap=10` + `ROUTE_HEXAGON_R` 局部 INS 圆弧 `R=28.5 cm / 150 cm/s / ∓120°` 绕过 `U1`/`U2` 两处 60° 尖角 + `U3` `24 cm` `115 cm/s / ±6°` 过口 + `L5` `50 cm` `90 cm/s / ±78° / ap=5` + `L4->ret_R` `54 cm` 门禁 `31 cm` 纯惯导直冲 `80 cm/s / ±60°` 枢轴 + `680 cm` `ROUTE_STOP_SPRINT` 出弯回正后关闭负压 `240 cm/s` 冲线）；仍可通过 `-DPRESET_ROUTE_ENABLED=0` 切回纯高速巡线。
 - **二轴编译期选择（`include/motion_config.h`）与统一方案号 `ROUTE_SCHEME_SELECT (0..6)`**：
   - `ROUTE_TRACK_SIDE`：`ROUTE_TRACK_A (0)`（上赛道，起点 `(51.8128, 158.2066)` 朝北 `-π/2`）/ `ROUTE_TRACK_B (1)`（当前默认，上下对称，起点 `(51.8128, 121.7934)` 朝南 `+π/2`，全路线左右与转角严格镜像）。
   - `ROUTE_GRID_MODE`：`138`（默认）/ `349` / `248`（45° 3×3 九宫格必经格序列）。
@@ -199,7 +199,7 @@
   {segment_length_cm, junction_count, action, cruise_speed, turn_speed,
    angle_deg, corner_arc_enabled, turn_approach_cm, arc_radius_cm}
   ```
-  - 便捷构造宏（`include/route.h`）：`ROUTE_FORK_LEFT/RIGHT`、`ROUTE_ARC_LEFT/RIGHT`、`ROUTE_ARC_LEFT_R/RIGHT_R`、`ROUTE_ARC_LEFT_KEEP/RIGHT_KEEP`、`ROUTE_PIVOT_LEFT/RIGHT`、`ROUTE_STRAIGHT`、`ROUTE_STRAIGHT_GAP`、`ROUTE_STOP`、`ROUTE_CUSTOM_TURN`、`ROUTE_HEXAGON`。
+  - 便捷构造宏（`include/route.h`）：`ROUTE_FORK_LEFT/RIGHT`、`ROUTE_ARC_LEFT/RIGHT`、`ROUTE_ARC_LEFT_R/RIGHT_R`、`ROUTE_ARC_LEFT_KEEP/RIGHT_KEEP`、`ROUTE_ARC_LEFT_KEEP_R/RIGHT_KEEP_R`、`ROUTE_PIVOT_LEFT/RIGHT`、`ROUTE_STRAIGHT`、`ROUTE_STRAIGHT_GAP`、`ROUTE_STOP`、`ROUTE_STOP_SPRINT`、`ROUTE_CUSTOM_TURN`、`ROUTE_HEXAGON`、`ROUTE_HEXAGON_R`。
   - **低角度缓弯不建项**：直接将缓弯与斜向行驶的弧长并入本段 `segment_length_cm`，由外环二次项 PD + 500 Hz LADRC/PID 内环连续高速巡线自然通过。
   - **分叉选边高速巡线（`FORK_LEFT` / `FORK_RIGHT`）**：到达段距门禁后自动启用 `gray_select_fork_position()`（双区域 Y 型分叉选最左/最右分支，单区域 `>=3` 路合流加宽带取最左/最右 2 路质心），不触发 `ROUTE_BRAKING` 急停、不做陀螺仪定点转向，越过 `FORK_PASS_MIN_CM`（4 cm）并连续 3 帧回到干净窄线即切换下一段。
   - **取消段内全局直线航点绑定**：删除 `waypoint_x_cm/y_cm` 全局直线链与 `pose_cross_cm`/`pose_seg_heading_rad` 强绑；段内巡航与弯前减速包络统一按编码器 **1D 弧长里程**执行，干扰保持用 **20 ms 历史陀螺航向**；大角度急弯（`LEFT`/`RIGHT`/`CUSTOM_TURN`/`HEXAGON`）保留**局部 INS 相对位姿**，在节点确认瞬间从当前斜向到达航向动态锚定圆弧/枢轴。

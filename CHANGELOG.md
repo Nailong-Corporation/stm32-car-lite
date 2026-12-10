@@ -8,6 +8,29 @@
 
 ## 2026-12-10
 
+### 启用负压协同、直道转向优先修复、非九宫格直角弯前不降速与末段冲刺关负压（分支 `opt/faster`）
+- **改动**（严格保持九宫格 `[6..23]` 及 `CORNER_ARC_GRID_RADIUS_CM = 9.5f` / `CORNER_ARC_RADIUS_CM = 11.5f` 零改动）：
+  - [`src/speed_control.c`](src/speed_control.c)：修复 `SPEED_STEER_PRIORITY_ENABLED=1` 直道满速双轮同饱和时将纵向加速超调错扣至另一轮导致 50 Hz 震荡、直道极速被压在 `~209 cm/s` 的缺陷；改为仅保留真实差模 `max(0, raw_outer - raw_inner)`，释放完整 `240 cm/s` 直道极速。
+  - [`include/motion_config.h`](include/motion_config.h)、[`include/esc.h`](include/esc.h)、[`src/esc.c`](src/esc.c)、[`include/line_follow.h`](include/line_follow.h)、[`src/line_follow.c`](src/line_follow.c)：保持 `ESC_ENABLED=1`、`PRECHARGE=CRUISE=0.60f (1600 µs)`，新增全局负压硬上限 `ESC_MAX_THROTTLE=0.80f (1800 µs)` 并在推荐油门、斜坡状态机与 `esc_set_throttle()` 三层强制钳位；将非九宫格 `ESC_BRAKE_THROTTLE` / `ESC_CORNER_THROTTLE` 设为 `0.80f (1800 µs)`，并将 `ESC_NEAR_NODE_LOOKAHEAD_CM` 设为 `ROUTE_GATE_LOOKAHEAD_CM + 25.0f (48 cm)` 使不降速 90° 圆弧在入弯前建满负压；九宫格内直角弯（`LEFT/RIGHT` 且 `arc_radius_cm == CORNER_ARC_GRID_RADIUS_CM`）全程保持恒定 `0.60f` 不临时升压；新增 `stop_sprint_esc_off` 锁存（`ROUTE_STOP_SPRINT` 确认出弯回正且 `d - origin >= 10 cm`、`|yaw_rate| <= 1.5 rad/s` 后优先于 `near_node` 返回 `0.0f` 直至冲线停机），急停/故障与 3.0 s 发车预增压不变。
+  - [`include/route.h`](include/route.h)、[`src/route.c`](src/route.c)：新增 `ROUTE_ARC_{LEFT,RIGHT}_KEEP_R` 宏；`entry_speed_ready()` 仅对非九宫格（`R != CORNER_ARC_GRID_RADIUS_CM`）且 `turn_speed == cruise_speed` 的滚动圆弧增加 `+max(6.0, 0.05*limit)` 微超调容差，防直道 PID 波动误刹；修复 45° 滚动圆弧出口未见居中线提前误触发与 `ins_straight_push` 门禁前误累加空白帧两处边缘缺陷。
+  - [`src/route_table.c`](src/route_table.c)：全 6 套方案（A/B × 138/349/248 严格镜像，九宫格 `[6..23]` 零改动）提速非九宫格段：起点倒角 `85`、三角形 120° 负压快枢轴 `105`（经 CIL 仿真验证比外绕 `+240°` 优弧画圆快 `1.3~1.7 s` 且 0 打滑）、非九宫格直角弯 `[24]` `75/75 (R=11.5)` 与 `[25..27]` `130/130 (R=14.0)` 实现弯前不降速、8 字上环 `ROUTE_HEXAGON_R` 优弧提速至 `150 cm/s (R=28.5)`、`[28/30/31/32]` 调优至 `95/115/90/80`（`[32]` 角度 `±60°`）、末段 `[33] ROUTE_STOP_SPRINT(680, 240)` 关负压全速冲线。
+  - [`test/test_lite_refactor.c`](test/test_lite_refactor.c)、[`test/test_finals_routes.c`](test/test_finals_routes.c)、[`test/run_finals_routes_tests.sh`](test/run_finals_routes_tests.sh)、[`README.md`](README.md)、[`AGENTS.md`](AGENTS.md)：补充直道转向优先双饱和、末段冲刺关负压、`near_node` 提前增压、不降速圆弧容差、45° 圆弧出口与 `ins_straight_push` 门禁单测并同步断言与文档。
+- **验证**：待全量主机回归、多配置 ARM 交叉编译与 54/54 CIL 闭环验收完成后由验证报告确认；尚未烧录实车。
+
+### 修复实车 140 cm 同侧虚线直道（Step 27 `v140_bot -> v140_top`）提前转弯冲出赛道
+- **实车只读 DAP 诊断证据**（未烧录/未复位/未驱动电机；探针 `CH570RF0002` SWD；读取时 ELF `.pio/build/genericSTM32F103C8/firmware.elf` 与片上 60,120 B Flash SHA-256 `78f93117...` 完全一致 `IDENTICAL`）：
+  - 全程 2 ms 周期无超时（`task_overrun_peak_us = 1649 µs < 2000 µs`、`imu_ok_count = 62287 / fault = 0`、`gray_bus_healthy = true`），Step 0~26 均顺利通过（Step 26 左转 90° 于 `ms = 27464`、`d = 1281.74 cm` 正常出弯进入 `v140` 竖直段）。
+  - `g_diagnostics.stop_snapshot` 显示首次停车为 `LINE_STOP_LOST`（`ms = 28936`、`route_index = 28`、`route_state = ROUTE_FOLLOW`、`route_progress_cm = 37.54 cm`，`navigation_trace` 全程 `line_mask = 0`；后续 `g_diagnostics.stop_reason = LINE_STOP_TILT` 系停车约 96 s 后人工拿起车身触发）。
+  - `follow.turn_trace` 逐帧回放定位根因：Step 27（`ROUTE_ARC_RIGHT_KEEP(130.00f, 240, 65.0f, -1)`，物理长 140 cm、右侧平行虚线与目标右转同侧）在 `ms = 28226`、`entry_cm = 1380.60 cm`（距本段起点仅约 `106.3 cm`，刚跨过 `130 - 23 = 107 cm` 门禁、距真实 140 cm 顶角 `v140_top` 仍差 **~12 cm**）即观测到 `line_mask = 65472 (0xFFC0)`（bits 6..15 连续 10 路）并立即确认圆弧转向；转弯后半程 `[21..24]` 掩码依次退化为 `0x7FE0 -> 0x3FF0 -> 0x0F7C (..#####.####....)`（5 路实线 + 1 路蓝缝 + 4 路虚线方块）-> `0x000F -> 0`，并于 `ms = 28406..28446`（左端 `L_edge_y ≈ 28.0~28.3 cm`）仅以最左 1 路 `bit 0` 擦过前方 ~12 cm 处的真实顶边白线，完成 90° 圆弧后落于顶边下方空蓝区直行 37.5 cm 丢线停机。
+  - **根因**：实车 16 路灰度在 `keep_bias = -1`（跟踪实线最左 2 路）与白线光学展宽下，会把旁侧“实线(5 路) + 极窄蓝缝(1 路) + 虚线方块(4 路)”桥接成单区 10 路且覆盖最外 2 路的 `0xFFC0`，绕过 [`src/route.c`](src/route.c) 原先针对 `same_side_dash` 仅过滤 `6~8 路` 的宽度判据，在门禁区内提前 ~12 cm 误转（B 赛道镜像 Step 27 `ROUTE_ARC_LEFT_KEEP(..., +1)` 存在完全对称隐患）。
+- **改动**：
+  - [`src/route.c`](src/route.c)：对 `same_side_dash` 行（A 赛道右侧虚线+右转 / B 赛道左侧虚线+左转）屏蔽非全白（`o.line_mask != GRAY_MASK_ALL`）分支触发，统一由越过真实 90° L 折角尽头后的 `keep_line_end`（`GRAY_NONE` 且 `d - origin >= segment_length - GRAY_FORWARD_OFFSET_CM`）授权转向；此时 `begin_action()` 按 `corner_lead_cm = 16.0 cm` 锚定角点，误差 `< 1 cm` 且彻底免疫门禁区内任意宽度桥接虚线方块提前误转。
+  - [`test/test_finals_routes.c`](test/test_finals_routes.c)：更新同侧虚线回归测试，覆盖 A 赛道 `0x3F80 / 0xFF00 / 0xF780 / 0xFFC0 / 0xFFE0` 与 B 赛道镜像 `0x01FC / 0x00FF / 0x03FF / 0x07FF` 全屏蔽、门禁前 `GRAY_NONE` 不误触发、过探头偏移后 `GRAY_NONE` 准确触发。
+- **验证**：
+  - 主机全量回归 `sh test/run_host_tests.sh` 退出码 `0`，端到端全绿通过；
+  - ARM 交叉构建：默认 Track A 138 洁净 `pio run` 与 Track B 138（`-DROUTE_TRACK_SIDE=1 -DROUTE_GRID_MODE=138`）均 `[SUCCESS]`（RAM `7,628 / 20,480 B (37.2%)`，Flash `59,844 / 65,536 B (91.3%)`，默认 `firmware.bin` SHA-256 `37d56425...`），`arm-none-eabi-nm` 确认 `SysTick_Handler (0x0800e018)` / `HardFault_Handler (0x0800e02a)` 独立于 `Default_Handler (0x0800e5a8)`；`git diff --check` 通过；
+  - 实车验证状态：尚未烧录更新后固件到开发板实车复测（确认烧录后再按 `v140` 现场复验）。
+
 ### 修复实车负压预增压 3 s 起步入线后立即因 2 ms 周期超时（`timing_guard`）停机
 - **实车只读 DAP 诊断证据**（未烧录/未复位/未驱动电机；探针 `CH570RF0002` SWD；读取时 ELF `.pio/build/genericSTM32F103C8/firmware.elf` 与片上 62,724 B Flash SHA-256 `5d0c1284...` 完全一致 `IDENTICAL`）：
   - `g_diagnostics.state = LINE_STOPPED`、`stop_reason = LINE_STOP_FAULT`，`speed_fault = SPEED_FAULT_NONE`、`route_failure = ROUTE_FAILURE_NONE`、`imu_ok_count = 52619 / fault = 0`、`gray_bus_healthy = true`。

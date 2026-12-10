@@ -70,7 +70,7 @@ STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + **16 路多路复用数字
   - **`SPEED_PROFILE=1`（稳定版 `STABLE`，默认）**：按最差负压 `1.0 N` 与 `0.8×μ_k` 保守限速，无负压 `100/80 cm/s`、开负压 `120/100 cm/s`、`ESC=0.60`（`1600 µs`），稳定通过各类弯道与参数波动；
   - **`SPEED_PROFILE=2`（快速版 `FAST`）**：提速并按 `2.0 N / μ_k` 设定抓地，无负压 `125/100 cm/s`、开负压 `150/120 cm/s`、`ESC=0.70`（`1700 µs`）；
   - **`SPEED_PROFILE=3`（极速版 `EXTREME`）**：按 `3.5 N / 0.9×μ_s` 满负压（`ESC=0.80`，`1800 µs`）优化速度，无负压 `145/115 cm/s`、开负压 `165/140 cm/s`。
-  - （注：默认 `PRESET_ROUTE_ENABLED=1` 比赛路径模式下，`ESC_PRECHARGE_THROTTLE` / `ESC_CRUISE_THROTTLE` / `ESC_BRAKE_THROTTLE` / `ESC_CORNER_THROTTLE` 均设为 **`0.60f`（`1600 µs`）**。）
+  - （注：全局负压油门硬上限 `ESC_MAX_THROTTLE = 0.80f`（单向 `1800 µs`），驱动层与控制层强制钳位；默认 `PRESET_ROUTE_ENABLED=1` 比赛路径模式下，`ESC_PRECHARGE_THROTTLE` / `ESC_CRUISE_THROTTLE` 设为 **`0.60f`（`1600 µs`）**，非九宫格弯道与制动的 `ESC_BRAKE_THROTTLE` / `ESC_CORNER_THROTTLE` 设为 **`0.80f`（`1800 µs`）** 并在门禁前 `25 cm`（`ESC_NEAR_NODE_LOOKAHEAD_CM = 48 cm`）提前增压；九宫格内直角弯 `[7..22]`（`CORNER_ARC_GRID_RADIUS_CM`）全程保持 `0.60f` 不临时升压；末段 `ROUTE_STOP_SPRINT` 出弯回正稳定且越过 `10 cm` 后锁存关闭负压至 `0.0f` 冲线。）
 - **灰度总线运行时健康门控**：[`src/main.c`](src/main.c) 与 [`src/line_follow.c`](src/line_follow.c) 协同处理 `gray_driver_read()` 失败，不再静默喂给控制器缓存旧掩码：异常帧立即置 `GRAY_NONE`、禁止带总线故障 `START`，连续 `3` 帧且超过 `200 ms`（或超失线距离）直接触发保护停机（诊断 `gray_bus_healthy / gray_fault_streak / gray_fault_count`）。
 - **陀螺仪满量程 `±2000 °/s` 软硬件对齐**：MPU6050 硬件配为 `±2000 °/s`（`0x18U`）+ DLPF `98 Hz (0x02U)`，软件合法角速度天花板 `MPU6050_MAX_YAW_RATE_RAD_S = 34.0 rad/s (~1948 °/s)`，消除急弯高角速度伪故障降级；[`platformio.ini`](platformio.ini) 禁用 `-flto` 避免 `SysTick_Handler` 被覆盖。
 - **16 路 5-GPIO 多路复用与尺寸同步（2026-12-02）**：[`include/gray_bus_config.h`](include/gray_bus_config.h)、[`include/board_config.h`](include/board_config.h) 与 [`src/gray_driver.c`](src/gray_driver.c) 将默认 `GRAY_BUS_MODE` 切回 `GRAY_BUS_GPIO (0)` 并升级为 16 路方式二 5-GPIO 采集（`PA10=As [5V 耐压 FT]`, `PA1..PA4=S0..S3`，切道建立 `4 µs`，全帧约 `64 µs`），全链路掩码扩宽至 `uint16_t`；同步更新 [`include/motion_config.h`](include/motion_config.h) 几何尺寸：16 路传感器宽 **`12.0 cm`**（间距 `0.8 cm`、半跨 `6.0 cm`）、前伸距 `GRAY_FORWARD_OFFSET_CM = 17.0 cm`、轮距 `WHEEL_TRACK_CM = 12.0 cm`，并优化 16 路 135° 锐角线索门槛（`GRAY_CORNER_CUE_ASYM_CH = 2.5f`、`PURE_CORNER_CLEAR_CM = 5.0f`）。
@@ -324,7 +324,7 @@ SysTick 只做 1 ms 计数 + 置标志，判定与相位在控制循环 `status_
 
 ## 9. 路径表（默认 `PRESET_ROUTE_ENABLED=1`，2026 决赛正式赛道）
 
-`src/route_table.c` 内置 **2026 决赛正式赛道（840 × 280 cm）** 上下对称 A/B 双赛道 × `138 / 349 / 248` 三种 45° 菱形 3×3 九宫格走法共 6 套 37 行路径表（外加方案 0 纯巡线占位表；第 2~5 行走 U 型阶梯中间 60 cm 同宽密集虚线抄近道，九宫格 10~25 行统一采用局部 INS 滚动圆弧 `ROUTE_ARC_{LEFT,RIGHT}_R`，`R = CORNER_ARC_GRID_RADIUS_CM = 9.5 cm`，右侧 8 字环岛 31~35 行采用 `ROUTE_HEXAGON_R` + `ROUTE_CUSTOM_TURN_R`），与仿真器 `stm32car_simulator` 逐字同步：
+`src/route_table.c` 内置 **2026 决赛正式赛道（840 × 280 cm）** 上下对称 A/B 双赛道 × `138 / 349 / 248` 三种 45° 菱形 3×3 九宫格走法共 6 套 34 行路径表（外加方案 0 纯巡线占位表；第 2 行走 `ROUTE_STRAIGHT_GAP` 240 cm/s 直冲跨过 U 型阶梯 60 cm 缺口，三角形 `[3..5]` 采用负压快枢轴 `105 cm/s`，九宫格 `[7..22]` 16 行冻结采用 `ROUTE_ARC_{LEFT,RIGHT}_R` `R = CORNER_ARC_GRID_RADIUS_CM = 9.5 cm`，非九宫格直角弯 `[24..27]` 采用弯前不降速圆弧 `75 / 130 cm/s` [`[25..27]` `R = 14.0 cm`]，右侧 8 字环岛 `[29]` 采用 `ROUTE_HEXAGON_R` `R = 28.5 cm / 150 cm/s` 连续优弧画圆，末段 `[33]` `ROUTE_STOP_SPRINT` 出弯回正后关闭负压全速 240 cm/s 冲线）：
 
 | 编译期宏 | 可选值 | 说明 |
 |---|---|---|
@@ -339,7 +339,7 @@ SysTick 只做 1 ms 计数 + 置标志，判定与相位在控制循环 `status_
  angle_deg, corner_arc_enabled, turn_approach_cm, arc_radius_cm}
 ```
 
-- 便捷宏（`include/route.h`）：`ROUTE_FORK_LEFT/RIGHT`、`ROUTE_ARC_LEFT/RIGHT`、`ROUTE_ARC_LEFT_R/RIGHT_R`、`ROUTE_PIVOT_LEFT/RIGHT`、`ROUTE_STRAIGHT`、`ROUTE_STOP`、`ROUTE_CUSTOM_TURN`、`ROUTE_HEXAGON`。
+- 便捷宏（`include/route.h`）：`ROUTE_FORK_LEFT/RIGHT`、`ROUTE_ARC_LEFT/RIGHT`、`ROUTE_ARC_LEFT_R/RIGHT_R`、`ROUTE_ARC_LEFT_KEEP/RIGHT_KEEP`、`ROUTE_ARC_LEFT_KEEP_R/RIGHT_KEEP_R`、`ROUTE_PIVOT_LEFT/RIGHT`、`ROUTE_STRAIGHT`、`ROUTE_STRAIGHT_GAP`、`ROUTE_STOP`、`ROUTE_STOP_SPRINT`、`ROUTE_CUSTOM_TURN`、`ROUTE_HEXAGON`、`ROUTE_HEXAGON_R`。
 - **低角度缓弯不单独建项**：直接将沿弯道/斜线的弧长并入 `segment_length_cm`，由高速串级巡线自然通过；段内已取消全局直线 `waypoint` 强绑，避免斜向行驶时被旧直线航向拉偏。
 - **分叉路口（`FORK_LEFT` / `FORK_RIGHT`）**：到达段距门禁后自动靠左/靠右选边继续高速巡线（双区域选最左/最右分支，单区域加宽带选最左/最右 2 路），不触发急停、不做陀螺仪定点转向，过口回到单条窄线后切换下一段。
 - **大角度急弯（`LEFT` / `RIGHT` / `CUSTOM_TURN`）**：在节点确认瞬间按当前实际斜向到达航向动态锚定局部 INS 滚动圆弧或切点枢轴。

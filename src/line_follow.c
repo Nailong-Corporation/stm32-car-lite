@@ -279,6 +279,7 @@ void line_follow_stop(LineFollow *f, LineStopReason reason)
     f->post_turn_aligning = false;
     f->post_turn_align_samples = 0;
     f->post_turn_heading_rad = 0.0f;
+    f->stop_sprint_esc_off = false;
     f->held_pwm_correction = 0.0f;
     f->have_reliable = f->abnormal = false;
     f->start_line_seeking = false;
@@ -492,6 +493,7 @@ static void open_loop_update(LineFollow *f, GrayObservation obs, uint32_t now_ms
         f->start_line_seeking = !start_stable;
         f->start_seek_ms = now_ms;
         f->start_seek_distance_cm = 0.0f;
+        f->stop_sprint_esc_off = false;
         f->state = f->start_line_seeking ? LINE_GAP_HOLD : LINE_TRACKING;
         f->stop_reason = LINE_STOP_NONE;
 #if BLACKBOX_LOG_ENABLED
@@ -776,6 +778,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         f->start_line_seeking = !start_stable;
         f->start_seek_ms = now_ms;
         f->start_seek_distance_cm = 0.0f;
+        f->stop_sprint_esc_off = false;
         f->hold_heading_rad = f->odometry.heading_rad;
         f->state = f->start_line_seeking ? LINE_GAP_HOLD : LINE_TRACKING;
         f->stop_reason = LINE_STOP_NONE;
@@ -1035,6 +1038,21 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         f->post_turn_aligning=false;
         f->post_turn_align_samples=0;
     }
+#if ESC_STOP_SPRINT_CUTOFF_ENABLED
+    if (!route_is_stop_sprint(&f->route) || f->start_line_seeking ||
+        f->route.state == ROUTE_BRAKING || f->route.state == ROUTE_RECOVERING ||
+        f->route.state == ROUTE_EXECUTING || f->route.state == ROUTE_CLEARING) {
+        f->stop_sprint_esc_off = false;
+    } else if (!f->stop_sprint_esc_off &&
+               f->route.state == ROUTE_FOLLOW &&
+               !f->post_turn_aligning && !f->route.post_turn_slow && !f->route.arc_just_exited &&
+               (f->odometry.distance_cm - f->route.origin_cm) >= ESC_STOP_SPRINT_CUTOFF_MIN_CM &&
+               fabsf(f->yaw_rate_rad_s) <= ESC_STOP_SPRINT_MAX_YAW_RATE_RAD_S) {
+        f->stop_sprint_esc_off = true;
+    }
+#else
+    f->stop_sprint_esc_off = false;
+#endif
     /* The borrowed axis is local to the front-sensor handoff corridor. */
     if(f->exit_heading_pending &&
        fabsf(f->odometry.distance_cm-f->exit_heading_origin_cm)>GRAY_FORWARD_OFFSET_CM)
@@ -1854,36 +1872,63 @@ void line_follow_update(LineFollow *f, GrayObservation obs, EncoderCounts counts
     line_follow_update_heading(f, obs, counts, now_ms, dt, start_request, false, 0.0f);
 }
 
+static float clamp_esc_throttle(float throttle)
+{
+    float cap = (isfinite(ESC_MAX_THROTTLE) && ESC_MAX_THROTTLE > 0.0f)
+                    ? fminf(1.0f, ESC_MAX_THROTTLE)
+                    : 0.0f;
+    if (!isfinite(throttle) || throttle <= 0.0f) return 0.0f;
+    return throttle >= cap ? cap : throttle;
+}
+
+#if PRESET_ROUTE_ENABLED
+static bool route_step_is_grid_right_angle(const RouteStep *s)
+{
+    return s && (s->action == LEFT || s->action == RIGHT) &&
+           s->corner_arc_enabled &&
+           fabsf(s->arc_radius_cm - CORNER_ARC_GRID_RADIUS_CM) < 0.05f;
+}
+#endif
+
 float line_follow_recommended_esc_throttle(const LineFollow *f)
 {
     if (!f || f->state == LINE_IDLE || f->state == LINE_STOPPED) return 0.0f;
     if (f->start_line_seeking) {
 #if PRESET_ROUTE_ENABLED
-        return ESC_CRUISE_THROTTLE;
+        return clamp_esc_throttle(ESC_CRUISE_THROTTLE);
 #else
-        return PROFILE_ESC_CRUISE_THROTTLE;
+        return clamp_esc_throttle(PROFILE_ESC_CRUISE_THROTTLE);
 #endif
     }
 #if PRESET_ROUTE_ENABLED
+#if ESC_STOP_SPRINT_CUTOFF_ENABLED
+    if (f->stop_sprint_esc_off && route_is_stop_sprint(&f->route))
+        return 0.0f;
+#endif
+    /* 九宫格内直角转弯（CORNER_ARC_GRID_RADIUS_CM）全程保持恒定巡航负压，不临时升压。 */
+    if (f->route.index < f->route.count &&
+        route_step_is_grid_right_angle(&f->route.steps[f->route.index]))
+        return clamp_esc_throttle(ESC_CRUISE_THROTTLE);
     if (f->route.state == ROUTE_BRAKING || f->braking_reverse_active)
-        return ESC_BRAKE_THROTTLE;
+        return clamp_esc_throttle(ESC_BRAKE_THROTTLE);
     if (f->route.state == ROUTE_EXECUTING || f->route.arc_active || f->route.arc_just_exited)
-        return ESC_CORNER_THROTTLE;
-    /* 弯前重刹或临近角点（前瞻弧长 <= 25 cm）提前增压，补偿无刷风扇转速建立时间。 */
-    bool near_node = f->route.index < f->route.count &&
+        return clamp_esc_throttle(ESC_CORNER_THROTTLE);
+    /* 弯前重刹或临近角点提前增压，补偿无刷风扇转速建立时间；末段冲刺不触发。 */
+    bool near_node = !route_is_stop_sprint(&f->route) &&
+                     f->route.index < f->route.count &&
                      f->route.steps[f->route.index].segment_length_cm > 0.0f &&
                      (f->route.origin_cm + f->route.steps[f->route.index].segment_length_cm -
-                      f->odometry.distance_cm) <= 25.0f;
+                      f->odometry.distance_cm) <= ESC_NEAR_NODE_LOOKAHEAD_CM;
     if ((f->braking_active && f->braking_required_cm_s2 > 150.0f) || near_node)
-        return fmaxf(ESC_BRAKE_THROTTLE, ESC_CORNER_THROTTLE);
+        return clamp_esc_throttle(fmaxf(ESC_BRAKE_THROTTLE, ESC_CORNER_THROTTLE));
 #endif
     /* 纯巡线或普通弯道大偏差 / 高角速度时动态增压，增强过弯离心力抓地。 */
     if ((f->state == LINE_TRACKING && fabsf(f->observation.position) >= 3.0f) ||
         fabsf(f->yaw_rate_rad_s) >= 2.5f)
-        return ESC_CORNER_THROTTLE;
+        return clamp_esc_throttle(ESC_CORNER_THROTTLE);
 #if PRESET_ROUTE_ENABLED
-    return ESC_CRUISE_THROTTLE;
+    return clamp_esc_throttle(ESC_CRUISE_THROTTLE);
 #else
-    return PROFILE_ESC_CRUISE_THROTTLE;
+    return clamp_esc_throttle(PROFILE_ESC_CRUISE_THROTTLE);
 #endif
 }

@@ -25,7 +25,8 @@ static void check_selected_scheme_table(void)
     }
     /* Row 2 is the high-speed straight sprint across the 60 cm U-step gap;
      * all 16 9-grid steps (rows 7..22) use small-radius rolling arcs cleanly;
-     * row 29 uses INS HEXAGON_R (R=28.5 cm), and row 31 uses ±72° compact pivot;
+     * rows 25..27 use R=14.0 cm no-brake 90-degree keep-side rolling arcs (cruise==turn);
+     * row 29 uses INS HEXAGON_R (R=28.5 cm), and row 31 uses ±78° compact pivot;
      * all other rows keep arc_radius_cm == 0.0f. */
     for (size_t i = 0U; i < route_count; ++i) {
         if (i == 2U) {
@@ -43,6 +44,12 @@ static void check_selected_scheme_table(void)
             assert(route_uses_corner_arc(&sub));
             assert(sub.arc_disabled_reason == CORNER_ARC_ENABLED_OK);
             assert(fabsf(route_arc_radius_cm(&sub) - CORNER_ARC_GRID_RADIUS_CM) < 1e-4f);
+        } else if (i >= 25U && i <= 27U) {
+            assert((route[i].action == LEFT || route[i].action == RIGHT) &&
+                   route[i].corner_arc_enabled);
+            assert(fabsf(route[i].arc_radius_cm - 14.0f) < 1e-4f);
+            assert(fabsf(route[i].turn_speed - (float)route[i].cruise_speed) < 1e-4f);
+            assert(route[i].angle_deg == -1.0f || route[i].angle_deg == 1.0f);
         } else if (i == 29U) {
             assert(route[i].action == HEXAGON && !route[i].corner_arc_enabled);
             assert(fabsf(route_step_hexagon_radius_cm(&route[i]) - 28.5f) < 1e-4f);
@@ -60,6 +67,7 @@ static void check_selected_scheme_table(void)
             assert(fabsf(route_step_arc_radius_cm(&route[i]) - CORNER_ARC_RADIUS_CM) < 1e-4f);
         }
     }
+    assert(fabsf(route[24].turn_speed - (float)route[24].cruise_speed) < 1e-4f);
 #if ROUTE_SCHEME_SELECT >= 4
     assert(fabsf(ROUTE_START_HEADING_RAD - 0.5f * PI_F) < 1e-4f);
     assert(fabsf(ROUTE_START_Y_CM - 121.7934f) < 1e-3f);
@@ -69,13 +77,13 @@ static void check_selected_scheme_table(void)
     assert(route[3].action == CUSTOM_TURN && route[3].angle_deg == 120.0f);
     assert(route[28].angle_deg == -150.0f && !route[28].corner_arc_enabled);
     assert(route[29].action == HEXAGON && route[29].angle_deg == 120.0f &&
-           route[29].turn_speed <= 95.0f);
+           route[29].turn_speed <= 160.0f);
     assert(route[30].angle_deg == -6.0f && !route[30].corner_arc_enabled &&
            route[30].segment_length_cm <= 24.0f);
     assert(route[31].angle_deg == -78.0f && !route[31].corner_arc_enabled &&
-           route[31].segment_length_cm <= 50.0f && route[31].turn_speed <= 55.0f);
-    assert(route[32].angle_deg == -66.0f && !route[32].corner_arc_enabled &&
-           route[32].segment_length_cm >= 52.0f && route[32].turn_speed <= 60.0f);
+           route[31].segment_length_cm <= 50.0f && route[31].turn_speed <= 95.0f);
+    assert(route[32].angle_deg == -60.0f && !route[32].corner_arc_enabled &&
+           route[32].segment_length_cm >= 52.0f && route[32].turn_speed <= 85.0f);
 #else
     assert(fabsf(ROUTE_START_HEADING_RAD + 0.5f * PI_F) < 1e-4f);
     assert(fabsf(ROUTE_START_Y_CM - 158.2066f) < 1e-3f);
@@ -85,13 +93,13 @@ static void check_selected_scheme_table(void)
     assert(route[3].action == CUSTOM_TURN && route[3].angle_deg == -120.0f);
     assert(route[28].angle_deg == 150.0f && !route[28].corner_arc_enabled);
     assert(route[29].action == HEXAGON && route[29].angle_deg == -120.0f &&
-           route[29].turn_speed <= 95.0f);
+           route[29].turn_speed <= 160.0f);
     assert(route[30].angle_deg == 6.0f && !route[30].corner_arc_enabled &&
            route[30].segment_length_cm <= 24.0f);
     assert(route[31].angle_deg == 78.0f && !route[31].corner_arc_enabled &&
-           route[31].segment_length_cm <= 50.0f && route[31].turn_speed <= 55.0f);
-    assert(route[32].angle_deg == 66.0f && !route[32].corner_arc_enabled &&
-           route[32].segment_length_cm >= 52.0f && route[32].turn_speed <= 60.0f);
+           route[31].segment_length_cm <= 50.0f && route[31].turn_speed <= 95.0f);
+    assert(route[32].angle_deg == 60.0f && !route[32].corner_arc_enabled &&
+           route[32].segment_length_cm >= 52.0f && route[32].turn_speed <= 85.0f);
 #endif
 #endif
 }
@@ -1189,6 +1197,49 @@ static void test_sharp_120deg_pivot_accuracy_and_exit_heading(void)
         assert(steer_diff > 0.0f);
     }
 }
+static void test_grid_exit_45deg_and_ins_gate_guard(void)
+{
+    /* 1. 45° 滚动圆弧行（如 248 九宫格出口 [23] G(2,3)->D_R）：未见过居中窄线前，
+     * 即使 past_probe 且出现残余外侧偏位（pos=-4.2），也不得绕过 history 提前误触发转向。 */
+    {
+        const RouteStep steps[] = {
+            ROUTE_CUSTOM_TURN(26.0f, 90, 75.0f, -45.0f, true, 0.0f),
+            ROUTE_STOP(60.0f, 80, 50.0f),
+        };
+        RoutePlanner p;
+        route_init(&p, steps, 2U, NULL, NULL);
+        route_start(&p, 0.0f, 0U);
+        route_set_speed(&p, 55.0f, 55.0f);
+        GrayObservation off_left = {
+            .kind = GRAY_VALID, .line_mask = 0x000EU, .white_count = 3U,
+            .region_count = 1U, .position = -5.1f
+        };
+        for (int i = 0; i < 6; ++i) {
+            route_update(&p, off_left, 9.2f + 0.15f * (float)i, 0.0f, (uint32_t)(10 + i * 2));
+        }
+        assert(p.state == ROUTE_FOLLOW);
+    }
+    /* 2. ins_straight_push（[32] L5->L4->ret_R）：门禁开启前（d < 54 - 23 = 31 cm）
+     * 出现的空白/边缘残余帧不得提前累加 ins_gap_samples，防止过门禁前在八字底边短横线误触发。 */
+    {
+        const RouteStep steps[] = {
+            ROUTE_CUSTOM_TURN(54.0f, 160, 80.0f, 60.0f, false, 24.0f),
+            ROUTE_STOP_SPRINT(680.0f, 240),
+        };
+        RoutePlanner p;
+        route_init(&p, steps, 2U, NULL, NULL);
+        route_start(&p, 0.0f, 0U);
+        route_set_speed(&p, 75.0f, 75.0f);
+        GrayObservation edge = {
+            .kind = GRAY_VALID, .line_mask = 0x0007U, .white_count = 3U,
+            .region_count = 1U, .position = -5.5f
+        };
+        for (int i = 0; i < 5; ++i) {
+            route_update(&p, edge, 2.0f + 0.2f * (float)i, 0.0f, (uint32_t)(10 + i * 2));
+        }
+        assert(p.ins_gap_samples == 0U && p.state == ROUTE_FOLLOW);
+    }
+}
 #endif
 
 int main(void)
@@ -1208,6 +1259,7 @@ int main(void)
     test_u_step_straight_gap_sprint();
     test_final_straight_sprint_stop_on_loss();
     test_sharp_120deg_pivot_accuracy_and_exit_heading();
+    test_grid_exit_45deg_and_ins_gate_guard();
 #endif
     printf("PASS finals_routes (scheme=%d side=%d grid=%d steps=%zu)\n",
            ROUTE_SCHEME_SELECT, ROUTE_TRACK_SIDE, ROUTE_GRID_MODE, route_count);

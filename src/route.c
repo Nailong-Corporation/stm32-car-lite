@@ -535,6 +535,16 @@ float route_entry_speed_limit(const RoutePlanner *p)
 static bool entry_speed_ready(const RoutePlanner *p)
 {
     float limit = route_entry_speed_limit(p);
+    if (p->index < p->count && route_uses_corner_arc(p)) {
+        const RouteStep *s = &p->steps[p->index];
+        /* 非九宫格弯前不降速圆弧（turn_speed == cruise_speed）允许微小速度 PID 超调，
+         * 避免直道波动误触发 ROUTE_BRAKING 急刹；九宫格（CORNER_ARC_GRID_RADIUS_CM）与减速弯严格零容差。 */
+        if (s->turn_speed >= (float)s->cruise_speed - 0.5f &&
+            fabsf(route_step_arc_radius_cm(s) - CORNER_ARC_GRID_RADIUS_CM) > 0.05f) {
+            limit += fmaxf(CORNER_ARC_NO_BRAKE_ENTRY_TOL_CM_S,
+                           CORNER_ARC_NO_BRAKE_ENTRY_TOL_RATIO * limit);
+        }
+    }
     return fabsf(p->measured_left_cm_s) <= limit && fabsf(p->measured_right_cm_s) <= limit;
 }
 
@@ -1115,7 +1125,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
                                   fabsf(o.position) >= 4.0f);
             bool ins_gate = route_target_ready(p, d, true);
             bool ins_dist_done = d - p->origin_cm >= s.segment_length_cm;
-            if (ins_gap_frame) {
+            if (ins_gate && ins_gap_frame) {
                 if (p->ins_gap_samples < LINE_CONFIRM_SAMPLES) ++p->ins_gap_samples;
             }
             bool ins_line_hit = ins_gate &&
@@ -1258,7 +1268,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
                                   o.line_mask != GRAY_MASK_ALL);
         float custom_abs_deg = (s.action == CUSTOM_TURN) ? fabsf(s.angle_deg) : 0.0f;
         bool custom_non_bend = (s.action == CUSTOM_TURN) &&
-                               (custom_abs_deg > 90.0f || custom_abs_deg < 15.0f);
+                               (custom_abs_deg >= 90.0f || custom_abs_deg < 15.0f);
         if (gate_ready && s.segment_length_cm > 0.0f && pure_straight_obs &&
             (((s.action == LEFT || s.action == RIGHT) || custom_non_bend) ||
              (s.action == CUSTOM_TURN && fabsf(o.position) <= JUNCTION_CENTER_LIMIT &&
@@ -1313,7 +1323,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         bool fork_ready = route_action_is_fork(s.action) && gate_ready;
         float bend_angle = (s.action == CUSTOM_TURN) ? fabsf(s.angle_deg) : 0.0f;
         bool bend_gate = s.action == CUSTOM_TURN && s.segment_length_cm > 0.0f &&
-                         bend_angle >= 15.0f && bend_angle <= 90.0f &&
+                         bend_angle >= 15.0f && bend_angle < 90.0f &&
                          gate_ready;
         /* 仅 >=60° 尖锐折角（如 72° 环岛 L5）放宽偏位至 2.0 并启用尖端脱线触发；
          * 45° 折弯（如起点第 0 步）保持 3.0 偏位门槛，且非圆弧 45° 须待探头到达弯点
@@ -1342,7 +1352,9 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
                                   gate_ready && gap_line_seen;
         bool keep_line_end = keep_dir != 0 && gate_ready && gap_line_seen;
         if (straight_gap_entry || keep_line_end ||
-            ((bend_deflected || bend_line_end) && past_probe))
+            (((bend_deflected && (!s.corner_arc_enabled || bend_angle >= 60.0f)) ||
+              bend_line_end) &&
+             past_probe))
             history = true;
         bool sharp_fork_ready = s.action == CUSTOM_TURN && bend_angle > 90.0f &&
                                 bend_angle < 175.0f && gate_ready;

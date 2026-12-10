@@ -40,9 +40,9 @@ void speed_control_init(SpeedControl *s)
  */
 static SpeedFault wheel(Pid *pid, float target, float measured, float other_target, float dt,
                         float *stall, bool reverse_brake, bool decel_engaged,
-                        float *pwm, float *overshoot)
+                        float *pwm, float *raw_out)
 {
-    *overshoot = 0.0f;
+    *raw_out = 0.0f;
     if (!isfinite(target) || target < 0.0f || target > WHEEL_TARGET_MAX_CM_S ||
         !isfinite(measured)) return SPEED_FAULT_INPUT;
     if (target == 0.0f) {
@@ -60,7 +60,7 @@ static SpeedFault wheel(Pid *pid, float target, float measured, float other_targ
         float effort = 0.0f;
         if (!pid_update_bounded(pid, target - measured, dt, -REVERSE_BRAKE_MAX_PWM, 0.0f,
                                 0.0f, &effort)) return SPEED_FAULT_PID;
-        *pwm = effort;
+        *pwm = *raw_out = effort;
         return SPEED_FAULT_NONE;
     }
 #else
@@ -88,16 +88,17 @@ static SpeedFault wheel(Pid *pid, float target, float measured, float other_targ
             return SPEED_FAULT_PID;
         if (overspeed > 0.0f && pid->integral < 0.0f) pid->integral = 0.0f;
         if (common_ff == 0.0f && steer_ff == 0.0f && overspeed > 0.0f) *pwm = 0.0f;
+        *raw_out = *pwm;
         return SPEED_FAULT_NONE;
     }
     if (!pid_update_bounded(pid, target - measured, dt, 0.0f, MOTOR_PWM_LIMIT, ff, pwm))
         return SPEED_FAULT_PID;
 #if SPEED_STEER_PRIORITY_ENABLED
-    /* 记录外轮触顶时的未饱和需求余量，供双轮混控同步压低内轮、完整保住差模转向力矩防推头。 */
-    if (*pwm >= MOTOR_PWM_LIMIT - 0.01f && target > other_target) {
-        float raw = ff + pid->config.kp * (target - measured) + pid->config.ki * pid->integral;
-        if (raw > MOTOR_PWM_LIMIT) *overshoot = fminf(MOTOR_PWM_LIMIT, raw - MOTOR_PWM_LIMIT);
-    }
+    /* 记录未限幅原始需求，供双轮混控仅保留真实差模（raw_outer - raw_inner），避免把纵向饱和错扣到内轮。 */
+    *raw_out = ff + pid->config.kp * (target - measured) + pid->config.ki * pid->integral +
+               pid->config.kd * pid->derivative;
+#else
+    *raw_out = *pwm;
 #endif
     return SPEED_FAULT_NONE;
 }
@@ -154,7 +155,7 @@ bool speed_control_update_decel(SpeedControl *s, float lt, float rt, float lm, f
             return true; /* command remains disabled; no integrator windup. */
         }
     }
-    float l = 0.0f, r = 0.0f, l_over = 0.0f, r_over = 0.0f;
+    float l = 0.0f, r = 0.0f, l_raw = 0.0f, r_raw = 0.0f;
     if (fault == SPEED_FAULT_NONE && s->traction_accel_cm_s2 > 0.0f) {
         if (!s->ref_primed) {
             s->left_ref_cm_s = fmaxf(0.0f, lm);
@@ -168,11 +169,11 @@ bool speed_control_update_decel(SpeedControl *s, float lt, float rt, float lm, f
         s->right_ref_cm_s = rt;
     }
     if (fault == SPEED_FAULT_NONE) {
-        fault = wheel(&s->left, lt, lm, rt, dt, &s->left_stall_s, reverse_brake, decel_engaged, &l, &l_over);
+        fault = wheel(&s->left, lt, lm, rt, dt, &s->left_stall_s, reverse_brake, decel_engaged, &l, &l_raw);
         failed_wheel = 1;
     }
     if (fault == SPEED_FAULT_NONE) {
-        fault = wheel(&s->right, rt, rm, lt, dt, &s->right_stall_s, reverse_brake, decel_engaged, &r, &r_over);
+        fault = wheel(&s->right, rt, rm, lt, dt, &s->right_stall_s, reverse_brake, decel_engaged, &r, &r_raw);
         failed_wheel = 2;
     }
     if (fault != SPEED_FAULT_NONE) {
@@ -182,8 +183,15 @@ bool speed_control_update_decel(SpeedControl *s, float lt, float rt, float lm, f
         return false;
     }
 #if SPEED_STEER_PRIORITY_ENABLED
-    if (l_over > 0.0f && r > 0.0f) r = fmaxf(0.0f, r - l_over);
-    if (r_over > 0.0f && l > 0.0f) l = fmaxf(0.0f, l - r_over);
+    if (!decel_engaged) {
+        if (lt > rt && l >= MOTOR_PWM_LIMIT - 0.01f && l_raw > MOTOR_PWM_LIMIT && r > 0.0f) {
+            float diff_pwm = fmaxf(0.0f, l_raw - r_raw);
+            r = fmaxf(0.0f, fminf(r, MOTOR_PWM_LIMIT - diff_pwm));
+        } else if (rt > lt && r >= MOTOR_PWM_LIMIT - 0.01f && r_raw > MOTOR_PWM_LIMIT && l > 0.0f) {
+            float diff_pwm = fmaxf(0.0f, r_raw - l_raw);
+            l = fmaxf(0.0f, fminf(l, MOTOR_PWM_LIMIT - diff_pwm));
+        }
+    }
 #endif
     *command = (MotorCommand){l, r, lt > 0.0f || rt > 0.0f};
     return true;

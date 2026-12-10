@@ -228,6 +228,9 @@
 #if ESC_ENABLED != 0 && ESC_ENABLED != 1
 #error "ESC_ENABLED must be 0 or 1"
 #endif
+#ifndef ESC_MAX_THROTTLE
+#define ESC_MAX_THROTTLE              0.80f /* 全局负压硬上限 80% -> 1800 us，任意工况不得超过 */
+#endif
 #ifndef ESC_PRECHARGE_THROTTLE
 #define ESC_PRECHARGE_THROTTLE        0.60f /* 60% 油门 -> 1600 us */
 #endif
@@ -235,16 +238,33 @@
 #define ESC_PRECHARGE_TIME_S          3.0f
 #endif
 #ifndef ESC_CRUISE_THROTTLE
-#define ESC_CRUISE_THROTTLE           0.60f /* 60% 油门 -> 1600 us 稳态负压 */
+#define ESC_CRUISE_THROTTLE           0.60f /* 60% 油门 -> 1600 us 稳态负压（九宫格内直角弯保持恒定不升压） */
 #endif
 #ifndef ESC_BRAKE_THROTTLE
-#define ESC_BRAKE_THROTTLE            0.60f /* 60% 油门 -> 1600 us（不低于直道巡航负压） */
+#define ESC_BRAKE_THROTTLE            0.80f /* 80% 油门 -> 1800 us 弯前制动增压（受 ESC_MAX_THROTTLE 硬限） */
 #endif
 #ifndef ESC_CORNER_THROTTLE
-#define ESC_CORNER_THROTTLE           0.60f /* 60% 油门 -> 1600 us（过弯维持设定负压） */
+#define ESC_CORNER_THROTTLE           0.80f /* 80% 油门 -> 1800 us 非九宫格过弯增压（受 ESC_MAX_THROTTLE 硬限） */
 #endif
 #ifndef ESC_SLEW_PER_S
 #define ESC_SLEW_PER_S                3.5f
+#endif
+/* 末段长直线全速冲刺（ROUTE_STOP_SPRINT）关闭负压开关：
+ * 出弯回正稳定且越过最小直道里程后将风扇油门平滑归零，降低裙边滚阻与电池压降。 */
+#ifndef ESC_STOP_SPRINT_CUTOFF_ENABLED
+#define ESC_STOP_SPRINT_CUTOFF_ENABLED 1
+#endif
+#if ESC_STOP_SPRINT_CUTOFF_ENABLED != 0 && ESC_STOP_SPRINT_CUTOFF_ENABLED != 1
+#error "ESC_STOP_SPRINT_CUTOFF_ENABLED must be 0 or 1"
+#endif
+#ifndef ESC_STOP_SPRINT_CUTOFF_MIN_CM
+#define ESC_STOP_SPRINT_CUTOFF_MIN_CM 10.0f
+#endif
+#ifndef ESC_STOP_SPRINT_MAX_YAW_RATE_RAD_S
+#define ESC_STOP_SPRINT_MAX_YAW_RATE_RAD_S 1.5f
+#endif
+#ifndef ESC_NEAR_NODE_LOOKAHEAD_CM
+#define ESC_NEAR_NODE_LOOKAHEAD_CM    (ROUTE_GATE_LOOKAHEAD_CM + 25.0f)
 #endif
 
 /* ==================== 二、普通 PWM 模式参数 ====================
@@ -786,6 +806,12 @@
 #ifndef CORNER_ARC_CONFIRM_LAG_CM
 #define CORNER_ARC_CONFIRM_LAG_CM   1.0f /* 500 Hz 下 2~3 帧确认滞后更短 */
 #endif
+#ifndef CORNER_ARC_NO_BRAKE_ENTRY_TOL_CM_S
+#define CORNER_ARC_NO_BRAKE_ENTRY_TOL_CM_S 6.0f /* 弯前不降速圆弧（turn==cruise）允许微小 PID 超调，防误触 ROUTE_BRAKING */
+#endif
+#ifndef CORNER_ARC_NO_BRAKE_ENTRY_TOL_RATIO
+#define CORNER_ARC_NO_BRAKE_ENTRY_TOL_RATIO 0.05f
+#endif
 #ifndef CORNER_ARC_MIN_LEG_MARGIN_CM
 #define CORNER_ARC_MIN_LEG_MARGIN_CM 4.0f
 #endif
@@ -855,7 +881,7 @@
 #endif
 #ifndef BRAKING_SAFE_DECEL_CM_S2
 /* 轻量化 (<200g) + 无刷负压起调安全减速度（cm/s²）：
- * 实车按 g_diagnostics.braking_accel_min_cm_s2 实测标定后取 0.8×min（启用反刹后可上探 500~700）。 */
+ * 滑行减速度在 200->100 cm/s 区间约 570->314 cm/s²，保持 450 cm/s² 防高速进锐角枢轴误触 ROUTE_BRAKING。 */
 #define BRAKING_SAFE_DECEL_CM_S2 450.0f
 #endif
 #define BRAKING_DISTANCE_MARGIN_CM 2.0f
