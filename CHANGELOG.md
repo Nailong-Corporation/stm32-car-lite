@@ -6,6 +6,23 @@
 
 ---
 
+## 2026-12-11
+
+### 修复实车转弯负压过大（0.80→0.60 与直道一致）与 45° 紧凑枢轴转不过冲出倒角
+- **实车只读 DAP 诊断证据**（未烧录/未复位/未驱动电机；探针 `CH570RF0002` SWD；读取时 ELF `.pio/build/genericSTM32F103C8/firmware.elf` 与片上 60,708 B Flash SHA-256 `0cb7e92d...` 完全一致 `IDENTICAL`）：
+  - 全程 2 ms 周期无超时（`task_overrun_peak_us = 1403 µs < 2000 µs`、`imu_ok_count = 89388 / fault = 0`、`gray_bus_healthy = true`）。
+  - `g_diagnostics.stop_snapshot` 显示首次停车为 `LINE_STOP_LOST`（`ms = 44844`、`route_index = 1`、`route_state = ROUTE_FOLLOW`、`distance_cm = 100.41 cm`、`reliable_age_ms = 396 ms`，`navigation_trace` 全程 `line_mask = 0`；后续 `g_diagnostics.stop_reason = LINE_STOP_TILT` 系停稳后人工拿起车身触发）。
+  - `follow.turn_trace` 逐帧回放定位三重根因：
+    1. **弯前与转弯负压过高（`0.80f / 1800 µs`）**：Step 0 段长 `45 cm <= ESC_NEAR_NODE_LOOKAHEAD_CM (48 cm)`，全段与转弯期间风扇均拉至 `0.80f`（高于直道 `0.60f`），增大底盘前滑块/裙边偏航阻力并引起电池压降；枢轴期 `L_tgt = 85 / R_tgt = 0` 时 `L_spd` 跌至 `74.8 cm/s`、`R_spd` 耗时 100 ms 仅降至 `15~20 cm/s`，实测/运动学角速度比低至 `0.58~0.73`。
+    2. **中/小角度枢轴收敛带过宽**：[`src/line_follow.c`](src/line_follow.c) 仅对 `>90°` 枢轴收紧收敛带上限至 `0.30 rad`，而对 `<=90°`（如 Step 0 `45°`）仍沿用 `JUNCTION_SETTLE_BAND_RAD = 0.60`、`0.75 * target = 0.589 rad (33.75°)` 与旧重车 `10 rad/s²` 包络；导致 `45°` 枢轴刚转过 `11.25°`（`t = 44274 ms`，内轮尚未停稳）即提前抬起内轮（`R_tgt` 从 `0 -> 2.1 -> 70.5 cm/s`），整段 `45°` 转弯前冲 **`13.0 cm`**（等效半径 `R ≈ 16.9 cm`），直接冲过 `chamf_bot -> chamf_top` 短倒角，在 `ROUTE_CLEARING`（`mask: 0xC000 -> 0x8000 -> 0x0000`）丢线并最终在 Step 1 盲走停机。
+    3. **制动减速度与按 `0.80` 负压激进提速失配**：实测 `braking_accel_min_cm_s2 = -325.8 cm/s²`（低于原设 `BRAKING_SAFE_DECEL_CM_S2 = 450` 并已置位 `navigation_warning = ROUTE_FAILURE_BRAKE_DISTANCE`），且 `route_table.c` 非九宫格转弯速度（如倒角 `85`、120° 枢轴 `105`、90° `R=14` `130 [1.23g]`）超出 `0.60` 负压下的实际抓地与枢轴制动边界。
+- **改动**（保持 [`src/route_table.c`](src/route_table.c) 全部速度与 `BRAKING_SAFE_DECEL_CM_S2 = 450.0f` 不变）：
+  - [`include/motion_config.h`](include/motion_config.h)、[`src/line_follow.c`](src/line_follow.c)：将 `ESC_BRAKE_THROTTLE` 与 `ESC_CORNER_THROTTLE` 下调至 **`0.60f`（`1600 µs`）** 与直道 `ESC_CRUISE_THROTTLE` 一致（纯巡线模式过弯保持 `PROFILE_ESC_CRUISE_THROTTLE`）；紧凑切点枢轴收敛带统一改用轻量化角减速度 `CORNER_ARC_SETTLE_ACCEL_RAD_S2 (32.0f)` 与 `min(0.30 rad, 0.45 * |target|)`，消除 `45°/60°/78°` 过早抬内轮冲深问题（不降低任何行进/过弯速度）。
+  - [`test/test_lite_refactor.c`](test/test_lite_refactor.c)、[`test/test_speed_profiles.c`](test/test_speed_profiles.c)、[`README.md`](README.md)、[`AGENTS.md`](AGENTS.md)：同步 `1600 µs` 弯道/制动负压断言、纯巡线高角速度等负压断言，并保留 `test_45deg_pivot_tight_settle_band()` 回归用例。
+- **验证**：
+  - 按用户要求跳过主机回归测试（准备直接实车测试）；仅执行默认 `pio run` 编译固件；
+  - 实车验证状态：尚未烧录到开发板实车试跑。
+
 ## 2026-12-10
 
 ### 启用负压协同、直道转向优先修复、非九宫格直角弯前不降速与末段冲刺关负压（分支 `opt/faster`）

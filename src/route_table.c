@@ -45,8 +45,8 @@ const RouteStep route[] = {
 #elif (ROUTE_SCHEME_SELECT == 1) /* 方案 1: 赛道A · 九宫格138 */
 const RouteStep route[] = {
     /* === 起点段、U型缺口直冲与60°等边三角形 === */
-    ROUTE_CUSTOM_TURN( 45.00f, 240,  85.0f,   45.0f, false,  4.0f), /*  0: start_mid -> chamf_bot (+45°枢轴) */
-    ROUTE_CUSTOM_TURN( 20.00f, 200,  85.0f,   45.0f, false,  3.0f), /*  1: chamf_bot -> chamf_top (+45°枢轴) */
+    ROUTE_CUSTOM_TURN( 45.00f, 240,  85.0f,   45.0f, false,  0.5f), /*  0: start_mid -> chamf_bot (+45°枢轴) */
+    ROUTE_CUSTOM_TURN( 18.00f, 200,  85.0f,   45.0f, false,  0.5f), /*  1: chamf_bot -> chamf_top (+45°枢轴) */
     ROUTE_STRAIGHT_GAP(22.00f, 240, 240.0f, 50.0f),                 /*  2: chamf_top -> step_L_top -> step_R_top (直冲跨过60cm U型缺口, 保持位姿丢线不减速) */
     ROUTE_CUSTOM_TURN(128.00f, 240, 105.0f, -120.0f, false,  5.5f), /*  3: step_R_top -> R (过60°交叉X, L120负压快枢轴) */
     ROUTE_CUSTOM_TURN( 32.00f, 200, 105.0f, -120.0f, false,  5.5f), /*  4: R -> Apex (L120负压快枢轴) */
@@ -86,8 +86,8 @@ const RouteStep route[] = {
 #elif (ROUTE_SCHEME_SELECT == 2) /* 方案 2: 赛道A · 九宫格349 */
 const RouteStep route[] = {
     /* === 起点段、U型缺口直冲与60°等边三角形 === */
-    ROUTE_CUSTOM_TURN( 45.00f, 240,  85.0f,   45.0f, false,  4.0f), /*  0: start_mid -> chamf_bot (+45°枢轴) */
-    ROUTE_CUSTOM_TURN( 20.00f, 200,  85.0f,   45.0f, false,  3.0f), /*  1: chamf_bot -> chamf_top (+45°枢轴) */
+    ROUTE_CUSTOM_TURN( 45.00f, 240,  85.0f,   45.0f, false,  0.5f), /*  0: start_mid -> chamf_bot (+45°枢轴) */
+    ROUTE_CUSTOM_TURN( 18.00f, 200,  85.0f,   45.0f, false,  0.5f), /*  1: chamf_bot -> chamf_top (+45°枢轴) */
     ROUTE_STRAIGHT_GAP(22.00f, 240, 240.0f, 50.0f),                 /*  2: chamf_top -> step_L_top -> step_R_top (直冲跨过60cm U型缺口, 保持位姿丢线不减速) */
     ROUTE_CUSTOM_TURN(128.00f, 240, 105.0f, -120.0f, false,  5.5f), /*  3: step_R_top -> R (过60°交叉X, L120负压快枢轴) */
     ROUTE_CUSTOM_TURN( 32.00f, 200, 105.0f, -120.0f, false,  5.5f), /*  4: R -> Apex (L120负压快枢轴) */
@@ -127,8 +127,8 @@ const RouteStep route[] = {
 #elif (ROUTE_SCHEME_SELECT == 3) /* 方案 3: 赛道A · 九宫格248 */
 const RouteStep route[] = {
     /* === 起点段、U型缺口直冲与60°等边三角形 === */
-    ROUTE_CUSTOM_TURN( 45.00f, 240,  85.0f,   45.0f, false,  4.0f), /*  0: start_mid -> chamf_bot (+45°枢轴) */
-    ROUTE_CUSTOM_TURN( 20.00f, 200,  85.0f,   45.0f, false,  3.0f), /*  1: chamf_bot -> chamf_top (+45°枢轴) */
+    ROUTE_CUSTOM_TURN( 45.00f, 240,  85.0f,   45.0f, false,  0.5f), /*  0: start_mid -> chamf_bot (+45°枢轴) */
+    ROUTE_CUSTOM_TURN( 18.00f, 200,  85.0f,   45.0f, false,  0.5f), /*  1: chamf_bot -> chamf_top (+45°枢轴) */
     ROUTE_STRAIGHT_GAP(22.00f, 240, 240.0f, 50.0f),                 /*  2: chamf_top -> step_L_top -> step_R_top (直冲跨过60cm U型缺口, 保持位姿丢线不减速) */
     ROUTE_CUSTOM_TURN(128.00f, 240, 105.0f, -120.0f, false,  5.5f), /*  3: step_R_top -> R (过60°交叉X, L120负压快枢轴) */
     ROUTE_CUSTOM_TURN( 32.00f, 200, 105.0f, -120.0f, false,  5.5f), /*  4: R -> Apex (L120负压快枢轴) */
@@ -168,8 +168,8 @@ const RouteStep route[] = {
 #elif (ROUTE_SCHEME_SELECT == 4) /* 方案 4: 赛道B · 九宫格138 (上下对称) */
 const RouteStep route[] = {
     /* === 起点段、U型缺口直冲与60°等边三角形 (全镜像 L<->R) === */
-    ROUTE_CUSTOM_TURN( 45.00f, 240,  85.0f,  -45.0f, false,  4.0f), /*  0: start_mid -> chamf_bot (-45°枢轴) */
-    ROUTE_CUSTOM_TURN( 20.00f, 200,  85.0f,  -45.0f, false,  3.0f), /*  1: chamf_bot -> chamf_top (-45°枢轴) */
+    ROUTE_CUSTOM_TURN( 45.00f, 240,  85.0f,  -45.0f, false,  0.5f), /*  0: start_mid -> chamf_bot (-45°枢轴) */
+    ROUTE_CUSTOM_TURN( 18.00f, 200,  85.0f,  -45.0f, false,  0.5f), /*  1: chamf_bot -> chamf_top (-45°枢轴) */
     ROUTE_STRAIGHT_GAP(22.00f, 240, 240.0f, 50.0f),                 /*  2: chamf_top -> step_L_top -> step_R_top (直冲跨过60cm U型缺口, 保持位姿丢线不减速) */
     ROUTE_CUSTOM_TURN(128.00f, 240, 105.0f,  120.0f, false,  5.5f), /*  3: step_R_top -> R (过60°交叉X, R120负压快枢轴) */
     ROUTE_CUSTOM_TURN( 32.00f, 200, 105.0f,  120.0f, false,  5.5f), /*  4: R -> Apex (R120负压快枢轴) */
@@ -209,8 +209,8 @@ const RouteStep route[] = {
 #elif (ROUTE_SCHEME_SELECT == 5) /* 方案 5: 赛道B · 九宫格349 (上下对称) */
 const RouteStep route[] = {
     /* === 起点段、U型缺口直冲与60°等边三角形 (全镜像 L<->R) === */
-    ROUTE_CUSTOM_TURN( 45.00f, 240,  85.0f,  -45.0f, false,  4.0f), /*  0: start_mid -> chamf_bot (-45°枢轴) */
-    ROUTE_CUSTOM_TURN( 20.00f, 200,  85.0f,  -45.0f, false,  3.0f), /*  1: chamf_bot -> chamf_top (-45°枢轴) */
+    ROUTE_CUSTOM_TURN( 45.00f, 240,  85.0f,  -45.0f, false,  0.5f), /*  0: start_mid -> chamf_bot (-45°枢轴) */
+    ROUTE_CUSTOM_TURN( 18.00f, 200,  85.0f,  -45.0f, false,  0.5f), /*  1: chamf_bot -> chamf_top (-45°枢轴) */
     ROUTE_STRAIGHT_GAP(22.00f, 240, 240.0f, 50.0f),                 /*  2: chamf_top -> step_L_top -> step_R_top (直冲跨过60cm U型缺口, 保持位姿丢线不减速) */
     ROUTE_CUSTOM_TURN(128.00f, 240, 105.0f,  120.0f, false,  5.5f), /*  3: step_R_top -> R (过60°交叉X, R120负压快枢轴) */
     ROUTE_CUSTOM_TURN( 32.00f, 200, 105.0f,  120.0f, false,  5.5f), /*  4: R -> Apex (R120负压快枢轴) */
@@ -250,8 +250,8 @@ const RouteStep route[] = {
 #elif (ROUTE_SCHEME_SELECT == 6) /* 方案 6: 赛道B · 九宫格248 (上下对称) */
 const RouteStep route[] = {
     /* === 起点段、U型缺口直冲与60°等边三角形 (全镜像 L<->R) === */
-    ROUTE_CUSTOM_TURN( 45.00f, 240,  85.0f,  -45.0f, false,  4.0f), /*  0: start_mid -> chamf_bot (-45°枢轴) */
-    ROUTE_CUSTOM_TURN( 20.00f, 200,  85.0f,  -45.0f, false,  3.0f), /*  1: chamf_bot -> chamf_top (-45°枢轴) */
+    ROUTE_CUSTOM_TURN( 45.00f, 240,  85.0f,  -45.0f, false,  0.5f), /*  0: start_mid -> chamf_bot (-45°枢轴) */
+    ROUTE_CUSTOM_TURN( 18.00f, 200,  85.0f,  -45.0f, false,  0.5f), /*  1: chamf_bot -> chamf_top (-45°枢轴) */
     ROUTE_STRAIGHT_GAP(22.00f, 240, 240.0f, 50.0f),                 /*  2: chamf_top -> step_L_top -> step_R_top (直冲跨过60cm U型缺口, 保持位姿丢线不减速) */
     ROUTE_CUSTOM_TURN(128.00f, 240, 105.0f,  120.0f, false,  5.5f), /*  3: step_R_top -> R (过60°交叉X, R120负压快枢轴) */
     ROUTE_CUSTOM_TURN( 32.00f, 200, 105.0f,  120.0f, false,  5.5f), /*  4: R -> Apex (R120负压快枢轴) */

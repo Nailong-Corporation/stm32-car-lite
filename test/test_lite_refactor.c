@@ -78,10 +78,12 @@ static void test_esc_ramp_and_interlock(void)
     assert(esc_throttle_to_pulse_us(1.5f, 1500U, 2000U) == 2000U);
     assert(esc_throttle_to_pulse_us(0.5f, 1500U, 1500U) == 1500U);
     assert(nearf(ESC_MAX_THROTTLE, 0.80f, 1e-4f));
+    assert(nearf(ESC_BRAKE_THROTTLE, ESC_CRUISE_THROTTLE, 1e-4f));
+    assert(nearf(ESC_CORNER_THROTTLE, ESC_CRUISE_THROTTLE, 1e-4f));
     assert(esc_throttle_to_pulse_us(ESC_PRECHARGE_THROTTLE, 1000U, 2000U) == 1600U);
     assert(esc_throttle_to_pulse_us(ESC_CRUISE_THROTTLE, 1000U, 2000U) == 1600U);
-    assert(esc_throttle_to_pulse_us(ESC_BRAKE_THROTTLE, 1000U, 2000U) == 1800U);
-    assert(esc_throttle_to_pulse_us(ESC_CORNER_THROTTLE, 1000U, 2000U) == 1800U);
+    assert(esc_throttle_to_pulse_us(ESC_BRAKE_THROTTLE, 1000U, 2000U) == 1600U);
+    assert(esc_throttle_to_pulse_us(ESC_CORNER_THROTTLE, 1000U, 2000U) == 1600U);
     printf("  [PASS] ESC precharge, dynamic throttle ramp, BLHeli_S pulse mapping, and emergency cutoff\n");
 }
 
@@ -265,9 +267,10 @@ static void test_stop_sprint_esc_cutoff_and_no_brake_arc(void)
     }
     assert(f.state == LINE_TRACKING && f.route.index == 0U);
     assert(nearf(line_follow_recommended_esc_throttle(&f), ESC_CRUISE_THROTTLE, 1e-4f));
-    /* 推进里程至 15 cm（剩余 45 cm <= ESC_NEAR_NODE_LOOKAHEAD_CM=48）-> 非九宫格直角弯自动拉升至 0.80 */
+    /* 推进里程至 15 cm（剩余 45 cm <= ESC_NEAR_NODE_LOOKAHEAD_CM=48）-> 与直道保持同等 0.60 负压（不超过直道） */
     f.odometry.distance_cm = 15.0f;
     assert(nearf(line_follow_recommended_esc_throttle(&f), ESC_CORNER_THROTTLE, 1e-4f));
+    assert(nearf(line_follow_recommended_esc_throttle(&f), ESC_CRUISE_THROTTLE, 1e-4f));
     assert(line_follow_recommended_esc_throttle(&f) <= ESC_MAX_THROTTLE + 1e-6f);
 
     /* 3. 验证九宫格内直角弯（CORNER_ARC_GRID_RADIUS_CM）全程恒定 0.60，不因 near_node/制动/过弯/高角速度临时升压 */
@@ -467,6 +470,229 @@ static void test_fast_math_primitives(void)
     printf("  [PASS] fast_math IEEE-754 isfinite/fminf/fmaxf edge cases\n");
 }
 
+static void test_45deg_pivot_tight_settle_band(void)
+{
+    /* 实车 DAP 回归：45° 紧凑枢轴在 60~85 cm/s 下不得在转角仅 11° 时就提前抬起内轮，
+     * 至少在 20° (0.35 rad) 时仍保持满差速枢轴 (right_target == 0)，并在最后收敛带平滑收尾。 */
+    const float speeds[2] = { 60.0f, 85.0f };
+    for (int si = 0; si < 2; ++si) {
+        RouteStep steps[] = {
+            ROUTE_CUSTOM_TURN(45.0f, 200, speeds[si], 45.0f, false, 4.0f),
+            ROUTE_STOP(60.0f, 100, 50.0f),
+        };
+        OdometryCalibration cal = {
+            LEFT_WHEEL_DIAMETER_CM, RIGHT_WHEEL_DIAMETER_CM,
+            LEFT_COUNTS_PER_WHEEL_REV, RIGHT_COUNTS_PER_WHEEL_REV,
+            WHEEL_TRACK_CM, 1, 1, true
+        };
+        LineFollow f;
+        line_follow_init(&f, cal, steps, 2U, NULL, NULL);
+        GraySensor gs;
+        gray_sensor_init(&gs);
+        uint8_t raw_center = GRAY_INVERT_ENABLED ? (uint8_t)~0x18U : 0x18U;
+        for (int i = 0; i < 8; ++i) {
+            GrayObservation obs = gray_sensor_update(&gs, raw_center, false, 0.0f);
+            line_follow_update_heading_sample(&f, obs, (EncoderCounts){0, 0},
+                                              (uint32_t)(i * 2), 0.002f, i == 4,
+                                              HEADING_SAMPLE_OK, 0.0f);
+        }
+        assert(f.state == LINE_TRACKING);
+        f.startup_elapsed_s = STARTUP_RAMP_TIME_S;
+        f.left_target_cm_s = speeds[si];
+        f.right_target_cm_s = speeds[si];
+        f.route.state = ROUTE_EXECUTING;
+        f.route.turn_approaching = false;
+        f.route.entry_heading = 0.0f;
+        f.route.phase_ms = 20U;
+        f.odometry.left_speed_cm_s = speeds[si];
+        f.odometry.right_speed_cm_s = 10.0f;
+        /* 已转过 20° (0.35 rad)，距 45° (0.785 rad) 仍余 0.435 rad > 0.30 rad -> 内轮必须保持 0 */
+        float cm_per_cnt = 3.14159265f * LEFT_WHEEL_DIAMETER_CM / LEFT_COUNTS_PER_WHEEL_REV;
+        uint16_t dl = (uint16_t)(speeds[si] * 0.002f / cm_per_cnt);
+        GrayObservation lost = gray_classify(0x00U, false, 0.0f);
+        line_follow_set_imu_yaw_rate(&f, true, 3.0f);
+        line_follow_update_heading_sample(&f, lost, (EncoderCounts){dl, 0},
+                                          22U, 0.002f, false, HEADING_SAMPLE_OK, 0.35f);
+        assert(f.route.state == ROUTE_EXECUTING);
+        assert(nearf(f.left_target_cm_s, speeds[si], 1e-2f));
+        assert(f.right_target_cm_s < 1e-3f);
+        /* 距 45° 仅余 ~6° (0.10 rad) 且以 2.5 rad/s 旋转 -> 进入 PID 线性制动带，抬起内轮刹停角速度 */
+        line_follow_set_imu_yaw_rate(&f, true, 2.5f);
+        line_follow_update_heading_sample(&f, lost, (EncoderCounts){(uint16_t)(2U * dl), 0},
+                                          24U, 0.002f, false, HEADING_SAMPLE_OK, 0.685f);
+        assert(f.route.state == ROUTE_EXECUTING);
+        assert(f.right_target_cm_s > 5.0f && f.right_target_cm_s < speeds[si]);
+        /* 过弯推荐负压与直道巡航一致 */
+        assert(nearf(line_follow_recommended_esc_throttle(&f), ESC_CRUISE_THROTTLE, 1e-4f));
+    }
+    printf("  [PASS] 45-deg compact pivot tight settle band & equal corner/straight ESC\n");
+}
+
+static float dist_pt_seg_2d(float px, float py, float ax, float ay, float bx, float by)
+{
+    float vx = bx - ax, vy = by - ay;
+    float wx = px - ax, wy = py - ay;
+    float l2 = vx * vx + vy * vy;
+    float t = l2 > 1e-6f ? (wx * vx + wy * vy) / l2 : 0.0f;
+    if (t < 0.0f) t = 0.0f;
+    if (t > 1.0f) t = 1.0f;
+    float dx = px - (ax + t * vx), dy = py - (ay + t * vy);
+    return sqrtf(dx * dx + dy * dy);
+}
+
+static uint8_t sense8_chamfer_2d(float x, float y, float h)
+{
+    /* Exact 2D Track B:
+     *   Seg 0: start -> chamf_bot
+     *   Seg 1: 15 cm -45 deg chamfer (chamf_bot -> chamf_top)
+     *   Seg 2: 30 cm -90 deg U-step top (chamf_top -> step_L_top)
+     *   Seg 3: post-60cm-gap straight (step_R_top -> R) */
+    static const float segs[4][4] = {
+        { -60.0f,    0.0f, 15.4f,    0.0f },
+        {  15.4f,    0.0f, 25.0f,   -9.6f },
+        {  25.0f,   -9.6f, 25.0f,  -40.0f },
+        {  25.0f, -100.0f, 25.0f, -170.0f },
+    };
+    float sx = x + GRAY_FORWARD_OFFSET_CM * cosf(h);
+    float sy = y + GRAY_FORWARD_OFFSET_CM * sinf(h);
+    float rx = -sinf(h), ry = cosf(h);
+    uint8_t mask = 0U;
+    for (int i = 0; i < 8; ++i) {
+        float lat = ((float)i - 3.5f) * GRAY_SENSOR_PITCH_CM;
+        float cx = sx + lat * rx, cy = sy + lat * ry;
+        float md = 1e9f;
+        for (int s = 0; s < 4; ++s) {
+            float d = dist_pt_seg_2d(cx, cy, segs[s][0], segs[s][1], segs[s][2], segs[s][3]);
+            if (d < md) md = d;
+        }
+        if (md <= 1.05f) mask |= (uint8_t)(1U << i);
+    }
+    return mask;
+}
+
+static void test_pivot_angle_pid_no_overshoot_and_chamfer_pair(void)
+{
+    /* 1. Unit checks on steer_pivot_pid_update:
+     *    - High incoming yaw rate near target reverses differential (active yaw braking);
+     *    - Integral stays 0 outside PIVOT_ANGLE_PID_INTEGRAL_BAND_RAD and rejects NaN. */
+    Pid pid;
+    steer_pivot_pid_init(&pid);
+    float out = 0.0f;
+    assert(steer_pivot_pid_update(&pid, 0.50f, 3.0f, 0.002f, 42.5f, &out));
+    assert(nearf(out, 42.5f, 1e-4f));
+    assert(nearf(pid.integral, 0.0f, 1e-6f));
+    /* Only 0.05 rad (~2.9 deg) remaining while spinning at +3.8 rad/s -> must actively brake (out < 0) */
+    assert(steer_pivot_pid_update(&pid, 0.05f, 3.8f, 0.002f, 42.5f, &out));
+    assert(out < -5.0f);
+    assert(!steer_pivot_pid_update(&pid, NAN, 0.0f, 0.002f, 42.5f, &out));
+
+    /* 2. Full 2D closed-loop replay of real-car DAP geometry (Track B Turn 0 -> 15 cm chamfer -> Turn 1 -> U-step gap):
+     *    - Reproduces asymmetric 60 ms wheel spin-down from dap_dump2.txt;
+     *    - Verifies Turn 0 (-45 deg, ap=2.0 cm) does NOT crawl past the 15 cm chamfer and miss Turn 1;
+     *    - Verifies Turn 0 finishes around -45 deg (no -55 deg over-rotation) AND catches Turn 1 (-45 deg),
+     *      entering Step 2 (ROUTE_STRAIGHT_GAP) aligned within -90 deg +/- 2.5 deg;
+     *    - Also verifies ROUTE_CLEARING clamps over-rotation (>1.4 deg past target) via LINE_JUNCTION Angle PID. */
+    const RouteStep steps[] = {
+        ROUTE_CUSTOM_TURN(45.0f, 240, 85.0f, -45.0f, false, 0.5f),
+        ROUTE_CUSTOM_TURN(18.0f, 200, 85.0f, -45.0f, false, 0.5f),
+        ROUTE_STRAIGHT_GAP(22.0f, 240, 240.0f, 50.0f),
+        ROUTE_STOP(80.0f, 120, 50.0f),
+    };
+    const OdometryCalibration cal = {
+        LEFT_WHEEL_DIAMETER_CM, RIGHT_WHEEL_DIAMETER_CM,
+        LEFT_COUNTS_PER_WHEEL_REV, RIGHT_COUNTS_PER_WHEEL_REV,
+        WHEEL_TRACK_CM, ENCODER_LEFT_SIGN, ENCODER_RIGHT_SIGN, true
+    };
+    const float cm_per_cnt = 3.14159265359f * LEFT_WHEEL_DIAMETER_CM / LEFT_COUNTS_PER_WHEEL_REV;
+    LineFollow f;
+    line_follow_init(&f, cal, steps, 4U, NULL, NULL);
+    f.route.start_x_cm = 0.0f;
+    f.route.start_y_cm = 0.0f;
+    f.route.start_heading_rad = 0.0f;
+
+    EncoderCounts counts = { 30000U, 30000U };
+    uint32_t now = 0U;
+    for (int i = 0; i < 6; ++i) {
+        now += 2U;
+        line_follow_set_imu_yaw_rate(&f, true, 0.0f);
+        line_follow_update_heading_sample(&f, gray_classify(0x18U, true, 0.0f),
+                                          counts, now, 0.002f, i == 4,
+                                          HEADING_SAMPLE_OK, 0.0f);
+    }
+    assert(f.state == LINE_TRACKING);
+    f.startup_elapsed_s = STARTUP_RAMP_TIME_S;
+    f.base = f.left_target_cm_s = f.right_target_cm_s = 85.0f;
+
+    float x = -47.5f, y = 0.0f, h = 0.0f;
+    float vl = 85.0f, vr = 85.0f, al = 0.0f, ar = 0.0f;
+    const float dt = 0.002f;
+    float turn0_handoff_h = 0.0f;
+    bool reached_post_gap_tracking = false;
+
+    for (int step = 0; step < 3000; ++step) {
+        size_t prev_idx = f.route.index;
+        now += 2U;
+        float tau_l = (f.left_target_cm_s < vl) ? 0.045f : 0.025f;
+        float tau_r = (f.right_target_cm_s < vr) ? 0.045f : 0.025f;
+        float lt_eff = (f.left_target_cm_s < 12.0f) ? 12.0f : f.left_target_cm_s;
+        float rt_eff = (f.right_target_cm_s < 12.0f) ? 12.0f : f.right_target_cm_s;
+        vl += (dt / (tau_l + dt)) * (lt_eff - vl);
+        vr += (dt / (tau_r + dt)) * (rt_eff - vr);
+        float dl = vl * dt, dr = vr * dt;
+        al += dl;
+        ar += dr;
+        counts.left = (uint16_t)(30000 + ENCODER_LEFT_SIGN * (int)lroundf(al / cm_per_cnt));
+        counts.right = (uint16_t)(30000 + ENCODER_RIGHT_SIGN * (int)lroundf(ar / cm_per_cnt));
+        float ds = 0.5f * (dl + dr);
+        float omega = ((vl - vr) / WHEEL_TRACK_CM) * ODOMETRY_HEADING_SCALE;
+        float dh = omega * dt;
+        x += ds * cosf(h + 0.5f * dh);
+        y += ds * sinf(h + 0.5f * dh);
+        h += dh;
+
+        uint8_t mask = sense8_chamfer_2d(x, y, h);
+        GrayObservation obs = (mask == 0U)
+            ? gray_classify(0U, false, 0.0f)
+            : gray_classify(mask, true, 0.0f);
+        line_follow_set_imu_yaw_rate(&f, true, omega);
+        line_follow_update_heading_sample(&f, obs, counts, now, dt, false, HEADING_SAMPLE_OK, h);
+        assert(f.state != LINE_STOPPED);
+        assert(f.route.failure == ROUTE_FAILURE_NONE);
+
+        if (prev_idx == 0U && f.route.index == 1U) {
+            turn0_handoff_h = h;
+        }
+        if (f.route.index == 3U && f.state == LINE_TRACKING && y < -120.0f) {
+            reached_post_gap_tracking = true;
+            break;
+        }
+    }
+    assert(reached_post_gap_tracking);
+    assert(fabsf(turn0_handoff_h - (-0.785398f)) < 0.06f);
+    assert(fabsf(x - 25.0f) < 2.0f);
+    assert(fabsf(h - (-1.570796f)) < 0.085f);
+
+    /* 3. Verify ROUTE_CLEARING over-rotation clamp: if heading overshoots > 1.4 deg even on narrow edge line,
+     *    Pivot Angle PID takes over (LINE_JUNCTION) and commands counter-differential back toward target. */
+    f.route.index = 0U;
+    f.route.state = ROUTE_CLEARING;
+    f.route.passing_junction = false;
+    f.route.entry_heading = 0.0f;
+    f.route.line_exit_confirmed = true;
+    f.route.line_exit_heading_rad = -0.785398f;
+    f.route.clear_cm = f.odometry.distance_cm;
+    f.route.phase_ms = now;
+    now += 2U;
+    line_follow_set_imu_yaw_rate(&f, true, -0.5f);
+    line_follow_update_heading_sample(&f, gray_classify(0x03U, true, 0.0f),
+                                      counts, now, dt, false, HEADING_SAMPLE_OK, -0.84f);
+    assert(f.state == LINE_JUNCTION);
+    assert(f.left_target_cm_s > f.right_target_cm_s); /* Turns right to pull -48.1 deg back to -45.0 deg! */
+
+    printf("  [PASS] 2D Pivot Angle PID chamfer pair & overshoot clamp (Turn0=%.2f deg, Step2=%.2f deg)\n",
+           (double)(turn0_handoff_h * 57.29578f), (double)(h * 57.29578f));
+}
+
 int main(void)
 {
     printf("Running stm32-car-lite refactor host tests...\n");
@@ -477,6 +703,8 @@ int main(void)
     test_speed_control_steer_priority();
     test_stop_sprint_esc_cutoff_and_no_brake_arc();
     test_lite_corner_arc_and_esc_coordination();
+    test_45deg_pivot_tight_settle_band();
+    test_pivot_angle_pid_no_overshoot_and_chamfer_pair();
     printf("All stm32-car-lite refactor tests PASSED!\n");
     return 0;
 }

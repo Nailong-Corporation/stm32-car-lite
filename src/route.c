@@ -325,7 +325,7 @@ static void reset_evidence(RoutePlanner *p, uint32_t now)
 {
     p->next_segment_origin_valid = false;
     p->candidate_count = p->exit_count = p->approach_center_count = 0;
-    p->have_approach_center = p->exit_candidate_pending = false;
+    p->have_approach_center = p->have_approach_center_heading = p->exit_candidate_pending = false;
     p->turn_capturing = p->corner_arc_complete = false;
     p->arc_active = p->arc_anchor_valid = false;
     p->arc_roll_cm = p->arc_progress_rad = p->arc_radius_err_cm = p->arc_diff_slew_cm_s = 0.0f;
@@ -404,7 +404,7 @@ void route_start(RoutePlanner *p, float d, uint32_t now)
     p->turn_approaching = false;
     p->arc_confirm_valid = p->arc_anchor_valid = false;
     p->arc_brake_fallback_pivot = false;
-    p->arc_confirm_cm = p->arc_confirm_heading_rad = 0.0f;
+    p->arc_confirm_cm = p->arc_confirm_heading_rad = p->arc_confirm_raw_heading_rad = 0.0f;
     p->bar_hold_state = ROUTE_BAR_HOLD_NONE;
     p->bar_hold_clear_count = 0;
     p->post_turn_slow = false;
@@ -584,11 +584,16 @@ static void begin_action(RoutePlanner *p, float d, float h, uint32_t now)
     bool have_confirm = p->arc_confirm_valid;
     float confirm_cm = p->arc_confirm_cm;
     float confirm_h = p->arc_confirm_heading_rad;
+    float confirm_raw_h = p->arc_confirm_raw_heading_rad;
     float confirm_x = p->arc_confirm_x_cm, confirm_y = p->arc_confirm_y_cm;
     p->arc_confirm_valid = false;
     if (uses_arc && have_confirm) {
         p->entry_heading = confirm_h;
         p->action_start_heading = confirm_h;
+    } else if (!uses_arc && have_confirm &&
+               !(configured && p->bar_hold_state == ROUTE_BAR_HOLD_TARGET && p->bar_hold_index == p->index)) {
+        p->entry_heading = confirm_h;
+        p->action_start_heading = was_braking ? h : confirm_raw_h;
     }
     reset_evidence(p, now);
     p->ins_gap_samples = 0;
@@ -1249,6 +1254,9 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
                 p->have_approach_center = true;
                 p->approach_center_ms = now;
                 p->approach_center_cm = d;
+                if (fabsf(o.position) <= POST_TURN_CENTER_LIMIT || !p->have_approach_center_heading)
+                    p->approach_center_heading_rad = h;
+                p->have_approach_center_heading = true;
                 p->smooth_edge_sides = 0;
             }
         } else {
@@ -1346,6 +1354,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         bool past_probe = d - p->origin_cm >= s.segment_length_cm - GRAY_FORWARD_OFFSET_CM;
         bool gap_line_seen = o.kind == GRAY_NONE && past_probe &&
                              (p->capture_line_seen || p->have_approach_center ||
+                              (s.action == STRAIGHT && s.turn_approach_cm >= 20.0f && p->post_turn_slow) ||
                               (p->state == ROUTE_CANDIDATE && d >= p->entry_cm));
         bool bend_line_end = bend_gate && bend_angle >= 60.0f && bend_angle < 90.0f && gap_line_seen;
         bool straight_gap_entry = s.action == STRAIGHT && s.segment_length_cm > 0.0f &&
@@ -1426,7 +1435,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             sides = 0;
         }
 #endif
-        bool smooth = !(fork_ready || bend_gate) &&
+        bool smooth = !(fork_ready || bend_gate || straight_gap_entry || keep_line_end) &&
                       (kind == JUNCTION_EVIDENCE_EDGE ||
                        (kind == JUNCTION_EVIDENCE_CENTER_BRANCH && o.white_count <= JUNCTION_EDGE_MAX_WIDTH)) &&
                       (sides & p->smooth_edge_sides);
@@ -1503,10 +1512,31 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             enter_clear(p, d, now);
             return;
         }
-        float confirm_h = (!s.corner_arc_enabled && bend_angle > 90.0f) ? p->entry_heading : h;
+        float raw_confirm_h = (!s.corner_arc_enabled && bend_angle > 90.0f) ? p->entry_heading : h;
+        float confirm_h = raw_confirm_h;
+        /* 非圆弧 15°~90° 折弯（如起点 45° 倒角）：探头扫入斜边至 |pos|>=3 触发 bend_deflected 前，
+         * LINE_TRACKING 外环已提前向弯内预转 ~5°~7°；锚定入弯前直道居中航向（或紧邻上一步出弯目标航向），
+         * 避免预转角与设定转角重复累加导致过转。 */
+        if (!s.corner_arc_enabled && s.action == CUSTOM_TURN &&
+            bend_angle >= 15.0f && bend_angle < 90.0f) {
+            float turn_sign = s.angle_deg > 0.0f ? 1.0f : -1.0f;
+            if (p->have_approach_center_heading &&
+                (uint32_t)(now - p->approach_center_ms) < JUNCTION_CENTER_MEMORY_MS &&
+                d >= p->approach_center_cm && (d - p->approach_center_cm) <= 8.0f) {
+                float pre_deflect = (raw_confirm_h - p->approach_center_heading_rad) * turn_sign;
+                if (pre_deflect > 0.0f && pre_deflect <= 0.22f)
+                    confirm_h = p->approach_center_heading_rad;
+            } else if (!p->have_approach_center_heading && p->post_turn_slow &&
+                       d >= p->origin_cm && (d - p->origin_cm) <= 25.0f) {
+                float pre_deflect = (raw_confirm_h - p->line_exit_heading_rad) * turn_sign;
+                if (pre_deflect >= -0.08f && pre_deflect <= 0.25f)
+                    confirm_h = p->line_exit_heading_rad;
+            }
+        }
         p->arc_confirm_valid = true;
         p->arc_confirm_cm = d;
         p->arc_confirm_heading_rad = confirm_h;
+        p->arc_confirm_raw_heading_rad = raw_confirm_h;
         p->arc_confirm_x_cm = axle_x_cm;
         p->arc_confirm_y_cm = axle_y_cm;
         Action eff = route_current_action(p);

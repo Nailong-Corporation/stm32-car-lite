@@ -238,13 +238,13 @@
 #define ESC_PRECHARGE_TIME_S          3.0f
 #endif
 #ifndef ESC_CRUISE_THROTTLE
-#define ESC_CRUISE_THROTTLE           0.60f /* 60% 油门 -> 1600 us 稳态负压（九宫格内直角弯保持恒定不升压） */
+#define ESC_CRUISE_THROTTLE           0.60f /* 60% 油门 -> 1600 us 稳态负压（直道与弯道统一） */
 #endif
 #ifndef ESC_BRAKE_THROTTLE
-#define ESC_BRAKE_THROTTLE            0.80f /* 80% 油门 -> 1800 us 弯前制动增压（受 ESC_MAX_THROTTLE 硬限） */
+#define ESC_BRAKE_THROTTLE            0.60f /* 60% 油门 -> 1600 us（与直道一致，防弯前负压过大拖滞转向） */
 #endif
 #ifndef ESC_CORNER_THROTTLE
-#define ESC_CORNER_THROTTLE           0.80f /* 80% 油门 -> 1800 us 非九宫格过弯增压（受 ESC_MAX_THROTTLE 硬限） */
+#define ESC_CORNER_THROTTLE           0.60f /* 60% 油门 -> 1600 us（与直道一致，防过弯负压过大转不过） */
 #endif
 #ifndef ESC_SLEW_PER_S
 #define ESC_SLEW_PER_S                3.5f
@@ -874,6 +874,32 @@
 #define JUNCTION_YAW_DAMPING           2.5f /* (cm/s)/(rad/s)，输出轮速半差。 */
 #define JUNCTION_YAW_FILTER_TAU_S      0.030f
 #define JUNCTION_EXIT_SPEED_CM_S      60.0f /* 轻量化非圆弧转弯 CLEARING 上限 */
+
+/* 紧凑切点枢轴角度 PID 控制器（位置式角度误差 + 近目标积分消除摩擦静差 + 500 Hz 零滞后陀螺角速度阻尼）：
+ * 大角度误差饱和至 ±0.5*outer（外轮满速、内轮 0 紧凑定轴枢轴），临近目标角围绕常值轴速 base=0.5*outer
+ * 对称差速主动制动外轮（允许反向半差刹停旋转惯性且不抬高轴心前冲速度），并在 ROUTE_CLEARING
+ * 未确认居中出口窄线前持续闭环保持精确目标航向。 */
+#ifndef PIVOT_ANGLE_PID_KP
+#define PIVOT_ANGLE_PID_KP                420.0f /* (cm/s)/rad：角度误差比例增益 */
+#endif
+#ifndef PIVOT_ANGLE_PID_KI
+#define PIVOT_ANGLE_PID_KI                 50.0f /* (cm/s)/(rad·s)：收尾带内积分增益，消除低速摩擦死区 */
+#endif
+#ifndef PIVOT_ANGLE_PID_KD
+#define PIVOT_ANGLE_PID_KD                  7.5f /* (cm/s)/(rad/s)：直接角速度测量微分阻尼（匹配 0.60 负压实车旋转阻尼，消除末段 60 ms 爬行） */
+#endif
+#ifndef PIVOT_ANGLE_PID_INTEGRAL_BAND_RAD
+#define PIVOT_ANGLE_PID_INTEGRAL_BAND_RAD  0.25f /* 仅在 |err| < ~14.3° 收尾区内开启积分，防大转角积分饱和过转 */
+#endif
+#ifndef PIVOT_ANGLE_PID_INTEGRAL_LIMIT
+#define PIVOT_ANGLE_PID_INTEGRAL_LIMIT     12.0f /* 积分项输出贡献幅值上限 (cm/s) */
+#endif
+#ifndef PIVOT_CLEAR_MAX_YAW_RATE_RAD_S
+#define PIVOT_CLEAR_MAX_YAW_RATE_RAD_S      1.6f /* ROUTE_CLEARING 允许交回灰度巡线的最大角速度 (rad/s) */
+#endif
+#ifndef PIVOT_CLEAR_MAX_OVERSHOOT_RAD
+#define PIVOT_CLEAR_MAX_OVERSHOOT_RAD     0.025f /* ROUTE_CLEARING 允许灰度跟线的最大超调角 (~1.4°)，超限立即由角度 PID 锁回目标角 */
+#endif
 
 /* Count-navigation braking: measured calibration required before setting lengths. */
 #ifndef BRAKING_CALIBRATION_CONFIRMED

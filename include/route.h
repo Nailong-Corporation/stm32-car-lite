@@ -165,7 +165,8 @@ typedef struct {
     Action repeat_action; /* 非最终轮末项的闭合动作，由 motion_config.h 初始化。 */
     uint32_t repeat_count, completed_laps; /* 0 无限；完成末项路口确认后累计，START 清零。 */
     uint8_t candidate_count, exit_count, approach_center_count;
-    bool have_approach_center;
+    bool have_approach_center, have_approach_center_heading;
+    float approach_center_heading_rad;
     bool valid, stop_pending, callback_dispatched;
     bool corner_arc_complete; /* 90° 轨迹完成后保持捕线，避免纠偏回落时重进圆弧。 */
     /* 滚动转弯（局部惯导 INS）状态：由确认路口瞬间的局部里程/位姿与航向重建圆弧几何。 */
@@ -174,7 +175,7 @@ typedef struct {
     bool arc_confirm_valid;   /* 节点确认瞬间记录的局部 INS 状态（里程/航向/位姿） */
     bool arc_anchor_valid;
     float arc_confirm_x_cm, arc_confirm_y_cm;
-    float arc_confirm_cm, arc_confirm_heading_rad;
+    float arc_confirm_cm, arc_confirm_heading_rad, arc_confirm_raw_heading_rad;
     float arc_base_heading_rad; /* 圆弧基准切线航向（由确认航向/当前段方向对齐） */
     float arc_corner_cm, arc_start_cm; /* 1D INS 确认角点里程与入弧切点里程 */
     float arc_exit_speed_cm_s; /* 本次圆弧交出时的设定轮速上限（cm/s） */
