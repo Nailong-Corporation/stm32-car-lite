@@ -79,11 +79,11 @@ static void test_esc_ramp_and_interlock(void)
     assert(esc_throttle_to_pulse_us(0.5f, 1500U, 1500U) == 1500U);
     assert(nearf(ESC_MAX_THROTTLE, 0.80f, 1e-4f));
     assert(nearf(ESC_BRAKE_THROTTLE, ESC_CRUISE_THROTTLE, 1e-4f));
-    assert(nearf(ESC_CORNER_THROTTLE, ESC_CRUISE_THROTTLE, 1e-4f));
+    assert(nearf(ESC_CORNER_THROTTLE, 0.65f, 1e-4f));
     assert(esc_throttle_to_pulse_us(ESC_PRECHARGE_THROTTLE, 1000U, 2000U) == 1600U);
     assert(esc_throttle_to_pulse_us(ESC_CRUISE_THROTTLE, 1000U, 2000U) == 1600U);
     assert(esc_throttle_to_pulse_us(ESC_BRAKE_THROTTLE, 1000U, 2000U) == 1600U);
-    assert(esc_throttle_to_pulse_us(ESC_CORNER_THROTTLE, 1000U, 2000U) == 1600U);
+    assert(esc_throttle_to_pulse_us(ESC_CORNER_THROTTLE, 1000U, 2000U) == 1650U);
     printf("  [PASS] ESC precharge, dynamic throttle ramp, BLHeli_S pulse mapping, and emergency cutoff\n");
 }
 
@@ -267,10 +267,10 @@ static void test_stop_sprint_esc_cutoff_and_no_brake_arc(void)
     }
     assert(f.state == LINE_TRACKING && f.route.index == 0U);
     assert(nearf(line_follow_recommended_esc_throttle(&f), ESC_CRUISE_THROTTLE, 1e-4f));
-    /* 推进里程至 15 cm（剩余 45 cm <= ESC_NEAR_NODE_LOOKAHEAD_CM=48）-> 与直道保持同等 0.60 负压（不超过直道） */
+    /* 推进里程至 15 cm（剩余 45 cm <= ESC_NEAR_NODE_LOOKAHEAD_CM=48）-> 提前升至 ESC_CORNER_THROTTLE (0.65 / 1650 us) */
     f.odometry.distance_cm = 15.0f;
     assert(nearf(line_follow_recommended_esc_throttle(&f), ESC_CORNER_THROTTLE, 1e-4f));
-    assert(nearf(line_follow_recommended_esc_throttle(&f), ESC_CRUISE_THROTTLE, 1e-4f));
+    assert(line_follow_recommended_esc_throttle(&f) > ESC_CRUISE_THROTTLE);
     assert(line_follow_recommended_esc_throttle(&f) <= ESC_MAX_THROTTLE + 1e-6f);
 
     /* 3. 验证九宫格内直角弯（CORNER_ARC_GRID_RADIUS_CM）全程恒定 0.60，不因 near_node/制动/过弯/高角速度临时升压 */
@@ -522,10 +522,10 @@ static void test_45deg_pivot_tight_settle_band(void)
                                           24U, 0.002f, false, HEADING_SAMPLE_OK, 0.685f);
         assert(f.route.state == ROUTE_EXECUTING);
         assert(f.right_target_cm_s > 5.0f && f.right_target_cm_s < speeds[si]);
-        /* 过弯推荐负压与直道巡航一致 */
-        assert(nearf(line_follow_recommended_esc_throttle(&f), ESC_CRUISE_THROTTLE, 1e-4f));
+        /* 过弯推荐负压为 ESC_CORNER_THROTTLE (0.65 / 1650 us) */
+        assert(nearf(line_follow_recommended_esc_throttle(&f), ESC_CORNER_THROTTLE, 1e-4f));
     }
-    printf("  [PASS] 45-deg compact pivot tight settle band & equal corner/straight ESC\n");
+    printf("  [PASS] 45-deg compact pivot tight settle band & 1650us corner ESC\n");
 }
 
 static float dist_pt_seg_2d(float px, float py, float ax, float ay, float bx, float by)

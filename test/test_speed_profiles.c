@@ -143,7 +143,8 @@ static void test_profile_constants_and_pure_behavior(void)
     CHECK(nearf(line_follow_recommended_esc_throttle(&f), PROFILE_ESC_CRUISE_THROTTLE, 1e-4f));
     CHECK(line_follow_recommended_esc_throttle(&f) <= ESC_MAX_THROTTLE + 1.0e-6f);
     f.yaw_rate_rad_s = 12.0f;
-    CHECK(nearf(line_follow_recommended_esc_throttle(&f), PROFILE_ESC_CRUISE_THROTTLE, 1e-4f));
+    CHECK(nearf(line_follow_recommended_esc_throttle(&f),
+                fmaxf(ESC_CORNER_THROTTLE, PROFILE_ESC_CRUISE_THROTTLE), 1e-4f));
     CHECK(line_follow_recommended_esc_throttle(&f) <= ESC_MAX_THROTTLE + 1.0e-6f);
     f.yaw_rate_rad_s = 0.0f;
     CHECK(nearf(f.speed.traction_accel_cm_s2, PROFILE_TRACTION_ACCEL_CM_S2, 1.0e-3f));

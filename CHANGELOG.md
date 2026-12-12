@@ -8,6 +8,13 @@
 
 ## 2026-12-12
 
+### 提升非九宫格转弯速率并将转弯负压设为 `1650 µs`（`0.65f`）
+- **改动**（保持九宫格 `[7..22]` `50 cm/s` 与 `1600 µs` 冻结零改动，A/B 6 套方案严格镜像）：
+  - [`include/motion_config.h`](include/motion_config.h)、[`src/line_follow.c`](src/line_follow.c)：将 `ESC_CORNER_THROTTLE` 由 `0.60f`（`1600 µs`）调整为 **`0.65f`（`1650 µs`）**（非九宫格过弯及临近角点 `near_node` 提前预增压至 `1650 µs`，直道 `ESC_CRUISE_THROTTLE` 与九宫格保持 `0.60f` / `1600 µs`）；将非圆弧出弯离口上限 `JUNCTION_EXIT_SPEED_CM_S` 由 `60.0f` 提至 **`70.0f`**。
+  - [`src/route_table.c`](src/route_table.c)：全 6 套决赛方案同步提升非九宫格转弯速度：起点倒角 `[0..1]` `85 -> 95 cm/s`、三角形 120° 枢轴 `[3..5]` `70 -> 90 cm/s`、入九宫格 `[6]` `85 -> 95 cm/s`、出九宫格 `[23]` `75 -> 85 cm/s`（`cruise 90 -> 95`）、`[24]` `R=11.5` 直角弯 `75 -> 85 cm/s`、`[25..27]` `R=14.0` 直角弯 `95 -> 115 cm/s`、`[28]` `U0 ±150°` 枢轴 `95 -> 105 cm/s`、`[29..30]` 8 字双 `HEXAGON_R` `150 -> 160 cm/s`、`[31]` `±60°` 回正枢轴 `80 -> 85 cm/s`。
+  - [`test/test_lite_refactor.c`](test/test_lite_refactor.c)、[`test/test_speed_profiles.c`](test/test_speed_profiles.c)、[`AGENTS.md`](AGENTS.md)、[`README.md`](README.md)：同步 `1650 µs` 转弯负压断言与文档。
+- **验证**：主机全量回归 `sh test/run_host_tests.sh` 与 ARM 交叉构建 `pio run` 全通过；按约定未擅自烧录，待实车复测。
+
 ### DAP 实车诊断修复八字六边形 `U3` 漏判，改为双 `ROUTE_HEXAGON_R` 纯惯导高速通过
 - **实车只读 DAP 诊断证据**（未烧录/未复位/未驱动电机；探针 CMSIS-DAP SWD；读取时 ELF `.pio/build/genericSTM32F103C8/firmware.elf` 与片上 62,196 B Flash SHA-256 `3cc2b00340cfe1468c503387ad5b3109518e67d1f23be933ebfa339c95cb61da` `IDENTICAL`，赛道 B · 九宫格 138）：
   - 全程 2 ms 周期无超时（`task_overrun_peak_us = 1699 µs < 2000 µs`、`imu_ok_count = 70217 / fault = 0`、`gray_bus_healthy = true`），Step 0~29（含 Step 28 `U0` `-150°` 枢轴与 Step 29 `HEXAGON_R` `R=28.5 cm / +120°` 绕下环）均顺利通过，Step 29 于 `d = 1655.27 cm`、`t = 36986 ms` 正常退出（`entry_heading = -8.3206 rad`）。

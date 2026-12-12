@@ -238,13 +238,13 @@
 #define ESC_PRECHARGE_TIME_S          3.0f
 #endif
 #ifndef ESC_CRUISE_THROTTLE
-#define ESC_CRUISE_THROTTLE           0.60f /* 60% 油门 -> 1600 us 稳态负压（直道与弯道统一） */
+#define ESC_CRUISE_THROTTLE           0.60f /* 60% 油门 -> 1600 us 稳态直道负压 */
 #endif
 #ifndef ESC_BRAKE_THROTTLE
-#define ESC_BRAKE_THROTTLE            0.60f /* 60% 油门 -> 1600 us（与直道一致，防弯前负压过大拖滞转向） */
+#define ESC_BRAKE_THROTTLE            0.60f /* 60% 油门 -> 1600 us（弯前临近角点由 max(BRAKE, CORNER) 提前升至 1650 us） */
 #endif
 #ifndef ESC_CORNER_THROTTLE
-#define ESC_CORNER_THROTTLE           0.60f /* 60% 油门 -> 1600 us（与直道一致，防过弯负压过大转不过） */
+#define ESC_CORNER_THROTTLE           0.65f /* 65% 油门 -> 1650 us 转弯负压（提高过弯抓地力并兼顾转向灵活度） */
 #endif
 #ifndef ESC_SLEW_PER_S
 #define ESC_SLEW_PER_S                3.5f
@@ -873,7 +873,7 @@
 #define JUNCTION_SETTLE_MIN_DIFF_CM_S   6.0f /* 比例尾段的最小轮速差，保证最后几度能转完 */
 #define JUNCTION_YAW_DAMPING           2.5f /* (cm/s)/(rad/s)，输出轮速半差。 */
 #define JUNCTION_YAW_FILTER_TAU_S      0.030f
-#define JUNCTION_EXIT_SPEED_CM_S      60.0f /* 轻量化非圆弧转弯 CLEARING 上限 */
+#define JUNCTION_EXIT_SPEED_CM_S      70.0f /* 轻量化非圆弧转弯 CLEARING 上限 */
 
 /* 紧凑切点枢轴角度 PID 控制器（位置式角度误差 + 近目标积分消除摩擦静差 + 500 Hz 零滞后陀螺角速度阻尼）：
  * 大角度误差饱和至 ±0.5*outer（外轮满速、内轮 0 紧凑定轴枢轴），临近目标角围绕常值轴速 base=0.5*outer

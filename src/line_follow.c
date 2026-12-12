@@ -1951,7 +1951,7 @@ float line_follow_recommended_esc_throttle(const LineFollow *f)
     if ((f->braking_active && f->braking_required_cm_s2 > 150.0f) || near_node)
         return clamp_esc_throttle(fmaxf(ESC_BRAKE_THROTTLE, ESC_CORNER_THROTTLE));
 #endif
-    /* 纯巡线或普通弯道大偏差 / 高角速度时：默认 ESC_CORNER_THROTTLE 与直道一致，不高于直道负压。 */
+    /* 纯巡线或普通弯道大偏差 / 高角速度时：切入 ESC_CORNER_THROTTLE (0.65 / 1650 us) 提升过弯抓地力。 */
     if ((f->state == LINE_TRACKING && fabsf(f->observation.position) >= 3.0f) ||
         fabsf(f->yaw_rate_rad_s) >= 2.5f)
 #if PRESET_ROUTE_ENABLED
