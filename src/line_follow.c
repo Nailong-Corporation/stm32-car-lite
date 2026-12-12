@@ -106,10 +106,11 @@ static float heading_history_lookup(const LineFollow *f, uint32_t now_ms, float 
 static bool compute_tracking_steering(LineFollow *f, float position, float base_speed,
                                       float half_limit, float dt, float *correction_out)
 {
-    float v_ref = fmaxf(base_speed, fmaxf(f->odometry.left_speed_cm_s,
-                                          f->odometry.right_speed_cm_s));
+    (void)base_speed;
+    float meas_fast = fmaxf(0.0f, fmaxf(f->odometry.left_speed_cm_s,
+                                        f->odometry.right_speed_cm_s));
     float quad_scale = OUTER_CURVE_SPEED_REF_CM_S > 1.0f
-        ? v_ref / OUTER_CURVE_SPEED_REF_CM_S : 1.0f;
+        ? meas_fast / OUTER_CURVE_SPEED_REF_CM_S : 1.0f;
     if (quad_scale < 1.0f) quad_scale = 1.0f;
     if (quad_scale > OUTER_CURVE_SPEED_MAX_SCALE) quad_scale = OUTER_CURVE_SPEED_MAX_SCALE;
     float omega_ref = 0.0f;
@@ -391,7 +392,7 @@ static void outer_targets(LineFollow *f, float outer, float correction, float dt
 {
     float requested_outer = outer;
     outer=next_outer(f,outer,dt);
-    if(f->state==LINE_TRACKING) {
+    if(f->state==LINE_TRACKING || f->state==LINE_GAP_HOLD) {
         float measured=fmaxf(0.0f,fmaxf(f->odometry.left_speed_cm_s,
                                       f->odometry.right_speed_cm_s));
         outer=fminf(outer,measured+TRACKING_SPEED_LEAD_CM_S);
@@ -429,8 +430,11 @@ static void pivot_targets(LineFollow *f, float outer, float correction, float dt
     float requested_base = 0.5f * outer;
     float prev_base = fmaxf(f->base, 0.5f * (f->left_target_cm_s + f->right_target_cm_s));
     float fraction = fminf(1.0f, (f->startup_elapsed_s + dt) / STARTUP_RAMP_TIME_S);
-    float b = fminf(0.5f * WHEEL_TARGET_MAX_CM_S,
-                    fminf(requested_base * fraction, prev_base + target_rise(f) * dt));
+    float b = (f->route.state == ROUTE_EXECUTING)
+        ? fminf(0.5f * WHEEL_TARGET_MAX_CM_S,
+                fminf(requested_base * fraction, fabsf(correction)))
+        : fminf(0.5f * WHEEL_TARGET_MAX_CM_S,
+                fminf(requested_base * fraction, prev_base + target_rise(f) * dt));
     if (b >= requested_base) f->exit_accelerating = false;
     if (!isfinite(correction)) correction = 0.0f;
     correction = fmaxf(-b, fminf(b, correction));
@@ -1528,10 +1532,9 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                !(narrow && (stable || !f->abnormal) && !route_gray_shows_branch(obs) &&
                  (!f->route.pose_mode ||
                   (fabsf(f->yaw_rate_rad_s)<=PIVOT_CLEAR_MAX_YAW_RATE_RAD_S &&
-                   ((f->odometry.heading_rad -
-                     (f->route.line_exit_confirmed ? f->route.line_exit_heading_rad
-                                                   : route_turn_exit_heading_rad(&f->route))) *
-                    (route_current_action(&f->route)==LEFT ? -1.0f : 1.0f)) <=
+                   fabsf(f->odometry.heading_rad -
+                         (f->route.line_exit_confirmed ? f->route.line_exit_heading_rad
+                                                       : route_turn_exit_heading_rad(&f->route))) <=
                        PIVOT_CLEAR_MAX_OVERSHOOT_RAD)))) {
         /* 枢轴离口去重期（ROUTE_CLEARING）：角速度已收敛且未超调时允许窄线即时跟线衔接短倒角下一点；
          * 一旦无线/宽线、角速度未收敛或超调超过 PIVOT_CLEAR_MAX_OVERSHOOT_RAD (~1.4°)，立即由枢轴角度 PID

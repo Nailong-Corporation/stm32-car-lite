@@ -66,8 +66,14 @@ bool tilt_guard_update(TiltGuard *g, float ax, float ay, float az, float dt)
         g->y_g += alpha * (ay - g->y_g);
         g->z_g += alpha * (az - g->z_g);
     }
-    g->pitch_deg = tilt_angle_deg(g, g->x_g, g->y_g, g->z_g);
-    if (!isfinite(g->pitch_deg)) return false;
+    float next_pitch = tilt_angle_deg(g, g->x_g, g->y_g, g->z_g);
+    if (!isfinite(next_pitch)) {
+        /* 剧烈转向/颠簸时低通加速度矢量可能短暂穿越零点 (inv_norm > 10)，
+         * 属于动态过零瞬态而非 IMU 硬件/数据故障，保留上一次有效倾角且不返回 false 踢掉 IMU。 */
+        g->above_threshold_s = 0.0f;
+        return true;
+    }
+    g->pitch_deg = next_pitch;
     bool current_ok;
     if (g->baseline_valid) {
         /* raw_dot / sqrt(mag_sq) >= cos(40°) 等价于 raw_dot >= 0 且 raw_dot^2 >= cos^2(40°) * mag_sq，

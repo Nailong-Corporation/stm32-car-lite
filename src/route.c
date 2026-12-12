@@ -535,12 +535,14 @@ float route_entry_speed_limit(const RoutePlanner *p)
 static bool entry_speed_ready(const RoutePlanner *p)
 {
     float limit = route_entry_speed_limit(p);
-    if (p->index < p->count && route_uses_corner_arc(p)) {
+    if (p->index < p->count) {
         const RouteStep *s = &p->steps[p->index];
-        /* 非九宫格弯前不降速圆弧（turn_speed == cruise_speed）允许微小速度 PID 超调，
-         * 避免直道波动误触发 ROUTE_BRAKING 急刹；九宫格（CORNER_ARC_GRID_RADIUS_CM）与减速弯严格零容差。 */
-        if (s->turn_speed >= (float)s->cruise_speed - 0.5f &&
-            fabsf(route_step_arc_radius_cm(s) - CORNER_ARC_GRID_RADIUS_CM) > 0.05f) {
+        bool no_brake_arc = route_uses_corner_arc(p) &&
+                            fabsf(route_step_arc_radius_cm(s) - CORNER_ARC_GRID_RADIUS_CM) > 0.05f;
+        bool no_brake_hex = route_is_ins_hexagon_arc(p);
+        /* 非九宫格弯前不降速圆弧与 INS 环岛圆弧（turn_speed == cruise_speed）允许微小速度 PID 超调，
+         * 避免直道波动或连续 INS 圆弧衔接时误触发 ROUTE_BRAKING 急刹；九宫格与减速弯严格零容差。 */
+        if ((no_brake_arc || no_brake_hex) && s->turn_speed >= (float)s->cruise_speed - 0.5f) {
             limit += fmaxf(CORNER_ARC_NO_BRAKE_ENTRY_TOL_CM_S,
                            CORNER_ARC_NO_BRAKE_ENTRY_TOL_RATIO * limit);
         }
@@ -1314,7 +1316,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
              * 双侧外区均亮（十字交叉）或单路裂口（!has_wide_gap16）保持强中心分支判定；
              * 单侧带 >=2 路蓝底间隙（直道旁平行虚线）不误提为路口。 */
             uint8_t outer = branch_sides(o);
-            if (outer != 0U && (outer == 3U || !has_wide_gap16(o.line_mask))) {
+            if (outer != 0U && ((keep_dir == 0 && outer == 3U) || !has_wide_gap16(o.line_mask))) {
                 kind = JUNCTION_EVIDENCE_CENTER_BRANCH;
                 sides = outer;
             }
@@ -1322,10 +1324,22 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         if ((s.action == LEFT || s.action == RIGHT) &&
             kind == JUNCTION_EVIDENCE_SEPARATED &&
             has_wide_gap16(o.line_mask)) {
-            /* 16 路 90° 转向行（含九宫格后 80/87.4/140 cm 带旁侧平行虚线的三条直边）：
-             * 实线 90° 折角必为连续宽分支或单路掉点（<=1 路裂口），拒绝带 >=2 路蓝底间隙的 2 区域平行虚线误触发。 */
-            kind = JUNCTION_EVIDENCE_NONE;
-            sides = 0;
+            uint16_t turn_outer_m = (s.action == LEFT) ? GRAY_LEFT_OUTER_MASK : GRAY_RIGHT_OUTER_MASK;
+            uint16_t far_edge_m = (s.action == LEFT) ? 0x0003U : 0xC000U;
+            bool same_dash = (s.action == RIGHT && keep_dir < 0) || (s.action == LEFT && keep_dir > 0);
+            if (keep_dir != 0 && !same_dash &&
+                (o.line_mask & far_edge_m) != 0U &&
+                popcount16((uint16_t)(o.line_mask & turn_outer_m)) >= 3U) {
+                /* 异侧虚线直边尽头若虚线块与真实 90° L 折角同时在视野中（双区且转向侧已达最外 2 路并 >=3 路），
+                 * 属于真实转角到达而非平行虚线，不能被 has_wide_gap16 误杀而冲过角点。 */
+                kind = JUNCTION_EVIDENCE_CENTER_BRANCH;
+                sides = (s.action == LEFT) ? 1U : 2U;
+            } else {
+                /* 16 路 90° 转向行（含九宫格后 80/87.4/140 cm 带旁侧平行虚线的三条直边）：
+                 * 实线 90° 折角必为连续宽分支或单路掉点（<=1 路裂口），拒绝带 >=2 路蓝底间隙的 2 区域平行虚线误触发。 */
+                kind = JUNCTION_EVIDENCE_NONE;
+                sides = 0;
+            }
         }
 #endif
         bool fork_ready = route_action_is_fork(s.action) && gate_ready;
@@ -1413,6 +1427,8 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         if (keep_dir != 0 && gate_ready && !keep_line_end && kind != JUNCTION_EVIDENCE_NONE) {
             bool same_side_dash = (s.action == RIGHT && keep_dir < 0) ||
                                   (s.action == LEFT && keep_dir > 0);
+            uint16_t turn_outer_mask = (s.action == LEFT) ? GRAY_LEFT_OUTER_MASK : GRAY_RIGHT_OUTER_MASK;
+            uint16_t far_edge_mask = (s.action == LEFT) ? 0x0003U : 0xC000U;
             if (same_side_dash && o.line_mask != GRAY_MASK_ALL) {
                 /* 虚线与目标转向同侧（Row 27：A 赛道右侧虚线+右转 / B 赛道左侧虚线+左转）：
                  * 实测 16 路灰度在 keep 偏置下会把“实线 + 1 路蓝缝 + 虚线方块”桥接为 10 路连续宽带
@@ -1420,6 +1436,14 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
                  * 导致门禁区内（段距前 ~12 cm）即被虚线方块提前误转；
                  * 因此同侧虚线行屏蔽非全白分支触发，仅在越过真实 L 折角尽头进入 GRAY_NONE
                  *（keep_line_end，d - origin >= segment_length - GRAY_FORWARD_OFFSET_CM）时授权转向。 */
+                kind = JUNCTION_EVIDENCE_NONE;
+                sides = 0;
+            } else if (!same_side_dash && o.line_mask != GRAY_MASK_ALL &&
+                       ((o.line_mask & far_edge_mask) == 0U ||
+                        popcount16((uint16_t)(o.line_mask & turn_outer_mask)) < 3U)) {
+                /* 虚线与目标转向异侧（Row 25/26：B 赛道左侧虚线+右转 / A 赛道右侧虚线+左转）：
+                 * 禁止仅因虚线方块与偏移实线拼接/并存（未触及最外缘）在门禁区内提前误转；
+                 * 必须确认触及转向侧最外 2 路且外缘实线分支 >=3 路（允许左虚线+右 L 折角双区并存，防冲过角点）。 */
                 kind = JUNCTION_EVIDENCE_NONE;
                 sides = 0;
             } else if (p->capture_line_seen && o.white_count >= GRAY_JUNCTION_WIDE_MIN_BITS) {

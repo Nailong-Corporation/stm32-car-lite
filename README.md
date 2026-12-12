@@ -264,7 +264,7 @@ right_pwm = base_pwm - correction_pwm
 | 类型 | 识别 | 过弯方式 |
 |---|---|---|
 | **主模式：局部 INS 滚动圆弧** | `corner_arc_enabled = true` | 确认路口瞬间锁存局部 INS 锚点，按单步 `arc_radius_cm`（`0` 用全局 `CORNER_ARC_RADIUS_CM = 11.5 cm`，九宫格用 `CORNER_ARC_GRID_RADIUS_CM = 9.5 cm`）检查最小直道 `2·R·tan(|target|/2) + 4 cm`（后继为局部 INS `HEXAGON_R` 时豁免，不满足时置 `arc_disabled_reason`），滚动圆弧切入（含制动滑过 `E` 的重锚/降级枢轴处理、单调 `arc_progress_rad` 及小半径 `max_diff_ratio` 保护），内轮全程正转，统一通过 `route_corner_arc_settle_rad_r()` 收尾并回退下段原点 `extra_out` |
-| **备用：紧凑切点枢轴** | `corner_arc_enabled = false` | 确认后直走表内 `turn_approach_cm`（默认 `5.5 cm`），由陀螺仪零滞后角速度闭环沿动态缩放后的 `JUNCTION_SETTLE_BAND_RAD` 平滑平方根收敛到设定角，再切入 `ROUTE_CLEARING` |
+| **备用：紧凑切点枢轴** | `corner_arc_enabled = false` | 确认后直走表内 `turn_approach_cm`（默认 `5.5 cm`，起点 45° 倒角 `steps[0]=0.5 cm / steps[1]=3.5 cm`），由 500 Hz 枢轴角度 PID（`steer_pivot_pid_update()`：`KP=380 / KI=50 / KD=7.5` + `pivot_targets()` 零前冲收尾主动制动 + `15°~90°` 入弯前居中航向锚定）精准收敛到设定角，再切入带 `±1.4°` 双向对齐守卫的 `ROUTE_CLEARING` |
 
 ### 7.4 全排横线保持（`bar_hold`）与干扰穿越
 
@@ -324,7 +324,7 @@ SysTick 只做 1 ms 计数 + 置标志，判定与相位在控制循环 `status_
 
 ## 9. 路径表（默认 `PRESET_ROUTE_ENABLED=1`，2026 决赛正式赛道）
 
-`src/route_table.c` 内置 **2026 决赛正式赛道（840 × 280 cm）** 上下对称 A/B 双赛道 × `138 / 349 / 248` 三种 45° 菱形 3×3 九宫格走法共 6 套 34 行路径表（外加方案 0 纯巡线占位表；第 2 行走 `ROUTE_STRAIGHT_GAP` 240 cm/s 直冲跨过 U 型阶梯 60 cm 缺口，三角形 `[3..5]` 采用负压快枢轴 `105 cm/s`，九宫格 `[7..22]` 16 行冻结采用 `ROUTE_ARC_{LEFT,RIGHT}_R` `R = CORNER_ARC_GRID_RADIUS_CM = 9.5 cm`，非九宫格直角弯 `[24..27]` 采用弯前不降速圆弧 `75 / 130 cm/s` [`[25..27]` `R = 14.0 cm`]，右侧 8 字环岛 `[29]` 采用 `ROUTE_HEXAGON_R` `R = 28.5 cm / 150 cm/s` 连续优弧画圆，末段 `[33]` `ROUTE_STOP_SPRINT` 出弯回正后关闭负压全速 240 cm/s 冲线）：
+`src/route_table.c` 内置 **2026 决赛正式赛道（840 × 280 cm）** 上下对称 A/B 双赛道 × `138 / 349 / 248` 三种 45° 菱形 3×3 九宫格走法共 6 套 33 行路径表（外加方案 0 纯巡线占位表；第 2 行走 `ROUTE_STRAIGHT_GAP` 240 cm/s 直冲跨过 U 型阶梯 60 cm 缺口，三角形 `[3..5]` 采用负压快枢轴 `70 cm/s`，九宫格 `[7..22]` 16 行冻结采用 `ROUTE_ARC_{LEFT,RIGHT}_R` `R = CORNER_ARC_GRID_RADIUS_CM = 9.5 cm`，非九宫格直角弯 `[24..27]` 采用弯前不降速圆弧 `75 / 95 cm/s` [`[25..27]` `R = 14.0 cm`]，右侧 8 字环岛 `[29..30]` 采用双 `ROUTE_HEXAGON_R` `R = 28.5 cm / 150 cm/s` 连续纯惯导圆弧高速直穿 `U3` 与 `L5`、`[31]` 纯惯导直冲 `42 cm`（门禁 `19 cm`）重锚终点长直道，末段 `[32]` `ROUTE_STOP_SPRINT` 出弯回正后关闭负压全速 240 cm/s 冲线）：
 
 | 编译期宏 | 可选值 | 说明 |
 |---|---|---|

@@ -577,14 +577,14 @@
 #error "Turn speed switches must be 0 or 1"
 #endif
 #ifndef TURN_EXIT_ACCEL_CM_S2
-#define TURN_EXIT_ACCEL_CM_S2        1350.0f /* 轻量化+负压：出口确认对齐后全油门弹射提速斜率。 */
+#define TURN_EXIT_ACCEL_CM_S2        950.0f /* 轻量化+负压：出口确认对齐后全油门弹射提速斜率（匹配 0.60 负压抓地极限）。 */
 #endif
-/* 出弯对准缓冲：轻量化车身回正极快，提高未完全对齐前的下限避免出弯拖泥带水。 */
+/* 出弯对准缓冲：未完全对齐前保持稳健提速，避免出弯未回正即猛加速甩出赛道。 */
 #ifndef POST_TURN_SLOW_ACCEL_CM_S2
-#define POST_TURN_SLOW_ACCEL_CM_S2       380.0f
+#define POST_TURN_SLOW_ACCEL_CM_S2       280.0f
 #endif
 #ifndef POST_TURN_UNALIGNED_SPEED_CM_S
-#define POST_TURN_UNALIGNED_SPEED_CM_S   115.0f
+#define POST_TURN_UNALIGNED_SPEED_CM_S   95.0f
 #endif
 #ifndef POST_TURN_CENTER_LIMIT
 #define POST_TURN_CENTER_LIMIT            1.5f
@@ -601,10 +601,10 @@
 
 /* 正常巡线外轮目标最多领先较快实测轮速 45 cm/s：释放 200g 轻量化高推重比直道爆发力。 */
 #ifndef TRACKING_SPEED_LEAD_CM_S
-#define TRACKING_SPEED_LEAD_CM_S     80.0f
+#define TRACKING_SPEED_LEAD_CM_S     45.0f
 #endif
 #ifndef TARGET_RISE_CM_S2
-#define TARGET_RISE_CM_S2           1350.0f
+#define TARGET_RISE_CM_S2           950.0f
 #endif
 /* ==================== 物理抓地模型与三档速度配置（可移植、赛道无关） ====================
  * 设计期物理参数（均可通过 -D 编译宏覆盖）：200 g 车重、1~5 N 负压、静摩擦 0.75 / 动摩擦 0.55。
@@ -880,7 +880,7 @@
  * 对称差速主动制动外轮（允许反向半差刹停旋转惯性且不抬高轴心前冲速度），并在 ROUTE_CLEARING
  * 未确认居中出口窄线前持续闭环保持精确目标航向。 */
 #ifndef PIVOT_ANGLE_PID_KP
-#define PIVOT_ANGLE_PID_KP                420.0f /* (cm/s)/rad：角度误差比例增益 */
+#define PIVOT_ANGLE_PID_KP                380.0f /* (cm/s)/rad：角度误差比例增益 */
 #endif
 #ifndef PIVOT_ANGLE_PID_KI
 #define PIVOT_ANGLE_PID_KI                 50.0f /* (cm/s)/(rad·s)：收尾带内积分增益，消除低速摩擦死区 */
@@ -906,11 +906,11 @@
 #define BRAKING_CALIBRATION_CONFIRMED 1
 #endif
 #ifndef BRAKING_SAFE_DECEL_CM_S2
-/* 轻量化 (<200g) + 无刷负压起调安全减速度（cm/s²）：
- * 滑行减速度在 200->100 cm/s 区间约 570->314 cm/s²，保持 450 cm/s² 防高速进锐角枢轴误触 ROUTE_BRAKING。 */
-#define BRAKING_SAFE_DECEL_CM_S2 450.0f
+/* 轻量化 (<200g) + 0.60 无刷负压起调安全减速度（cm/s²）：
+ * 滑行减速度在 200->100 cm/s 区间约 570->314 cm/s²，取 300 cm/s² + 6 cm 余量确保 240->70 cm/s 在锐角前稳妥降速。 */
+#define BRAKING_SAFE_DECEL_CM_S2 300.0f
 #endif
-#define BRAKING_DISTANCE_MARGIN_CM 2.0f
+#define BRAKING_DISTANCE_MARGIN_CM 6.0f
 #define BRAKING_TARGET_JERK_CM_S3 12000.0f /* 包络加速度爬升率：0.08 s 内达 1000 cm/s² 满斜率。 */
 /* 高速直行弯前减速前馈：实测滑行减速度（145~168 cm/s²）是在零正向驱动下标定的；
  * 当实测轮速贴近弯前减速包络（领先量 4 cm/s 覆盖 30 ms 轮速滤波滞后）时，

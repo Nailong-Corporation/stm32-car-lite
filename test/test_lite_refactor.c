@@ -516,8 +516,8 @@ static void test_45deg_pivot_tight_settle_band(void)
         assert(f.route.state == ROUTE_EXECUTING);
         assert(nearf(f.left_target_cm_s, speeds[si], 1e-2f));
         assert(f.right_target_cm_s < 1e-3f);
-        /* 距 45° 仅余 ~6° (0.10 rad) 且以 2.5 rad/s 旋转 -> 进入 PID 线性制动带，抬起内轮刹停角速度 */
-        line_follow_set_imu_yaw_rate(&f, true, 2.5f);
+        /* 距 45° 仅余 ~6° (0.10 rad) 且以 5.5 rad/s 高速旋转 -> 微分项主导反向主动制动，抬起内轮刹停角速度 */
+        line_follow_set_imu_yaw_rate(&f, true, 5.5f);
         line_follow_update_heading_sample(&f, lost, (EncoderCounts){(uint16_t)(2U * dl), 0},
                                           24U, 0.002f, false, HEADING_SAMPLE_OK, 0.685f);
         assert(f.route.state == ROUTE_EXECUTING);
@@ -594,7 +594,7 @@ static void test_pivot_angle_pid_no_overshoot_and_chamfer_pair(void)
      *    - Also verifies ROUTE_CLEARING clamps over-rotation (>1.4 deg past target) via LINE_JUNCTION Angle PID. */
     const RouteStep steps[] = {
         ROUTE_CUSTOM_TURN(45.0f, 240, 85.0f, -45.0f, false, 0.5f),
-        ROUTE_CUSTOM_TURN(18.0f, 200, 85.0f, -45.0f, false, 0.5f),
+        ROUTE_CUSTOM_TURN(20.0f, 200, 85.0f, -45.0f, false, 3.5f),
         ROUTE_STRAIGHT_GAP(22.0f, 240, 240.0f, 50.0f),
         ROUTE_STOP(80.0f, 120, 50.0f),
     };
@@ -688,6 +688,28 @@ static void test_pivot_angle_pid_no_overshoot_and_chamfer_pair(void)
                                       counts, now, dt, false, HEADING_SAMPLE_OK, -0.84f);
     assert(f.state == LINE_JUNCTION);
     assert(f.left_target_cm_s > f.right_target_cm_s); /* Turns right to pull -48.1 deg back to -45.0 deg! */
+
+    /* 4. Verify ROUTE_CLEARING under-rotation lock: if heading is > 1.4 deg short of target on narrow edge line,
+     *    Pivot Angle PID stays active (LINE_JUNCTION) and finishes turning left instead of handing off early. */
+    now += 2U;
+    line_follow_set_imu_yaw_rate(&f, true, 0.0f);
+    line_follow_update_heading_sample(&f, gray_classify(0xC0U, true, 0.0f),
+                                      counts, now, dt, false, HEADING_SAMPLE_OK, -0.73f);
+    assert(f.state == LINE_JUNCTION);
+    assert(f.right_target_cm_s > f.left_target_cm_s); /* Turns left to finish -41.8 deg -> -45.0 deg! */
+
+    /* 5. Verify ROUTE_EXECUTING zero-lurch pivot: when err + d_term nearly balance (corr ~ 0) inside
+     *    ROUTE_EXECUTING, both wheel targets drop near 0 instead of creeping forward at 0.5 * outer. */
+    f.route.state = ROUTE_EXECUTING;
+    f.route.turn_approaching = false;
+    f.route.phase_ms = now;
+    pid_reset(&f.pivot_pid);
+    now += 2U;
+    line_follow_set_imu_yaw_rate(&f, true, -1.2f);
+    line_follow_update_heading_sample(&f, gray_classify(0x18U, true, 0.0f),
+                                      counts, now, dt, false, HEADING_SAMPLE_OK, -0.760f);
+    assert(f.state == LINE_JUNCTION);
+    assert(f.left_target_cm_s < 2.0f && f.right_target_cm_s < 2.0f);
 
     printf("  [PASS] 2D Pivot Angle PID chamfer pair & overshoot clamp (Turn0=%.2f deg, Step2=%.2f deg)\n",
            (double)(turn0_handoff_h * 57.29578f), (double)(h * 57.29578f));
