@@ -228,6 +228,9 @@
 #if ESC_ENABLED != 0 && ESC_ENABLED != 1
 #error "ESC_ENABLED must be 0 or 1"
 #endif
+#ifndef ESC_MAX_THROTTLE
+#define ESC_MAX_THROTTLE              0.80f /* 全局负压硬上限 80% -> 1800 us，任意工况不得超过 */
+#endif
 #ifndef ESC_PRECHARGE_THROTTLE
 #define ESC_PRECHARGE_THROTTLE        0.60f /* 60% 油门 -> 1600 us */
 #endif
@@ -235,16 +238,33 @@
 #define ESC_PRECHARGE_TIME_S          3.0f
 #endif
 #ifndef ESC_CRUISE_THROTTLE
-#define ESC_CRUISE_THROTTLE           0.60f /* 60% 油门 -> 1600 us 稳态负压 */
+#define ESC_CRUISE_THROTTLE           0.60f /* 60% 油门 -> 1600 us 稳态直道负压 */
 #endif
 #ifndef ESC_BRAKE_THROTTLE
-#define ESC_BRAKE_THROTTLE            0.60f /* 60% 油门 -> 1600 us（不低于直道巡航负压） */
+#define ESC_BRAKE_THROTTLE            0.60f /* 60% 油门 -> 1600 us（弯前临近角点由 max(BRAKE, CORNER) 提前升至 1650 us） */
 #endif
 #ifndef ESC_CORNER_THROTTLE
-#define ESC_CORNER_THROTTLE           0.60f /* 60% 油门 -> 1600 us（过弯维持设定负压） */
+#define ESC_CORNER_THROTTLE           0.65f /* 65% 油门 -> 1650 us 转弯负压（提高过弯抓地力并兼顾转向灵活度） */
 #endif
 #ifndef ESC_SLEW_PER_S
 #define ESC_SLEW_PER_S                3.5f
+#endif
+/* 末段长直线全速冲刺（ROUTE_STOP_SPRINT）关闭负压开关：
+ * 出弯回正稳定且越过最小直道里程后将风扇油门平滑归零，降低裙边滚阻与电池压降。 */
+#ifndef ESC_STOP_SPRINT_CUTOFF_ENABLED
+#define ESC_STOP_SPRINT_CUTOFF_ENABLED 1
+#endif
+#if ESC_STOP_SPRINT_CUTOFF_ENABLED != 0 && ESC_STOP_SPRINT_CUTOFF_ENABLED != 1
+#error "ESC_STOP_SPRINT_CUTOFF_ENABLED must be 0 or 1"
+#endif
+#ifndef ESC_STOP_SPRINT_CUTOFF_MIN_CM
+#define ESC_STOP_SPRINT_CUTOFF_MIN_CM 10.0f
+#endif
+#ifndef ESC_STOP_SPRINT_MAX_YAW_RATE_RAD_S
+#define ESC_STOP_SPRINT_MAX_YAW_RATE_RAD_S 1.5f
+#endif
+#ifndef ESC_NEAR_NODE_LOOKAHEAD_CM
+#define ESC_NEAR_NODE_LOOKAHEAD_CM    (ROUTE_GATE_LOOKAHEAD_CM + 25.0f)
 #endif
 
 /* ==================== 二、普通 PWM 模式参数 ====================
@@ -557,14 +577,14 @@
 #error "Turn speed switches must be 0 or 1"
 #endif
 #ifndef TURN_EXIT_ACCEL_CM_S2
-#define TURN_EXIT_ACCEL_CM_S2        1350.0f /* 轻量化+负压：出口确认对齐后全油门弹射提速斜率。 */
+#define TURN_EXIT_ACCEL_CM_S2        950.0f /* 轻量化+负压：出口确认对齐后全油门弹射提速斜率（匹配 0.60 负压抓地极限）。 */
 #endif
-/* 出弯对准缓冲：轻量化车身回正极快，提高未完全对齐前的下限避免出弯拖泥带水。 */
+/* 出弯对准缓冲：未完全对齐前保持稳健提速，避免出弯未回正即猛加速甩出赛道。 */
 #ifndef POST_TURN_SLOW_ACCEL_CM_S2
-#define POST_TURN_SLOW_ACCEL_CM_S2       380.0f
+#define POST_TURN_SLOW_ACCEL_CM_S2       280.0f
 #endif
 #ifndef POST_TURN_UNALIGNED_SPEED_CM_S
-#define POST_TURN_UNALIGNED_SPEED_CM_S   115.0f
+#define POST_TURN_UNALIGNED_SPEED_CM_S   95.0f
 #endif
 #ifndef POST_TURN_CENTER_LIMIT
 #define POST_TURN_CENTER_LIMIT            1.5f
@@ -581,10 +601,10 @@
 
 /* 正常巡线外轮目标最多领先较快实测轮速 45 cm/s：释放 200g 轻量化高推重比直道爆发力。 */
 #ifndef TRACKING_SPEED_LEAD_CM_S
-#define TRACKING_SPEED_LEAD_CM_S     80.0f
+#define TRACKING_SPEED_LEAD_CM_S     45.0f
 #endif
 #ifndef TARGET_RISE_CM_S2
-#define TARGET_RISE_CM_S2           1350.0f
+#define TARGET_RISE_CM_S2           950.0f
 #endif
 /* ==================== 物理抓地模型与三档速度配置（可移植、赛道无关） ====================
  * 设计期物理参数（均可通过 -D 编译宏覆盖）：200 g 车重、1~5 N 负压、静摩擦 0.75 / 动摩擦 0.55。
@@ -786,6 +806,12 @@
 #ifndef CORNER_ARC_CONFIRM_LAG_CM
 #define CORNER_ARC_CONFIRM_LAG_CM   1.0f /* 500 Hz 下 2~3 帧确认滞后更短 */
 #endif
+#ifndef CORNER_ARC_NO_BRAKE_ENTRY_TOL_CM_S
+#define CORNER_ARC_NO_BRAKE_ENTRY_TOL_CM_S 6.0f /* 弯前不降速圆弧（turn==cruise）允许微小 PID 超调，防误触 ROUTE_BRAKING */
+#endif
+#ifndef CORNER_ARC_NO_BRAKE_ENTRY_TOL_RATIO
+#define CORNER_ARC_NO_BRAKE_ENTRY_TOL_RATIO 0.05f
+#endif
 #ifndef CORNER_ARC_MIN_LEG_MARGIN_CM
 #define CORNER_ARC_MIN_LEG_MARGIN_CM 4.0f
 #endif
@@ -847,18 +873,44 @@
 #define JUNCTION_SETTLE_MIN_DIFF_CM_S   6.0f /* 比例尾段的最小轮速差，保证最后几度能转完 */
 #define JUNCTION_YAW_DAMPING           2.5f /* (cm/s)/(rad/s)，输出轮速半差。 */
 #define JUNCTION_YAW_FILTER_TAU_S      0.030f
-#define JUNCTION_EXIT_SPEED_CM_S      60.0f /* 轻量化非圆弧转弯 CLEARING 上限 */
+#define JUNCTION_EXIT_SPEED_CM_S      70.0f /* 轻量化非圆弧转弯 CLEARING 上限 */
+
+/* 紧凑切点枢轴角度 PID 控制器（位置式角度误差 + 近目标积分消除摩擦静差 + 500 Hz 零滞后陀螺角速度阻尼）：
+ * 大角度误差饱和至 ±0.5*outer（外轮满速、内轮 0 紧凑定轴枢轴），临近目标角围绕常值轴速 base=0.5*outer
+ * 对称差速主动制动外轮（允许反向半差刹停旋转惯性且不抬高轴心前冲速度），并在 ROUTE_CLEARING
+ * 未确认居中出口窄线前持续闭环保持精确目标航向。 */
+#ifndef PIVOT_ANGLE_PID_KP
+#define PIVOT_ANGLE_PID_KP                380.0f /* (cm/s)/rad：角度误差比例增益 */
+#endif
+#ifndef PIVOT_ANGLE_PID_KI
+#define PIVOT_ANGLE_PID_KI                 50.0f /* (cm/s)/(rad·s)：收尾带内积分增益，消除低速摩擦死区 */
+#endif
+#ifndef PIVOT_ANGLE_PID_KD
+#define PIVOT_ANGLE_PID_KD                  7.5f /* (cm/s)/(rad/s)：直接角速度测量微分阻尼（匹配 0.60 负压实车旋转阻尼，消除末段 60 ms 爬行） */
+#endif
+#ifndef PIVOT_ANGLE_PID_INTEGRAL_BAND_RAD
+#define PIVOT_ANGLE_PID_INTEGRAL_BAND_RAD  0.25f /* 仅在 |err| < ~14.3° 收尾区内开启积分，防大转角积分饱和过转 */
+#endif
+#ifndef PIVOT_ANGLE_PID_INTEGRAL_LIMIT
+#define PIVOT_ANGLE_PID_INTEGRAL_LIMIT     12.0f /* 积分项输出贡献幅值上限 (cm/s) */
+#endif
+#ifndef PIVOT_CLEAR_MAX_YAW_RATE_RAD_S
+#define PIVOT_CLEAR_MAX_YAW_RATE_RAD_S      1.6f /* ROUTE_CLEARING 允许交回灰度巡线的最大角速度 (rad/s) */
+#endif
+#ifndef PIVOT_CLEAR_MAX_OVERSHOOT_RAD
+#define PIVOT_CLEAR_MAX_OVERSHOOT_RAD     0.025f /* ROUTE_CLEARING 允许灰度跟线的最大超调角 (~1.4°)，超限立即由角度 PID 锁回目标角 */
+#endif
 
 /* Count-navigation braking: measured calibration required before setting lengths. */
 #ifndef BRAKING_CALIBRATION_CONFIRMED
 #define BRAKING_CALIBRATION_CONFIRMED 1
 #endif
 #ifndef BRAKING_SAFE_DECEL_CM_S2
-/* 轻量化 (<200g) + 无刷负压起调安全减速度（cm/s²）：
- * 实车按 g_diagnostics.braking_accel_min_cm_s2 实测标定后取 0.8×min（启用反刹后可上探 500~700）。 */
-#define BRAKING_SAFE_DECEL_CM_S2 450.0f
+/* 轻量化 (<200g) + 0.60 无刷负压起调安全减速度（cm/s²）：
+ * 滑行减速度在 200->100 cm/s 区间约 570->314 cm/s²，取 300 cm/s² + 6 cm 余量确保 240->70 cm/s 在锐角前稳妥降速。 */
+#define BRAKING_SAFE_DECEL_CM_S2 300.0f
 #endif
-#define BRAKING_DISTANCE_MARGIN_CM 2.0f
+#define BRAKING_DISTANCE_MARGIN_CM 6.0f
 #define BRAKING_TARGET_JERK_CM_S3 12000.0f /* 包络加速度爬升率：0.08 s 内达 1000 cm/s² 满斜率。 */
 /* 高速直行弯前减速前馈：实测滑行减速度（145~168 cm/s²）是在零正向驱动下标定的；
  * 当实测轮速贴近弯前减速包络（领先量 4 cm/s 覆盖 30 ms 轮速滤波滞后）时，

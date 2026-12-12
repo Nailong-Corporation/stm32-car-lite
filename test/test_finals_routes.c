@@ -17,7 +17,7 @@ static void check_selected_scheme_table(void)
 #if ROUTE_SCHEME_SELECT == 0
     assert(route_count == 1U);
 #elif ROUTE_SCHEME_SELECT >= 1 && ROUTE_SCHEME_SELECT <= 6
-    assert(route_count == 34U);
+    assert(route_count == 33U);
     /* Step 28 (v140_top -> U0, 94.70 cm) opens cleanly before the U0 sharp fork (150 deg). */
     {
         float gate_28_cm = route[28].segment_length_cm - ROUTE_GATE_LOOKAHEAD_CM;
@@ -25,7 +25,9 @@ static void check_selected_scheme_table(void)
     }
     /* Row 2 is the high-speed straight sprint across the 60 cm U-step gap;
      * all 16 9-grid steps (rows 7..22) use small-radius rolling arcs cleanly;
-     * row 29 uses INS HEXAGON_R (R=28.5 cm), and row 31 uses ±72° compact pivot;
+     * rows 25..27 use R=14.0 cm no-brake 90-degree keep-side rolling arcs (cruise==turn);
+     * rows 29..30 use dual INS HEXAGON_R (R=28.5 cm) to fly through the figure-8 without gray junctions;
+     * row 31 uses ins_straight_push (48 cm / gate 25 cm) to re-anchor onto ret_R->ret_L;
      * all other rows keep arc_radius_cm == 0.0f. */
     for (size_t i = 0U; i < route_count; ++i) {
         if (i == 2U) {
@@ -43,13 +45,16 @@ static void check_selected_scheme_table(void)
             assert(route_uses_corner_arc(&sub));
             assert(sub.arc_disabled_reason == CORNER_ARC_ENABLED_OK);
             assert(fabsf(route_arc_radius_cm(&sub) - CORNER_ARC_GRID_RADIUS_CM) < 1e-4f);
-        } else if (i == 29U) {
+        } else if (i >= 25U && i <= 27U) {
+            assert((route[i].action == LEFT || route[i].action == RIGHT) &&
+                   route[i].corner_arc_enabled);
+            assert(fabsf(route[i].arc_radius_cm - 14.0f) < 1e-4f);
+            assert(fabsf(route[i].turn_speed - (float)route[i].cruise_speed) < 1e-4f);
+            assert(route[i].angle_deg == -1.0f || route[i].angle_deg == 1.0f);
+        } else if (i == 29U || i == 30U) {
             assert(route[i].action == HEXAGON && !route[i].corner_arc_enabled);
             assert(fabsf(route_step_hexagon_radius_cm(&route[i]) - 28.5f) < 1e-4f);
-        } else if (i == 31U) {
-            assert(route[i].action == CUSTOM_TURN && !route[i].corner_arc_enabled);
-            assert(route[i].arc_radius_cm == 0.0f);
-            assert(route[i].turn_approach_cm == 5.0f);
+            assert(fabsf(route[i].turn_speed - (float)route[i].cruise_speed) < 1e-4f);
         } else if (i == route_count - 1U) {
             assert(route[i].action == STOP && !route[i].corner_arc_enabled);
             assert(route[i].cruise_speed == 240 && fabsf(route[i].turn_speed - 240.0f) < 1e-4f);
@@ -60,6 +65,7 @@ static void check_selected_scheme_table(void)
             assert(fabsf(route_step_arc_radius_cm(&route[i]) - CORNER_ARC_RADIUS_CM) < 1e-4f);
         }
     }
+    assert(fabsf(route[24].turn_speed - (float)route[24].cruise_speed) < 1e-4f);
 #if ROUTE_SCHEME_SELECT >= 4
     assert(fabsf(ROUTE_START_HEADING_RAD - 0.5f * PI_F) < 1e-4f);
     assert(fabsf(ROUTE_START_Y_CM - 121.7934f) < 1e-3f);
@@ -69,13 +75,13 @@ static void check_selected_scheme_table(void)
     assert(route[3].action == CUSTOM_TURN && route[3].angle_deg == 120.0f);
     assert(route[28].angle_deg == -150.0f && !route[28].corner_arc_enabled);
     assert(route[29].action == HEXAGON && route[29].angle_deg == 120.0f &&
-           route[29].turn_speed <= 95.0f);
-    assert(route[30].angle_deg == -6.0f && !route[30].corner_arc_enabled &&
-           route[30].segment_length_cm <= 24.0f);
-    assert(route[31].angle_deg == -78.0f && !route[31].corner_arc_enabled &&
-           route[31].segment_length_cm <= 50.0f && route[31].turn_speed <= 55.0f);
-    assert(route[32].angle_deg == -66.0f && !route[32].corner_arc_enabled &&
-           route[32].segment_length_cm >= 52.0f && route[32].turn_speed <= 60.0f);
+           route[29].turn_speed <= 160.0f);
+    assert(route[30].action == HEXAGON && route[30].angle_deg == -90.0f &&
+           route[30].segment_length_cm >= 30.0f && route[30].segment_length_cm <= 42.0f &&
+           route[30].turn_speed <= 160.0f);
+    assert(route[31].angle_deg == -60.0f && !route[31].corner_arc_enabled &&
+           route[31].turn_approach_cm >= 20.0f &&
+           route[31].segment_length_cm >= 30.0f && route[31].turn_speed <= 85.0f);
 #else
     assert(fabsf(ROUTE_START_HEADING_RAD + 0.5f * PI_F) < 1e-4f);
     assert(fabsf(ROUTE_START_Y_CM - 158.2066f) < 1e-3f);
@@ -85,13 +91,13 @@ static void check_selected_scheme_table(void)
     assert(route[3].action == CUSTOM_TURN && route[3].angle_deg == -120.0f);
     assert(route[28].angle_deg == 150.0f && !route[28].corner_arc_enabled);
     assert(route[29].action == HEXAGON && route[29].angle_deg == -120.0f &&
-           route[29].turn_speed <= 95.0f);
-    assert(route[30].angle_deg == 6.0f && !route[30].corner_arc_enabled &&
-           route[30].segment_length_cm <= 24.0f);
-    assert(route[31].angle_deg == 78.0f && !route[31].corner_arc_enabled &&
-           route[31].segment_length_cm <= 50.0f && route[31].turn_speed <= 55.0f);
-    assert(route[32].angle_deg == 66.0f && !route[32].corner_arc_enabled &&
-           route[32].segment_length_cm >= 52.0f && route[32].turn_speed <= 60.0f);
+           route[29].turn_speed <= 160.0f);
+    assert(route[30].action == HEXAGON && route[30].angle_deg == 90.0f &&
+           route[30].segment_length_cm >= 30.0f && route[30].segment_length_cm <= 42.0f &&
+           route[30].turn_speed <= 160.0f);
+    assert(route[31].angle_deg == 60.0f && !route[31].corner_arc_enabled &&
+           route[31].turn_approach_cm >= 20.0f &&
+           route[31].segment_length_cm >= 30.0f && route[31].turn_speed <= 85.0f);
 #endif
 #endif
 }
@@ -1189,6 +1195,207 @@ static void test_sharp_120deg_pivot_accuracy_and_exit_heading(void)
         assert(steer_diff > 0.0f);
     }
 }
+static void test_grid_exit_45deg_and_ins_gate_guard(void)
+{
+    /* 1. 45° 滚动圆弧行（如 248 九宫格出口 [23] G(2,3)->D_R）：未见过居中窄线前，
+     * 即使 past_probe 且出现残余外侧偏位（pos=-4.2），也不得绕过 history 提前误触发转向。 */
+    {
+        const RouteStep steps[] = {
+            ROUTE_CUSTOM_TURN(26.0f, 90, 75.0f, -45.0f, true, 0.0f),
+            ROUTE_STOP(60.0f, 80, 50.0f),
+        };
+        RoutePlanner p;
+        route_init(&p, steps, 2U, NULL, NULL);
+        route_start(&p, 0.0f, 0U);
+        route_set_speed(&p, 55.0f, 55.0f);
+        GrayObservation off_left = {
+            .kind = GRAY_VALID, .line_mask = 0x000EU, .white_count = 3U,
+            .region_count = 1U, .position = -5.1f
+        };
+        for (int i = 0; i < 6; ++i) {
+            route_update(&p, off_left, 9.2f + 0.15f * (float)i, 0.0f, (uint32_t)(10 + i * 2));
+        }
+        assert(p.state == ROUTE_FOLLOW);
+    }
+    /* 2. ins_straight_push（[32] L5->L4->ret_R）：门禁开启前（d < 54 - 23 = 31 cm）
+     * 出现的空白/边缘残余帧不得提前累加 ins_gap_samples，防止过门禁前在八字底边短横线误触发。 */
+    {
+        const RouteStep steps[] = {
+            ROUTE_CUSTOM_TURN(54.0f, 160, 80.0f, 60.0f, false, 24.0f),
+            ROUTE_STOP_SPRINT(680.0f, 240),
+        };
+        RoutePlanner p;
+        route_init(&p, steps, 2U, NULL, NULL);
+        route_start(&p, 0.0f, 0U);
+        route_set_speed(&p, 75.0f, 75.0f);
+        GrayObservation edge = {
+            .kind = GRAY_VALID, .line_mask = 0x0007U, .white_count = 3U,
+            .region_count = 1U, .position = -5.5f
+        };
+        for (int i = 0; i < 5; ++i) {
+            route_update(&p, edge, 2.0f + 0.2f * (float)i, 0.0f, (uint32_t)(10 + i * 2));
+        }
+        assert(p.ins_gap_samples == 0U && p.state == ROUTE_FOLLOW);
+    }
+}
+
+static void test_keep_side_dashed_no_early_turn(void)
+{
+    const RouteStep steps[] = {
+        ROUTE_ARC_RIGHT_KEEP_R(64.0f, 130, 130.0f, 1, 14.0f),
+        ROUTE_STOP(60.0f, 80, 50.0f),
+    };
+    RoutePlanner p;
+    route_init(&p, steps, 2U, NULL, NULL);
+    route_start(&p, 0.0f, 0U);
+    route_set_speed(&p, 130.0f, 130.0f);
+
+    uint32_t now = 0U;
+    float d = 0.0f;
+    /* Feed clean solid-line tracking frames into the 23 cm lookahead window (d=0..46 cm). */
+    GrayObservation solid = gray_classify(0x0380U, true, 0.0f);
+    for (int i = 0; i < 92; ++i) {
+        now += 2U;
+        d += 0.5f;
+        route_update(&p, solid, d, 0.0f, now);
+    }
+    assert(p.state == ROUTE_FOLLOW);
+
+    /* Inside gate_ready (d=46..51 cm): left dashed block + right-center solid line (2-region 0x071E,
+     * 1-bit-gap bridged 0x07FE, or mid-bridged 0x1FFC not reaching far-right edge 0xC000) must NOT
+     * trigger an early turn. */
+    GrayObservation two_reg_dash = gray_classify(0x071EU, true, 0.0f);
+    for (int i = 0; i < 6; ++i) {
+        now += 2U;
+        d += 0.25f;
+        route_update(&p, two_reg_dash, d, 0.0f, now);
+        assert(p.state == ROUTE_FOLLOW);
+    }
+    GrayObservation bridged_dash = gray_classify(0x07FEU, true, 0.0f);
+    for (int i = 0; i < 6; ++i) {
+        now += 2U;
+        d += 0.25f;
+        route_update(&p, bridged_dash, d, 0.0f, now);
+        assert(p.state == ROUTE_FOLLOW);
+    }
+    GrayObservation mid_bridged_dash = gray_classify(0x1FFCU, true, 0.0f);
+    for (int i = 0; i < 6; ++i) {
+        now += 2U;
+        d += 0.25f;
+        route_update(&p, mid_bridged_dash, d, 0.0f, now);
+        assert(p.state == ROUTE_FOLLOW);
+    }
+
+    /* Real 90-deg right L-corner (either single-region 0xFF00 or 2-region with left dash 0xFF8E)
+     * MUST trigger ROUTE_CANDIDATE -> ROUTE_EXECUTING immediately without overshooting. */
+    GrayObservation real_right_with_dash = gray_classify(0xFF8EU, true, 0.0f);
+    for (int i = 0; i < 6; ++i) {
+        now += 2U;
+        d += 0.25f;
+        route_update(&p, real_right_with_dash, d, 0.0f, now);
+    }
+    assert(p.state == ROUTE_EXECUTING || p.state == ROUTE_CANDIDATE);
+}
+
+static void test_fig8_dual_ins_hexagon_fast_passthrough(void)
+{
+    /* Full figure-8 INS fast pass-through:
+     *   step 0: upper loop HEXAGON_R(1.0, 150, 150, -120 deg, 0, 28.5)
+     *   step 1: straight 36 cm through U3 oblique X-crossing + lower loop HEXAGON_R(36.0, 150, 150, +90 deg, 0, 28.5)
+     *   step 2: ins_straight_push(48.0, 160, 80, +60 deg, false, 24.0) across L3->L4 gap to ret_R->ret_L
+     *   step 3: ROUTE_STOP_SPRINT(680.0, 240)
+     * Verify:
+     *   - Zero ROUTE_BRAKING on HEXAGON_R -> HEXAGON_R handoff even with +4 cm/s speed PID ripple (154 cm/s);
+     *   - Step 1 ignores U3 oblique X-crossing (0xFFFF / 0xFF00 / 0x0000) during its 36 cm INS straight;
+     *   - Step 2 ignores L3->L4 bar before gate (d < 25 cm) and triggers cleanly on ret_R->ret_L after gap. */
+    const RouteStep steps[] = {
+        ROUTE_HEXAGON_R(1.00f, 150, 150.0f, -120.0f, 0.0f, 28.5f),
+        ROUTE_HEXAGON_R(30.00f, 150, 150.0f, 90.0f, 0.0f, 28.5f),
+        ROUTE_CUSTOM_TURN(42.00f, 160, 80.0f, 60.0f, false, 24.0f),
+        ROUTE_STOP_SPRINT(680.00f, 240),
+    };
+    RoutePlanner p;
+    route_init(&p, steps, 4U, NULL, NULL);
+    assert(p.valid);
+    p.pose_mode = true;
+    p.start_x_cm = 0.0f;
+    p.start_y_cm = 0.0f;
+    p.start_heading_rad = 0.0f;
+    route_start(&p, 0.0f, 0U);
+
+    const float dt = 0.002f;
+    uint32_t now = 0U;
+    float d = 0.0f, h = 150.0f * PI_F / 180.0f;
+    float x = 750.5f, y = 78.6f;
+
+    /* Step 0: 1 cm lead -> -120 deg R=28.5 INS arc at 150 cm/s (with +4 cm/s outer ripple). */
+    for (int i = 0; i < 400 && p.index == 0U; ++i) {
+        now += 2U;
+        float v = 150.0f;
+        float omega = (p.state == ROUTE_EXECUTING && p.hexagon.turning) ? -(v / 28.5f) : 0.0f;
+        h += omega * dt;
+        d += v * dt;
+        x += v * dt * cosf(h);
+        y += v * dt * sinf(h);
+        route_set_speed(&p, 154.0f, 150.0f);
+        route_update_pose(&p, gray_classify(0x0000U, true, 0.0f), d, h, now, x, y);
+        assert(p.state != ROUTE_BRAKING && p.failure == ROUTE_FAILURE_NONE);
+    }
+    assert(p.index == 1U);
+    assert(route_is_ins_hexagon_arc(&p));
+
+    /* Step 1: 36 cm INS straight through U3 X-crossing (feed full-white, wide branch, and blank) ->
+     * must stay in ROUTE_FOLLOW until d - origin >= 36 cm, then enter HEXAGON_R +90 deg without ROUTE_BRAKING. */
+    float step1_origin = p.origin_cm;
+    bool entered_arc1 = false;
+    for (int i = 0; i < 600 && p.index == 1U; ++i) {
+        now += 2U;
+        float v = 150.0f;
+        float omega = (p.state == ROUTE_EXECUTING && p.hexagon.turning) ? (v / 28.5f) : 0.0f;
+        h += omega * dt;
+        d += v * dt;
+        x += v * dt * cosf(h);
+        y += v * dt * sinf(h);
+        uint16_t mask = (i % 3 == 0) ? 0xFFFFU : ((i % 3 == 1) ? 0xFF00U : 0x0000U);
+        route_set_speed(&p, 154.0f, 152.0f);
+        route_update_pose(&p, gray_classify(mask, true, 0.0f), d, h, now, x, y);
+        assert(p.state != ROUTE_BRAKING && p.failure == ROUTE_FAILURE_NONE);
+        if (p.state == ROUTE_EXECUTING) {
+            if (!entered_arc1) {
+                assert(d - step1_origin >= 29.9f);
+                entered_arc1 = true;
+            }
+        }
+    }
+    assert(entered_arc1);
+    assert(p.index == 2U);
+    assert(route_is_ins_straight_push(&p));
+    /* Exit heading should be ~120 deg (2.094 rad) and x_max within L5 (802.6 cm). */
+    assert(fabsf(h - 120.0f * PI_F / 180.0f) < 0.12f);
+    assert(x < 802.6f);
+
+    /* Step 2: ins_straight_push (42 cm, gate=19 cm):
+     *   0..18.5 cm: L3->L4 bar (~10 cm) + blank gap before gate must NOT arm ins_gap_samples or trigger.
+     *   19..26 cm: blank gap after gate arms ins_gap_samples.
+     *   27 cm: ret_R->ret_L white line triggers +60 deg pivot onto 180 deg West. */
+    float step2_origin = p.origin_cm;
+    for (int i = 0; i < 400 && p.state == ROUTE_FOLLOW; ++i) {
+        now += 2U;
+        float v = 78.0f;
+        d += v * dt;
+        float prog = d - step2_origin;
+        uint16_t mask = 0x0000U;
+        if (prog >= 9.0f && prog <= 12.0f) mask = 0x03C0U;  /* L3->L4 bar before gate */
+        else if (prog >= 27.0f) mask = 0x03C0U;             /* ret_R->ret_L return straight */
+        route_set_speed(&p, v, v);
+        route_update_pose(&p, gray_classify(mask, true, 0.0f), d, h, now, x, y);
+        if (prog < 18.5f) {
+            assert(p.state == ROUTE_FOLLOW && p.ins_gap_samples == 0U);
+        }
+    }
+    assert(p.state == ROUTE_CANDIDATE || p.state == ROUTE_EXECUTING);
+    assert(d - step2_origin >= 26.5f && d - step2_origin <= 29.0f);
+}
 #endif
 
 int main(void)
@@ -1208,6 +1415,9 @@ int main(void)
     test_u_step_straight_gap_sprint();
     test_final_straight_sprint_stop_on_loss();
     test_sharp_120deg_pivot_accuracy_and_exit_heading();
+    test_grid_exit_45deg_and_ins_gate_guard();
+    test_keep_side_dashed_no_early_turn();
+    test_fig8_dual_ins_hexagon_fast_passthrough();
 #endif
     printf("PASS finals_routes (scheme=%d side=%d grid=%d steps=%zu)\n",
            ROUTE_SCHEME_SELECT, ROUTE_TRACK_SIDE, ROUTE_GRID_MODE, route_count);

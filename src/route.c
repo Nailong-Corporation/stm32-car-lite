@@ -325,7 +325,7 @@ static void reset_evidence(RoutePlanner *p, uint32_t now)
 {
     p->next_segment_origin_valid = false;
     p->candidate_count = p->exit_count = p->approach_center_count = 0;
-    p->have_approach_center = p->exit_candidate_pending = false;
+    p->have_approach_center = p->have_approach_center_heading = p->exit_candidate_pending = false;
     p->turn_capturing = p->corner_arc_complete = false;
     p->arc_active = p->arc_anchor_valid = false;
     p->arc_roll_cm = p->arc_progress_rad = p->arc_radius_err_cm = p->arc_diff_slew_cm_s = 0.0f;
@@ -404,7 +404,7 @@ void route_start(RoutePlanner *p, float d, uint32_t now)
     p->turn_approaching = false;
     p->arc_confirm_valid = p->arc_anchor_valid = false;
     p->arc_brake_fallback_pivot = false;
-    p->arc_confirm_cm = p->arc_confirm_heading_rad = 0.0f;
+    p->arc_confirm_cm = p->arc_confirm_heading_rad = p->arc_confirm_raw_heading_rad = 0.0f;
     p->bar_hold_state = ROUTE_BAR_HOLD_NONE;
     p->bar_hold_clear_count = 0;
     p->post_turn_slow = false;
@@ -535,6 +535,18 @@ float route_entry_speed_limit(const RoutePlanner *p)
 static bool entry_speed_ready(const RoutePlanner *p)
 {
     float limit = route_entry_speed_limit(p);
+    if (p->index < p->count) {
+        const RouteStep *s = &p->steps[p->index];
+        bool no_brake_arc = route_uses_corner_arc(p) &&
+                            fabsf(route_step_arc_radius_cm(s) - CORNER_ARC_GRID_RADIUS_CM) > 0.05f;
+        bool no_brake_hex = route_is_ins_hexagon_arc(p);
+        /* 非九宫格弯前不降速圆弧与 INS 环岛圆弧（turn_speed == cruise_speed）允许微小速度 PID 超调，
+         * 避免直道波动或连续 INS 圆弧衔接时误触发 ROUTE_BRAKING 急刹；九宫格与减速弯严格零容差。 */
+        if ((no_brake_arc || no_brake_hex) && s->turn_speed >= (float)s->cruise_speed - 0.5f) {
+            limit += fmaxf(CORNER_ARC_NO_BRAKE_ENTRY_TOL_CM_S,
+                           CORNER_ARC_NO_BRAKE_ENTRY_TOL_RATIO * limit);
+        }
+    }
     return fabsf(p->measured_left_cm_s) <= limit && fabsf(p->measured_right_cm_s) <= limit;
 }
 
@@ -574,11 +586,16 @@ static void begin_action(RoutePlanner *p, float d, float h, uint32_t now)
     bool have_confirm = p->arc_confirm_valid;
     float confirm_cm = p->arc_confirm_cm;
     float confirm_h = p->arc_confirm_heading_rad;
+    float confirm_raw_h = p->arc_confirm_raw_heading_rad;
     float confirm_x = p->arc_confirm_x_cm, confirm_y = p->arc_confirm_y_cm;
     p->arc_confirm_valid = false;
     if (uses_arc && have_confirm) {
         p->entry_heading = confirm_h;
         p->action_start_heading = confirm_h;
+    } else if (!uses_arc && have_confirm &&
+               !(configured && p->bar_hold_state == ROUTE_BAR_HOLD_TARGET && p->bar_hold_index == p->index)) {
+        p->entry_heading = confirm_h;
+        p->action_start_heading = was_braking ? h : confirm_raw_h;
     }
     reset_evidence(p, now);
     p->ins_gap_samples = 0;
@@ -1115,7 +1132,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
                                   fabsf(o.position) >= 4.0f);
             bool ins_gate = route_target_ready(p, d, true);
             bool ins_dist_done = d - p->origin_cm >= s.segment_length_cm;
-            if (ins_gap_frame) {
+            if (ins_gate && ins_gap_frame) {
                 if (p->ins_gap_samples < LINE_CONFIRM_SAMPLES) ++p->ins_gap_samples;
             }
             bool ins_line_hit = ins_gate &&
@@ -1239,6 +1256,9 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
                 p->have_approach_center = true;
                 p->approach_center_ms = now;
                 p->approach_center_cm = d;
+                if (fabsf(o.position) <= POST_TURN_CENTER_LIMIT || !p->have_approach_center_heading)
+                    p->approach_center_heading_rad = h;
+                p->have_approach_center_heading = true;
                 p->smooth_edge_sides = 0;
             }
         } else {
@@ -1258,7 +1278,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
                                   o.line_mask != GRAY_MASK_ALL);
         float custom_abs_deg = (s.action == CUSTOM_TURN) ? fabsf(s.angle_deg) : 0.0f;
         bool custom_non_bend = (s.action == CUSTOM_TURN) &&
-                               (custom_abs_deg > 90.0f || custom_abs_deg < 15.0f);
+                               (custom_abs_deg >= 90.0f || custom_abs_deg < 15.0f);
         if (gate_ready && s.segment_length_cm > 0.0f && pure_straight_obs &&
             (((s.action == LEFT || s.action == RIGHT) || custom_non_bend) ||
              (s.action == CUSTOM_TURN && fabsf(o.position) <= JUNCTION_CENTER_LIMIT &&
@@ -1296,7 +1316,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
              * 双侧外区均亮（十字交叉）或单路裂口（!has_wide_gap16）保持强中心分支判定；
              * 单侧带 >=2 路蓝底间隙（直道旁平行虚线）不误提为路口。 */
             uint8_t outer = branch_sides(o);
-            if (outer != 0U && (outer == 3U || !has_wide_gap16(o.line_mask))) {
+            if (outer != 0U && ((keep_dir == 0 && outer == 3U) || !has_wide_gap16(o.line_mask))) {
                 kind = JUNCTION_EVIDENCE_CENTER_BRANCH;
                 sides = outer;
             }
@@ -1304,16 +1324,28 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         if ((s.action == LEFT || s.action == RIGHT) &&
             kind == JUNCTION_EVIDENCE_SEPARATED &&
             has_wide_gap16(o.line_mask)) {
-            /* 16 路 90° 转向行（含九宫格后 80/87.4/140 cm 带旁侧平行虚线的三条直边）：
-             * 实线 90° 折角必为连续宽分支或单路掉点（<=1 路裂口），拒绝带 >=2 路蓝底间隙的 2 区域平行虚线误触发。 */
-            kind = JUNCTION_EVIDENCE_NONE;
-            sides = 0;
+            uint16_t turn_outer_m = (s.action == LEFT) ? GRAY_LEFT_OUTER_MASK : GRAY_RIGHT_OUTER_MASK;
+            uint16_t far_edge_m = (s.action == LEFT) ? 0x0003U : 0xC000U;
+            bool same_dash = (s.action == RIGHT && keep_dir < 0) || (s.action == LEFT && keep_dir > 0);
+            if (keep_dir != 0 && !same_dash &&
+                (o.line_mask & far_edge_m) != 0U &&
+                popcount16((uint16_t)(o.line_mask & turn_outer_m)) >= 3U) {
+                /* 异侧虚线直边尽头若虚线块与真实 90° L 折角同时在视野中（双区且转向侧已达最外 2 路并 >=3 路），
+                 * 属于真实转角到达而非平行虚线，不能被 has_wide_gap16 误杀而冲过角点。 */
+                kind = JUNCTION_EVIDENCE_CENTER_BRANCH;
+                sides = (s.action == LEFT) ? 1U : 2U;
+            } else {
+                /* 16 路 90° 转向行（含九宫格后 80/87.4/140 cm 带旁侧平行虚线的三条直边）：
+                 * 实线 90° 折角必为连续宽分支或单路掉点（<=1 路裂口），拒绝带 >=2 路蓝底间隙的 2 区域平行虚线误触发。 */
+                kind = JUNCTION_EVIDENCE_NONE;
+                sides = 0;
+            }
         }
 #endif
         bool fork_ready = route_action_is_fork(s.action) && gate_ready;
         float bend_angle = (s.action == CUSTOM_TURN) ? fabsf(s.angle_deg) : 0.0f;
         bool bend_gate = s.action == CUSTOM_TURN && s.segment_length_cm > 0.0f &&
-                         bend_angle >= 15.0f && bend_angle <= 90.0f &&
+                         bend_angle >= 15.0f && bend_angle < 90.0f &&
                          gate_ready;
         /* 仅 >=60° 尖锐折角（如 72° 环岛 L5）放宽偏位至 2.0 并启用尖端脱线触发；
          * 45° 折弯（如起点第 0 步）保持 3.0 偏位门槛，且非圆弧 45° 须待探头到达弯点
@@ -1336,13 +1368,16 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         bool past_probe = d - p->origin_cm >= s.segment_length_cm - GRAY_FORWARD_OFFSET_CM;
         bool gap_line_seen = o.kind == GRAY_NONE && past_probe &&
                              (p->capture_line_seen || p->have_approach_center ||
+                              (s.action == STRAIGHT && s.turn_approach_cm >= 20.0f && p->post_turn_slow) ||
                               (p->state == ROUTE_CANDIDATE && d >= p->entry_cm));
         bool bend_line_end = bend_gate && bend_angle >= 60.0f && bend_angle < 90.0f && gap_line_seen;
         bool straight_gap_entry = s.action == STRAIGHT && s.segment_length_cm > 0.0f &&
                                   gate_ready && gap_line_seen;
         bool keep_line_end = keep_dir != 0 && gate_ready && gap_line_seen;
         if (straight_gap_entry || keep_line_end ||
-            ((bend_deflected || bend_line_end) && past_probe))
+            (((bend_deflected && (!s.corner_arc_enabled || bend_angle >= 60.0f)) ||
+              bend_line_end) &&
+             past_probe))
             history = true;
         bool sharp_fork_ready = s.action == CUSTOM_TURN && bend_angle > 90.0f &&
                                 bend_angle < 175.0f && gate_ready;
@@ -1392,6 +1427,8 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         if (keep_dir != 0 && gate_ready && !keep_line_end && kind != JUNCTION_EVIDENCE_NONE) {
             bool same_side_dash = (s.action == RIGHT && keep_dir < 0) ||
                                   (s.action == LEFT && keep_dir > 0);
+            uint16_t turn_outer_mask = (s.action == LEFT) ? GRAY_LEFT_OUTER_MASK : GRAY_RIGHT_OUTER_MASK;
+            uint16_t far_edge_mask = (s.action == LEFT) ? 0x0003U : 0xC000U;
             if (same_side_dash && o.line_mask != GRAY_MASK_ALL) {
                 /* 虚线与目标转向同侧（Row 27：A 赛道右侧虚线+右转 / B 赛道左侧虚线+左转）：
                  * 实测 16 路灰度在 keep 偏置下会把“实线 + 1 路蓝缝 + 虚线方块”桥接为 10 路连续宽带
@@ -1399,6 +1436,14 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
                  * 导致门禁区内（段距前 ~12 cm）即被虚线方块提前误转；
                  * 因此同侧虚线行屏蔽非全白分支触发，仅在越过真实 L 折角尽头进入 GRAY_NONE
                  *（keep_line_end，d - origin >= segment_length - GRAY_FORWARD_OFFSET_CM）时授权转向。 */
+                kind = JUNCTION_EVIDENCE_NONE;
+                sides = 0;
+            } else if (!same_side_dash && o.line_mask != GRAY_MASK_ALL &&
+                       ((o.line_mask & far_edge_mask) == 0U ||
+                        popcount16((uint16_t)(o.line_mask & turn_outer_mask)) < 3U)) {
+                /* 虚线与目标转向异侧（Row 25/26：B 赛道左侧虚线+右转 / A 赛道右侧虚线+左转）：
+                 * 禁止仅因虚线方块与偏移实线拼接/并存（未触及最外缘）在门禁区内提前误转；
+                 * 必须确认触及转向侧最外 2 路且外缘实线分支 >=3 路（允许左虚线+右 L 折角双区并存，防冲过角点）。 */
                 kind = JUNCTION_EVIDENCE_NONE;
                 sides = 0;
             } else if (p->capture_line_seen && o.white_count >= GRAY_JUNCTION_WIDE_MIN_BITS) {
@@ -1414,7 +1459,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             sides = 0;
         }
 #endif
-        bool smooth = !(fork_ready || bend_gate) &&
+        bool smooth = !(fork_ready || bend_gate || straight_gap_entry || keep_line_end) &&
                       (kind == JUNCTION_EVIDENCE_EDGE ||
                        (kind == JUNCTION_EVIDENCE_CENTER_BRANCH && o.white_count <= JUNCTION_EDGE_MAX_WIDTH)) &&
                       (sides & p->smooth_edge_sides);
@@ -1491,10 +1536,31 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             enter_clear(p, d, now);
             return;
         }
-        float confirm_h = (!s.corner_arc_enabled && bend_angle > 90.0f) ? p->entry_heading : h;
+        float raw_confirm_h = (!s.corner_arc_enabled && bend_angle > 90.0f) ? p->entry_heading : h;
+        float confirm_h = raw_confirm_h;
+        /* 非圆弧 15°~90° 折弯（如起点 45° 倒角）：探头扫入斜边至 |pos|>=3 触发 bend_deflected 前，
+         * LINE_TRACKING 外环已提前向弯内预转 ~5°~7°；锚定入弯前直道居中航向（或紧邻上一步出弯目标航向），
+         * 避免预转角与设定转角重复累加导致过转。 */
+        if (!s.corner_arc_enabled && s.action == CUSTOM_TURN &&
+            bend_angle >= 15.0f && bend_angle < 90.0f) {
+            float turn_sign = s.angle_deg > 0.0f ? 1.0f : -1.0f;
+            if (p->have_approach_center_heading &&
+                (uint32_t)(now - p->approach_center_ms) < JUNCTION_CENTER_MEMORY_MS &&
+                d >= p->approach_center_cm && (d - p->approach_center_cm) <= 8.0f) {
+                float pre_deflect = (raw_confirm_h - p->approach_center_heading_rad) * turn_sign;
+                if (pre_deflect > 0.0f && pre_deflect <= 0.22f)
+                    confirm_h = p->approach_center_heading_rad;
+            } else if (!p->have_approach_center_heading && p->post_turn_slow &&
+                       d >= p->origin_cm && (d - p->origin_cm) <= 25.0f) {
+                float pre_deflect = (raw_confirm_h - p->line_exit_heading_rad) * turn_sign;
+                if (pre_deflect >= -0.08f && pre_deflect <= 0.25f)
+                    confirm_h = p->line_exit_heading_rad;
+            }
+        }
         p->arc_confirm_valid = true;
         p->arc_confirm_cm = d;
         p->arc_confirm_heading_rad = confirm_h;
+        p->arc_confirm_raw_heading_rad = raw_confirm_h;
         p->arc_confirm_x_cm = axle_x_cm;
         p->arc_confirm_y_cm = axle_y_cm;
         Action eff = route_current_action(p);

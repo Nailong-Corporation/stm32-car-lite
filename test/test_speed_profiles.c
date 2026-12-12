@@ -120,6 +120,10 @@ static void test_profile_constants_and_pure_behavior(void)
     CHECK(nearf(PROFILE_ESC_CRUISE_THROTTLE, 0.80f, 1.0e-3f));
 #endif
 
+    CHECK(PROFILE_ESC_CRUISE_THROTTLE <= ESC_MAX_THROTTLE + 1.0e-6f);
+    CHECK(ESC_CORNER_THROTTLE <= ESC_MAX_THROTTLE + 1.0e-6f);
+    CHECK(ESC_BRAKE_THROTTLE <= ESC_MAX_THROTTLE + 1.0e-6f);
+
     /* Verify pure-mode ESC throttle & differential-drive yaw preservation */
     OdometryCalibration cal = {
         LEFT_WHEEL_DIAMETER_CM, RIGHT_WHEEL_DIAMETER_CM,
@@ -136,7 +140,13 @@ static void test_profile_constants_and_pure_behavior(void)
         ms += 2U;
     }
     CHECK(f.state == LINE_TRACKING);
-    CHECK(nearf(line_follow_recommended_esc_throttle(&f), PROFILE_ESC_CRUISE_THROTTLE, 1.0e-4f));
+    CHECK(nearf(line_follow_recommended_esc_throttle(&f), PROFILE_ESC_CRUISE_THROTTLE, 1e-4f));
+    CHECK(line_follow_recommended_esc_throttle(&f) <= ESC_MAX_THROTTLE + 1.0e-6f);
+    f.yaw_rate_rad_s = 12.0f;
+    CHECK(nearf(line_follow_recommended_esc_throttle(&f),
+                fmaxf(ESC_CORNER_THROTTLE, PROFILE_ESC_CRUISE_THROTTLE), 1e-4f));
+    CHECK(line_follow_recommended_esc_throttle(&f) <= ESC_MAX_THROTTLE + 1.0e-6f);
+    f.yaw_rate_rad_s = 0.0f;
     CHECK(nearf(f.speed.traction_accel_cm_s2, PROFILE_TRACTION_ACCEL_CM_S2, 1.0e-3f));
 
     /* Feed a sharp right curve cue (0xF8) then loss (0x00) -> enters pure_corner_searching */

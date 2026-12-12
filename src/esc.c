@@ -1,5 +1,6 @@
 #include "esc.h"
 #include "fast_math.h"
+#include "motion_config.h"
 #include <math.h>
 #include <string.h>
 
@@ -7,6 +8,13 @@ static float clamp01(float v)
 {
     if (!isfinite(v) || v <= 0.0f) return 0.0f;
     return v >= 1.0f ? 1.0f : v;
+}
+
+static float clamp_throttle(float v)
+{
+    float cap = clamp01(ESC_MAX_THROTTLE);
+    if (!isfinite(v) || v <= 0.0f) return 0.0f;
+    return v >= cap ? cap : v;
 }
 
 void esc_ramp_init(EscRamp *ramp)
@@ -37,10 +45,10 @@ float esc_ramp_update(EscRamp *ramp, bool active, float target_throttle,
         ramp->precharge_s = 0.0f;
         ramp->precharge_done = (precharge_time_s <= 0.0f);
     }
-    float desired = clamp01(target_throttle);
+    float desired = clamp_throttle(target_throttle);
     if (!ramp->precharge_done) {
         ramp->precharge_s += dt;
-        desired = clamp01(precharge_throttle);
+        desired = clamp_throttle(precharge_throttle);
         if (ramp->precharge_s >= precharge_time_s) {
             ramp->precharge_done = true;
         }
@@ -51,7 +59,7 @@ float esc_ramp_update(EscRamp *ramp, bool active, float target_throttle,
     } else {
         ramp->throttle = fmaxf(desired, ramp->throttle - max_step);
     }
-    ramp->throttle = clamp01(ramp->throttle);
+    ramp->throttle = clamp_throttle(ramp->throttle);
     return ramp->throttle;
 }
 
@@ -63,7 +71,6 @@ uint16_t esc_throttle_to_pulse_us(float throttle, uint16_t idle_us, uint16_t max
 }
 
 #ifndef HOST_UNIT_TEST
-#include "motion_config.h"
 #include "board_config.h"
 
 static TIM_HandleTypeDef s_esc_timer;
@@ -144,7 +151,8 @@ void esc_set_throttle(float throttle)
         return;
     }
     __HAL_TIM_SET_COMPARE(&s_esc_timer, ESC_PWM_CHANNEL,
-                          esc_throttle_to_pulse_us(throttle, ESC_IDLE_US, ESC_MAX_US));
+                          esc_throttle_to_pulse_us(clamp_throttle(throttle),
+                                                   ESC_IDLE_US, ESC_MAX_US));
 #else
     (void)throttle;
     esc_stop();

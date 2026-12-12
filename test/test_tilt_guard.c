@@ -54,6 +54,16 @@ int main(void)
     assert(tilt_guard_update(&invalid, 0, 0, -1, .005f));
     assert(tilt_guard_update(&invalid, 1.5f, 0, 0, .005f));
     assert(invalid.above_threshold_s == 0.0f && !invalid.tripped);
+
+    /* Dynamic acceleration reversal crossing zero in low-pass filter must NOT return false or NaN pitch_deg. */
+    TiltGuard rev = {0};
+    assert(tilt_guard_set_baseline(&rev, 1.0f, 0.0f, 0.0f));
+    assert(tilt_guard_update(&rev, 1.0f, 0.0f, 0.0f, 0.002f));
+    for (int i = 0; i < 60; ++i) {
+        assert(tilt_guard_update(&rev, -1.0f, 0.0f, 0.0f, 0.002f));
+        assert(isfinite(rev.pitch_deg));
+    }
+
     puts("PASS: inverted/normal pitch 40deg, spike filtering, latched stop, level acknowledgement and repeat pickup");
     return 0;
 }

@@ -68,4 +68,16 @@ bool steer_inner_update(SteerInnerLoop *loop, float omega_ref, float measured_ya
                         float forward_speed_cm_s, bool imu_active, float dt,
                         float limit, float *output);
 
+/**
+ * @brief 初始化紧凑切点枢轴角度 PID 控制器。
+ */
+void steer_pivot_pid_init(Pid *pid);
+
+/**
+ * @brief 紧凑切点枢轴 500 Hz 角度 PID 更新（测量微分直连零滞后角速度 + 收尾带条件抗饱和积分），
+ *        输出围绕常值轴速 base=0.5*outer 的两轮目标半差 (cm/s，右转为正)。
+ */
+bool steer_pivot_pid_update(Pid *pid, float angle_error_rad, float measured_yaw_rate,
+                            float dt, float limit, float *output);
+
 #endif

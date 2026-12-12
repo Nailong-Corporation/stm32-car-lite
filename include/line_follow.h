@@ -138,6 +138,7 @@ typedef struct {
     bool braking_imu_sample_valid;
     float braking_imu_sample_cm_s2;
     Pid pid; /* 外环非线性 PD 状态（输出期望角速度 rad/s，或 PWM 模式半差）。 */
+    Pid pivot_pid; /* 紧凑切点枢轴角度 PID 状态（含近目标抗饱和积分与零滞后角速度阻尼）。 */
     SteerInnerLoop inner_yaw; /* 内环陀螺仪角速度环（LADRC 默认 / 高速 PID 备选）。 */
     MotorCommand command; /* Final PWM output in either mode. */
     bool have_reliable, abnormal;
@@ -165,6 +166,7 @@ typedef struct {
     bool post_turn_aligning; /* 出弯未完成灰度居中+实际航向对准：期间缓慢提速，达标后切快速提速。 */
     uint8_t post_turn_align_samples;
     float post_turn_heading_rad; /* 本次转弯期望出弯航向（供非位姿或编码器降级对准判据使用）。 */
+    bool stop_sprint_esc_off; /* 末段全速冲刺确认出弯回正后锁存关闭负压风扇。 */
     float startup_elapsed_s; /* 每次明确 START 重新计时。 */
     uint32_t last_reliable_ms;
     uint32_t sample_ms;

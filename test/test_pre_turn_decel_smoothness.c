@@ -145,9 +145,11 @@ static void verify_closed_loop_pre_junction_hold(int cruise_speed, float turn_sp
 
     bool in_hold_zone = false;
     unsigned hold_frames = 0;
+    unsigned steady_hold_frames = 0;
     float hold_min_v = 999.0f, hold_max_v = 0.0f;
     float max_pwm_step = 0.0f;
     float prev_pwml = -1.0f, prev_pwmr = -1.0f;
+    bool prev_steady = false;
     float brake_start_d = -1.0f;
     bool reached_executing = false;
 
@@ -208,7 +210,12 @@ static void verify_closed_loop_pre_junction_hold(int cruise_speed, float turn_sp
             float meas_outer = fmaxf(car.odometry.left_speed_cm_s, car.odometry.right_speed_cm_s);
             if (meas_outer < hold_min_v) hold_min_v = meas_outer;
             if (meas_outer > hold_max_v) hold_max_v = meas_outer;
-            if (prev_pwml >= 0.0f) {
+            /* Measure longitudinal hold PWM smoothness on straight centered frames;
+             * exclude discrete 8-ch sensor channel-step steering transients (e.g. 0x18->0x30). */
+            bool steady = (mask == 0x18U) &&
+                          fabsf(car.left_target_cm_s - car.right_target_cm_s) < 0.5f;
+            if (steady) ++steady_hold_frames;
+            if (prev_pwml >= 0.0f && steady && prev_steady) {
                 float dl_pwm = fabsf(car.command.left - prev_pwml);
                 float dr_pwm = fabsf(car.command.right - prev_pwmr);
                 if (dl_pwm > max_pwm_step) max_pwm_step = dl_pwm;
@@ -216,6 +223,7 @@ static void verify_closed_loop_pre_junction_hold(int cruise_speed, float turn_sp
             }
             prev_pwml = car.command.left;
             prev_pwmr = car.command.right;
+            prev_steady = steady;
         }
 
         if (car.route.state == ROUTE_BRAKING && brake_start_d < 0.0f) brake_start_d = d;
@@ -230,7 +238,7 @@ static void verify_closed_loop_pre_junction_hold(int cruise_speed, float turn_sp
     printf("  hold cruise=%d turn=%.0f arc=%d y0=%.1f -> v=[%.2f, %.2f] max_dPWM=%.2f\n",
            cruise_speed, turn_speed, corner_arc ? 1 : 0, init_y_cm,
            hold_min_v, hold_max_v, max_pwm_step);
-    CHECK(in_hold_zone && hold_frames >= 30U);
+    CHECK(in_hold_zone && hold_frames >= 30U && steady_hold_frames >= 25U);
     CHECK(reached_executing);
     /* Old buggy code dipped ~6-7 cm/s below turn_speed and slammed PWM by >50/frame. */
     CHECK(hold_max_v - hold_min_v < 4.0f);

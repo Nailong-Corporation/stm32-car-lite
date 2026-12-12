@@ -6,7 +6,82 @@
 
 ---
 
+## 2026-12-12
+
+### 提升非九宫格转弯速率并将转弯负压设为 `1650 µs`（`0.65f`）
+- **改动**（保持九宫格 `[7..22]` `50 cm/s` 与 `1600 µs` 冻结零改动，A/B 6 套方案严格镜像）：
+  - [`include/motion_config.h`](include/motion_config.h)、[`src/line_follow.c`](src/line_follow.c)：将 `ESC_CORNER_THROTTLE` 由 `0.60f`（`1600 µs`）调整为 **`0.65f`（`1650 µs`）**（非九宫格过弯及临近角点 `near_node` 提前预增压至 `1650 µs`，直道 `ESC_CRUISE_THROTTLE` 与九宫格保持 `0.60f` / `1600 µs`）；将非圆弧出弯离口上限 `JUNCTION_EXIT_SPEED_CM_S` 由 `60.0f` 提至 **`70.0f`**。
+  - [`src/route_table.c`](src/route_table.c)：全 6 套决赛方案同步提升非九宫格转弯速度：起点倒角 `[0..1]` `85 -> 95 cm/s`、三角形 120° 枢轴 `[3..5]` `70 -> 90 cm/s`、入九宫格 `[6]` `85 -> 95 cm/s`、出九宫格 `[23]` `75 -> 85 cm/s`（`cruise 90 -> 95`）、`[24]` `R=11.5` 直角弯 `75 -> 85 cm/s`、`[25..27]` `R=14.0` 直角弯 `95 -> 115 cm/s`、`[28]` `U0 ±150°` 枢轴 `95 -> 105 cm/s`、`[29..30]` 8 字双 `HEXAGON_R` `150 -> 160 cm/s`、`[31]` `±60°` 回正枢轴 `80 -> 85 cm/s`。
+  - [`test/test_lite_refactor.c`](test/test_lite_refactor.c)、[`test/test_speed_profiles.c`](test/test_speed_profiles.c)、[`AGENTS.md`](AGENTS.md)、[`README.md`](README.md)：同步 `1650 µs` 转弯负压断言与文档。
+- **验证**：主机全量回归 `sh test/run_host_tests.sh` 与 ARM 交叉构建 `pio run` 全通过；按约定未擅自烧录，待实车复测。
+
+### DAP 实车诊断修复八字六边形 `U3` 漏判，改为双 `ROUTE_HEXAGON_R` 纯惯导高速通过
+- **实车只读 DAP 诊断证据**（未烧录/未复位/未驱动电机；探针 CMSIS-DAP SWD；读取时 ELF `.pio/build/genericSTM32F103C8/firmware.elf` 与片上 62,196 B Flash SHA-256 `3cc2b00340cfe1468c503387ad5b3109518e67d1f23be933ebfa339c95cb61da` `IDENTICAL`，赛道 B · 九宫格 138）：
+  - 全程 2 ms 周期无超时（`task_overrun_peak_us = 1699 µs < 2000 µs`、`imu_ok_count = 70217 / fault = 0`、`gray_bus_healthy = true`），Step 0~29（含 Step 28 `U0` `-150°` 枢轴与 Step 29 `HEXAGON_R` `R=28.5 cm / +120°` 绕下环）均顺利通过，Step 29 于 `d = 1655.27 cm`、`t = 36986 ms` 正常退出（`entry_heading = -8.3206 rad`）。
+  - `g_diagnostics.stop_snapshot` 显示首次停车为 `LINE_STOP_LOST`（`t = 37878 ms`、`route_index = 30`、`route_state = ROUTE_FOLLOW`、`route_progress_cm = 92.61 cm`、`junctions_seen = 0`、`reliable_age_ms = 378 ms`，`navigation_trace` 末 64 帧全程 `line_mask = 0`；后续 `stop_reason = LINE_STOP_TILT` 系停稳后人工拿起车身触发）。
+  - **根因**：Step 30（`U2->U3` 八字中心 `ROUTE_CUSTOM_TURN(24, 130, 115, -6°, false, 5)`）依赖灰度路口确认 `U3` 斜交叉，但实车高速过 `U3` 时候选因 `JUNCTION_REJECT_HISTORY` 失败并将 `bar_hold_state` 降级为 `ROUTE_BAR_HOLD_PASS (2)`（`bar_hold_origin_cm = 1696.64`、`bar_hold_heading_rad = -7.9901`），锁直航向直接穿过 `U4` 与 `L5` 之间空白区冲出赛道右侧丢线停机。
+- **改动**（严格保持九宫格 `[7..22]` 及其他路段不变，A/B 6 套方案严格镜像）：
+  - [`src/route_table.c`](src/route_table.c)：将右侧 8 字 `[29..32]` 改为全程纯惯导高速通过（每方案由 34 行精简为 33 行）：保留 `[29]` `ROUTE_HEXAGON_R(1.0, 150, 150, ∓120°, 0, 28.5)`；合并原 `[30]`（`U3` 灰度过口）与 `[31]`（`L5` 灰度 78° 尖角）为 `[30]` `ROUTE_HEXAGON_R(30.0, 150, 150, ±90°, 0, 28.5)`（`30 cm` 纯惯导直穿 `U3` 斜交叉 + `R=28.5 cm / 150 cm/s / ±90°` 绕下环 `L5`，彻底免疫 `U3` 误判与 `L5` 脱线）；`[31]` `ROUTE_CUSTOM_TURN(42.0, 160, 80, ±60°, false, 24.0)`（经两轮 DAP 实测标定：48 cm/门禁 25 cm 晚于 `ret_R->ret_L` 触发兜底，32 cm/门禁 9 cm 早于 `L3->L4` [实测 `~10 cm`] 误吸八字底边短线；居中定稿 `42 cm / 门禁 19 cm`，恰好落在 `L3->L4` [`~10 cm`] 与 `ret_R->ret_L` [`~27.3 cm`] 空白隙正中，两侧各留 `~8~9 cm` 余量）；`[32]` `ROUTE_STOP_SPRINT(680.0, 240)`。
+  - [`src/route.c`](src/route.c)：`entry_speed_ready()` 为 `route_is_ins_hexagon_arc(p)` 且 `turn_speed == cruise_speed` 的连续 INS 圆弧增加 `+max(6.0, 0.05*limit)` 微超调容差，防止 `150 cm/s` 连续 `HEXAGON_R -> HEXAGON_R` 衔接因速度 PID 微波动误触发 `ROUTE_BRAKING`。
+  - [`test/test_finals_routes.c`](test/test_finals_routes.c)、[`test/run_finals_routes_tests.sh`](test/run_finals_routes_tests.sh)、[`AGENTS.md`](AGENTS.md)、[`README.md`](README.md)：同步 33 行镜像校验并新增 `test_fig8_dual_ins_hexagon_fast_passthrough()` 闭环回归测试。
+- **验证**：主机全量回归、ARM 交叉构建与空白检查见本轮报告；按约定未擅自烧录，待用户烧录后实车复测。
+
+## 2026-12-11
+
+### 紧凑切点枢轴改用 500 Hz 角度 PID 并修复起点 45° 倒角过转与前冲丢线
+- **实车三轮只读 DAP 诊断证据**（均未擅自烧录/复位/驱动电机；探针 `CH570RF0002` SWD）：
+  1. **Run 1**（`01:27` `firmware.bin` 60,632 B，片上 Flash SHA-256 `f5bcd214...` `IDENTICAL`）：原平方根收尾在 Turn 0（`-45°`）交棒过转至 `50.37°`（`turn_exit[0].handoff_turn_rad = 0.87918 rad`），并在 Turn 1 前累计至 `-55.19°`，与 Turn 1 叠加至 `-102.42°` 进入 Step 2 `ROUTE_STRAIGHT_GAP`，最终 `index = 3` 丢线停机。
+  2. **Run 2**（用户烧录 `02:04` `firmware.elf` 60,916 B，片上 Flash SHA-256 `115afc49...` `IDENTICAL`）：初版枢轴角度 PID（`KD=11.0`、`ap0=4.0 cm`）将 Turn 0 角度精准控至 **`44.998°`**（`0.785359 rad`），但过阻尼爬行 + `ap0=4.0 cm` + `ROUTE_CLEARING` 禁用窄线跟线导致 17 cm 前置探头在 `CLEARING` 滑离 `x=25 cm` 边线（`mask: 7->3->1->0`），`index=1` 全程无线停机。
+  3. **Run 3**（用户烧录 `02:25` `firmware.elf` 62,076 B，片上 Flash SHA-256 `5316f771...` `IDENTICAL`，Track A `+45°`）：`task_overrun_peak_us = 1410 µs`、`imu_ok_count = 32597 / fault = 0`、`gray_bus_healthy = true`，Turn 0 交棒角 **`45.15°`**（`0.788056 rad`）；但 2D 轨迹重建证实 `ap0 = 3.0 cm` + 85 cm/s 入弯无反刹内轮滑行（`Rspd ≈ 12 cm/s`、`R_eff ≈ 17.0 cm`）+ `KD = 9.5` 末段 66 ms 爬行（`38.4°->43.6°` 多走 `2.63 cm`）叠加 `approach_center_heading = -4.63°`，使轴心在 Turn 0 内前冲 `16.2 cm`，17 cm 探头于 `deg = 43.59°`（尚未进入 `CLEARING`）即越过 `y = 10.6 cm` 水平线外沿（`mask: 32768 -> 0`）飞出赛道。
+- **改动**：
+  - [`include/motion_config.h`](include/motion_config.h)、[`include/steer_control.h`](include/steer_control.h)、[`src/steer_control.c`](src/steer_control.c)：新增 500 Hz 枢轴角度 PID 控制器（`steer_pivot_pid_init()` / `steer_pivot_pid_update()`），终调参数 `PIVOT_ANGLE_PID_KP = 380.0f`、`KI = 50.0f`、`KD = 7.5f`、`INTEGRAL_BAND_RAD = 0.25f`、`INTEGRAL_LIMIT = 12.0f`，并定义 `PIVOT_CLEAR_MAX_YAW_RATE_RAD_S = 1.6f`、`PIVOT_CLEAR_MAX_OVERSHOOT_RAD = 0.025f`。
+  - [`include/line_follow.h`](include/line_follow.h)、[`src/line_follow.c`](src/line_follow.c)：在 `LineFollow` 中接入 `pivot_pid`；以常值轴速对称差速 `pivot_targets()`（`base = 0.5*outer`）替换旧平方根收尾，进入线性制动带立即开启 `decel_engaged` 撤除减速轮正积分与前馈；`ROUTE_CLEARING` 在角速度收敛且未超调 `1.4°` 时允许窄线即时衔接短倒角，否则切回角度 PID 硬锁目标航向；`ROUTE_STRAIGHT_GAP` 在 `post_turn_slow || post_turn_aligning` 期间锚定 `line_exit_heading_rad`。
+  - [`include/route.h`](include/route.h)、[`src/route.c`](src/route.c)：为 `15°~90°` 非圆弧 `CUSTOM_TURN` 新增入弯前直道居中航向锚定（`approach_center_heading_rad`）防预转叠加；豁免 `straight_gap_entry` / `keep_line_end` 免受 `JUNCTION_REJECT_SMOOTH_EDGE` 误拒。
+  - [`src/route_table.c`](src/route_table.c)：全 6 套方案（Track A/B 严格镜像，九宫格冻结零改动）将起点倒角 `steps[0]` `turn_approach_cm` 收紧至 **`0.5f`**（消除 `2.5 cm` 轴心前冲）、`steps[1]` 调至 **`3.5f`**（匹配 `45°->90°` 较小横向位移 `0.293·R_eff`，精准落于 `x=25 cm` 水平段）。
+  - [`test/test_lite_refactor.c`](test/test_lite_refactor.c)、[`AGENTS.md`](AGENTS.md)、[`README.md`](README.md)：补充含实车 `12 cm/s` 内轮滑行底限与 `0.748` 滑移系数的 2D 倒角+缺口闭环回归测试 `test_pivot_angle_pid_no_overshoot_and_chamfer_pair()` 并同步文档。
+- **验证**：
+  - 主机全量回归 `sh test/run_host_tests.sh` 与 ARM 交叉构建（`pio run` 默认环境 + `-DPRESET_ROUTE_ENABLED=0` + `arm-none-eabi-nm` 向量表核验 + `git diff --check`）结果见本轮验证报告；
+  - 实车验证状态：已完成三轮只读 DAP 诊断，最新修复代码仅在本地编译就绪，按约定未擅自烧录，待用户烧录后实车复测。
+
+### 修复实车转弯负压过大（0.80→0.60 与直道一致）与 45° 紧凑枢轴转不过冲出倒角
+- **实车只读 DAP 诊断证据**（未烧录/未复位/未驱动电机；探针 `CH570RF0002` SWD；读取时 ELF `.pio/build/genericSTM32F103C8/firmware.elf` 与片上 60,708 B Flash SHA-256 `0cb7e92d...` 完全一致 `IDENTICAL`）：
+  - 全程 2 ms 周期无超时（`task_overrun_peak_us = 1403 µs < 2000 µs`、`imu_ok_count = 89388 / fault = 0`、`gray_bus_healthy = true`）。
+  - `g_diagnostics.stop_snapshot` 显示首次停车为 `LINE_STOP_LOST`（`ms = 44844`、`route_index = 1`、`route_state = ROUTE_FOLLOW`、`distance_cm = 100.41 cm`、`reliable_age_ms = 396 ms`，`navigation_trace` 全程 `line_mask = 0`；后续 `g_diagnostics.stop_reason = LINE_STOP_TILT` 系停稳后人工拿起车身触发）。
+  - `follow.turn_trace` 逐帧回放定位三重根因：
+    1. **弯前与转弯负压过高（`0.80f / 1800 µs`）**：Step 0 段长 `45 cm <= ESC_NEAR_NODE_LOOKAHEAD_CM (48 cm)`，全段与转弯期间风扇均拉至 `0.80f`（高于直道 `0.60f`），增大底盘前滑块/裙边偏航阻力并引起电池压降；枢轴期 `L_tgt = 85 / R_tgt = 0` 时 `L_spd` 跌至 `74.8 cm/s`、`R_spd` 耗时 100 ms 仅降至 `15~20 cm/s`，实测/运动学角速度比低至 `0.58~0.73`。
+    2. **中/小角度枢轴收敛带过宽**：[`src/line_follow.c`](src/line_follow.c) 仅对 `>90°` 枢轴收紧收敛带上限至 `0.30 rad`，而对 `<=90°`（如 Step 0 `45°`）仍沿用 `JUNCTION_SETTLE_BAND_RAD = 0.60`、`0.75 * target = 0.589 rad (33.75°)` 与旧重车 `10 rad/s²` 包络；导致 `45°` 枢轴刚转过 `11.25°`（`t = 44274 ms`，内轮尚未停稳）即提前抬起内轮（`R_tgt` 从 `0 -> 2.1 -> 70.5 cm/s`），整段 `45°` 转弯前冲 **`13.0 cm`**（等效半径 `R ≈ 16.9 cm`），直接冲过 `chamf_bot -> chamf_top` 短倒角，在 `ROUTE_CLEARING`（`mask: 0xC000 -> 0x8000 -> 0x0000`）丢线并最终在 Step 1 盲走停机。
+    3. **制动减速度与按 `0.80` 负压激进提速失配**：实测 `braking_accel_min_cm_s2 = -325.8 cm/s²`（低于原设 `BRAKING_SAFE_DECEL_CM_S2 = 450` 并已置位 `navigation_warning = ROUTE_FAILURE_BRAKE_DISTANCE`），且 `route_table.c` 非九宫格转弯速度（如倒角 `85`、120° 枢轴 `105`、90° `R=14` `130 [1.23g]`）超出 `0.60` 负压下的实际抓地与枢轴制动边界。
+- **改动**（保持 [`src/route_table.c`](src/route_table.c) 全部速度与 `BRAKING_SAFE_DECEL_CM_S2 = 450.0f` 不变）：
+  - [`include/motion_config.h`](include/motion_config.h)、[`src/line_follow.c`](src/line_follow.c)：将 `ESC_BRAKE_THROTTLE` 与 `ESC_CORNER_THROTTLE` 下调至 **`0.60f`（`1600 µs`）** 与直道 `ESC_CRUISE_THROTTLE` 一致（纯巡线模式过弯保持 `PROFILE_ESC_CRUISE_THROTTLE`）；紧凑切点枢轴收敛带统一改用轻量化角减速度 `CORNER_ARC_SETTLE_ACCEL_RAD_S2 (32.0f)` 与 `min(0.30 rad, 0.45 * |target|)`，消除 `45°/60°/78°` 过早抬内轮冲深问题（不降低任何行进/过弯速度）。
+  - [`test/test_lite_refactor.c`](test/test_lite_refactor.c)、[`test/test_speed_profiles.c`](test/test_speed_profiles.c)、[`README.md`](README.md)、[`AGENTS.md`](AGENTS.md)：同步 `1600 µs` 弯道/制动负压断言、纯巡线高角速度等负压断言，并保留 `test_45deg_pivot_tight_settle_band()` 回归用例。
+- **验证**：
+  - 按用户要求跳过主机回归测试（准备直接实车测试）；仅执行默认 `pio run` 编译固件；
+  - 实车验证状态：尚未烧录到开发板实车试跑。
+
 ## 2026-12-10
+
+### 启用负压协同、直道转向优先修复、非九宫格直角弯前不降速与末段冲刺关负压（分支 `opt/faster`）
+- **改动**（严格保持九宫格 `[6..23]` 及 `CORNER_ARC_GRID_RADIUS_CM = 9.5f` / `CORNER_ARC_RADIUS_CM = 11.5f` 零改动）：
+  - [`src/speed_control.c`](src/speed_control.c)：修复 `SPEED_STEER_PRIORITY_ENABLED=1` 直道满速双轮同饱和时将纵向加速超调错扣至另一轮导致 50 Hz 震荡、直道极速被压在 `~209 cm/s` 的缺陷；改为仅保留真实差模 `max(0, raw_outer - raw_inner)`，释放完整 `240 cm/s` 直道极速。
+  - [`include/motion_config.h`](include/motion_config.h)、[`include/esc.h`](include/esc.h)、[`src/esc.c`](src/esc.c)、[`include/line_follow.h`](include/line_follow.h)、[`src/line_follow.c`](src/line_follow.c)：保持 `ESC_ENABLED=1`、`PRECHARGE=CRUISE=0.60f (1600 µs)`，新增全局负压硬上限 `ESC_MAX_THROTTLE=0.80f (1800 µs)` 并在推荐油门、斜坡状态机与 `esc_set_throttle()` 三层强制钳位；将非九宫格 `ESC_BRAKE_THROTTLE` / `ESC_CORNER_THROTTLE` 设为 `0.80f (1800 µs)`，并将 `ESC_NEAR_NODE_LOOKAHEAD_CM` 设为 `ROUTE_GATE_LOOKAHEAD_CM + 25.0f (48 cm)` 使不降速 90° 圆弧在入弯前建满负压；九宫格内直角弯（`LEFT/RIGHT` 且 `arc_radius_cm == CORNER_ARC_GRID_RADIUS_CM`）全程保持恒定 `0.60f` 不临时升压；新增 `stop_sprint_esc_off` 锁存（`ROUTE_STOP_SPRINT` 确认出弯回正且 `d - origin >= 10 cm`、`|yaw_rate| <= 1.5 rad/s` 后优先于 `near_node` 返回 `0.0f` 直至冲线停机），急停/故障与 3.0 s 发车预增压不变。
+  - [`include/route.h`](include/route.h)、[`src/route.c`](src/route.c)：新增 `ROUTE_ARC_{LEFT,RIGHT}_KEEP_R` 宏；`entry_speed_ready()` 仅对非九宫格（`R != CORNER_ARC_GRID_RADIUS_CM`）且 `turn_speed == cruise_speed` 的滚动圆弧增加 `+max(6.0, 0.05*limit)` 微超调容差，防直道 PID 波动误刹；修复 45° 滚动圆弧出口未见居中线提前误触发与 `ins_straight_push` 门禁前误累加空白帧两处边缘缺陷。
+  - [`src/route_table.c`](src/route_table.c)：全 6 套方案（A/B × 138/349/248 严格镜像，九宫格 `[6..23]` 零改动）提速非九宫格段：起点倒角 `85`、三角形 120° 负压快枢轴 `105`（经 CIL 仿真验证比外绕 `+240°` 优弧画圆快 `1.3~1.7 s` 且 0 打滑）、非九宫格直角弯 `[24]` `75/75 (R=11.5)` 与 `[25..27]` `130/130 (R=14.0)` 实现弯前不降速、8 字上环 `ROUTE_HEXAGON_R` 优弧提速至 `150 cm/s (R=28.5)`、`[28/30/31/32]` 调优至 `95/115/90/80`（`[32]` 角度 `±60°`）、末段 `[33] ROUTE_STOP_SPRINT(680, 240)` 关负压全速冲线。
+  - [`test/test_lite_refactor.c`](test/test_lite_refactor.c)、[`test/test_finals_routes.c`](test/test_finals_routes.c)、[`test/run_finals_routes_tests.sh`](test/run_finals_routes_tests.sh)、[`README.md`](README.md)、[`AGENTS.md`](AGENTS.md)：补充直道转向优先双饱和、末段冲刺关负压、`near_node` 提前增压、不降速圆弧容差、45° 圆弧出口与 `ins_straight_push` 门禁单测并同步断言与文档。
+- **验证**：待全量主机回归、多配置 ARM 交叉编译与 54/54 CIL 闭环验收完成后由验证报告确认；尚未烧录实车。
+
+### 修复实车 140 cm 同侧虚线直道（Step 27 `v140_bot -> v140_top`）提前转弯冲出赛道
+- **实车只读 DAP 诊断证据**（未烧录/未复位/未驱动电机；探针 `CH570RF0002` SWD；读取时 ELF `.pio/build/genericSTM32F103C8/firmware.elf` 与片上 60,120 B Flash SHA-256 `78f93117...` 完全一致 `IDENTICAL`）：
+  - 全程 2 ms 周期无超时（`task_overrun_peak_us = 1649 µs < 2000 µs`、`imu_ok_count = 62287 / fault = 0`、`gray_bus_healthy = true`），Step 0~26 均顺利通过（Step 26 左转 90° 于 `ms = 27464`、`d = 1281.74 cm` 正常出弯进入 `v140` 竖直段）。
+  - `g_diagnostics.stop_snapshot` 显示首次停车为 `LINE_STOP_LOST`（`ms = 28936`、`route_index = 28`、`route_state = ROUTE_FOLLOW`、`route_progress_cm = 37.54 cm`，`navigation_trace` 全程 `line_mask = 0`；后续 `g_diagnostics.stop_reason = LINE_STOP_TILT` 系停车约 96 s 后人工拿起车身触发）。
+  - `follow.turn_trace` 逐帧回放定位根因：Step 27（`ROUTE_ARC_RIGHT_KEEP(130.00f, 240, 65.0f, -1)`，物理长 140 cm、右侧平行虚线与目标右转同侧）在 `ms = 28226`、`entry_cm = 1380.60 cm`（距本段起点仅约 `106.3 cm`，刚跨过 `130 - 23 = 107 cm` 门禁、距真实 140 cm 顶角 `v140_top` 仍差 **~12 cm**）即观测到 `line_mask = 65472 (0xFFC0)`（bits 6..15 连续 10 路）并立即确认圆弧转向；转弯后半程 `[21..24]` 掩码依次退化为 `0x7FE0 -> 0x3FF0 -> 0x0F7C (..#####.####....)`（5 路实线 + 1 路蓝缝 + 4 路虚线方块）-> `0x000F -> 0`，并于 `ms = 28406..28446`（左端 `L_edge_y ≈ 28.0~28.3 cm`）仅以最左 1 路 `bit 0` 擦过前方 ~12 cm 处的真实顶边白线，完成 90° 圆弧后落于顶边下方空蓝区直行 37.5 cm 丢线停机。
+  - **根因**：实车 16 路灰度在 `keep_bias = -1`（跟踪实线最左 2 路）与白线光学展宽下，会把旁侧“实线(5 路) + 极窄蓝缝(1 路) + 虚线方块(4 路)”桥接成单区 10 路且覆盖最外 2 路的 `0xFFC0`，绕过 [`src/route.c`](src/route.c) 原先针对 `same_side_dash` 仅过滤 `6~8 路` 的宽度判据，在门禁区内提前 ~12 cm 误转（B 赛道镜像 Step 27 `ROUTE_ARC_LEFT_KEEP(..., +1)` 存在完全对称隐患）。
+- **改动**：
+  - [`src/route.c`](src/route.c)：对 `same_side_dash` 行（A 赛道右侧虚线+右转 / B 赛道左侧虚线+左转）屏蔽非全白（`o.line_mask != GRAY_MASK_ALL`）分支触发，统一由越过真实 90° L 折角尽头后的 `keep_line_end`（`GRAY_NONE` 且 `d - origin >= segment_length - GRAY_FORWARD_OFFSET_CM`）授权转向；此时 `begin_action()` 按 `corner_lead_cm = 16.0 cm` 锚定角点，误差 `< 1 cm` 且彻底免疫门禁区内任意宽度桥接虚线方块提前误转。
+  - [`test/test_finals_routes.c`](test/test_finals_routes.c)：更新同侧虚线回归测试，覆盖 A 赛道 `0x3F80 / 0xFF00 / 0xF780 / 0xFFC0 / 0xFFE0` 与 B 赛道镜像 `0x01FC / 0x00FF / 0x03FF / 0x07FF` 全屏蔽、门禁前 `GRAY_NONE` 不误触发、过探头偏移后 `GRAY_NONE` 准确触发。
+- **验证**：
+  - 主机全量回归 `sh test/run_host_tests.sh` 退出码 `0`，端到端全绿通过；
+  - ARM 交叉构建：默认 Track A 138 洁净 `pio run` 与 Track B 138（`-DROUTE_TRACK_SIDE=1 -DROUTE_GRID_MODE=138`）均 `[SUCCESS]`（RAM `7,628 / 20,480 B (37.2%)`，Flash `59,844 / 65,536 B (91.3%)`，默认 `firmware.bin` SHA-256 `37d56425...`），`arm-none-eabi-nm` 确认 `SysTick_Handler (0x0800e018)` / `HardFault_Handler (0x0800e02a)` 独立于 `Default_Handler (0x0800e5a8)`；`git diff --check` 通过；
+  - 实车验证状态：尚未烧录更新后固件到开发板实车复测（确认烧录后再按 `v140` 现场复验）。
 
 ### 修复实车负压预增压 3 s 起步入线后立即因 2 ms 周期超时（`timing_guard`）停机
 - **实车只读 DAP 诊断证据**（未烧录/未复位/未驱动电机；探针 `CH570RF0002` SWD；读取时 ELF `.pio/build/genericSTM32F103C8/firmware.elf` 与片上 62,724 B Flash SHA-256 `5d0c1284...` 完全一致 `IDENTICAL`）：

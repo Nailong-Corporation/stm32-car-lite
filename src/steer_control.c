@@ -196,3 +196,57 @@ bool steer_inner_update(SteerInnerLoop *loop, float omega_ref, float measured_ya
     return ok;
 #endif
 }
+
+void steer_pivot_pid_init(Pid *pid)
+{
+    if (!pid) return;
+    pid_init(pid, (PidConfig){
+        PIVOT_ANGLE_PID_KP,
+        PIVOT_ANGLE_PID_KI,
+        PIVOT_ANGLE_PID_KD,
+        PIVOT_ANGLE_PID_INTEGRAL_LIMIT,
+        0.0f
+    });
+}
+
+bool steer_pivot_pid_update(Pid *pid, float angle_error_rad, float measured_yaw_rate,
+                            float dt, float limit, float *output)
+{
+    if (!pid || !output) return false;
+    *output = 0.0f;
+    PidConfig c = pid->config;
+    if (!isfinite(angle_error_rad) || !isfinite(measured_yaw_rate) ||
+        !isfinite(dt) || dt <= 0.0f || dt > 0.1f ||
+        !isfinite(limit) || limit < 0.0f ||
+        !isfinite(c.kp) || c.kp < 0.0f ||
+        !isfinite(c.ki) || c.ki < 0.0f ||
+        !isfinite(c.kd) || c.kd < 0.0f ||
+        !isfinite(c.integral_limit) || c.integral_limit < 0.0f) {
+        pid_reset(pid);
+        return false;
+    }
+    float p_term = c.kp * angle_error_rad;
+    float d_term = -c.kd * measured_yaw_rate;
+    float next_i = 0.0f;
+    if (c.ki > 0.0f && c.integral_limit > 0.0f &&
+        fabsf(angle_error_rad) < PIVOT_ANGLE_PID_INTEGRAL_BAND_RAD) {
+        float max_int = c.integral_limit / c.ki;
+        next_i = clamp_sym(pid->integral + angle_error_rad * dt, max_int);
+    }
+    float candidate = p_term + c.ki * next_i + d_term;
+    if (!((candidate > limit && angle_error_rad > 0.0f) ||
+          (candidate < -limit && angle_error_rad < 0.0f))) {
+        pid->integral = next_i;
+    } else if (fabsf(angle_error_rad) >= PIVOT_ANGLE_PID_INTEGRAL_BAND_RAD) {
+        pid->integral = 0.0f;
+    }
+    float val = p_term + c.ki * pid->integral + d_term;
+    if (!isfinite(val)) {
+        pid_reset(pid);
+        return false;
+    }
+    *output = clamp_sym(val, limit);
+    pid->previous_error = angle_error_rad;
+    pid->primed = true;
+    return true;
+}
