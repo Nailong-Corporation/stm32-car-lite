@@ -8,6 +8,9 @@
 
 ## 2026-12-14
 
+- A·138 三角形首个锐角。DAP 停车快照为第 4 步失线 470 ms / 32.19 cm，IMU 相对第 3 步入弯转过 −120.34°。以确认点前方 17 cm 为角点，对转弯采样按里程和航向积分，估算出弯横偏约 9.2 cm。仅将 [A 三方案第 3 步](src/route_table.c)接近距离从 5.5 缩至 0.5 cm，B 保留 5.5 cm。[六方案测试](test/test_finals_routes.c)检查轮速门禁、接近距离和到角交接。未烧录，捕线效果待实车复测。
+  读取时 ELF SHA-256 `dcc99195c11c0320f81171b4a2889669b7338e2a81acdf70862bd6976fb71830`，导出 62788 字节与读回程序区逐字节一致。64 KiB Flash SHA-256 `660fd68556d8d885a43bbd38ffc584b461c887974a960ff553f59501033859e3`，停止后运行态读取 RAM 前 8 KiB SHA-256 `0da8b044aac16e0e4fe1b570dac0a98685c69a0e5dafdd5c47420160f44e4f54`。
+
 - B·138 起点连续倒角。DAP 首弯参考航向 +0.089 rad，交接时转过 44.81°，到角与交接掩码均为零。第二弯未启动，第 1 步失线 32.17 cm 停车。[修正首弯反向航偏及同侧窄线交接](src/route.c)，两步均保持 100 cm/s，保留第二弯多帧证据和轮速门禁。[六路线回归](test/test_finals_routes.c)及默认构建通过，未烧录，待实车复测。
   读取时 ELF SHA-256 `615422ef5a3f9b3d1d157f02e49ea2879dcb9baeaa3c3df2dece1c0fc5c96ccb`，导出 62352 字节与读回程序区一致。64 KiB Flash SHA-256 `f5864538f845c31bfbaab2f2bddaf48e1ebea483b56b630fbca9bcd5c3cb86d6`，RAM 前 8 KiB SHA-256 `f8d7de204ed1719039266dd7989e636004301d1f8f7cd78450697f786f28626c`。
 

@@ -99,8 +99,10 @@ for a, b in [(1, 4), (2, 5), (3, 6)]:
                 assert abs(float(va.rstrip("f")) + float(vb.rstrip("f"))) < 1e-6, (
                     f"Scheme {a}/{b} row {idx} angle not negated: {va} vs {vb}"
                 )
+            elif idx == 3 and ma == "ROUTE_CUSTOM_TURN" and j == 5:
+                assert (va, vb) == ("0.5f", "5.5f"), (a, b, va, vb)
             else:
                 assert va == vb, f"Scheme {a}/{b} row {idx} arg {j}: {va} vs {vb}"
 
-print("PASS finals_routes mirror check (Track A schemes 1..3 <-> Track B schemes 4..6 exact 33-row mirror)")
+print("PASS finals_routes mirror check (Track A schemes 1..3 <-> Track B schemes 4..6 33-row mirror with calibrated row 3 approach)")
 EOF

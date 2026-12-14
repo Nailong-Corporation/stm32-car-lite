@@ -50,14 +50,14 @@
  *     138 / 349 / 248   = 3×3 九宫格指定必经格走法
  * 映射到统一方案号 ROUTE_SCHEME_SELECT（与仿真器 route_parser.ts 1:1 对齐）：
  *   0 = 纯巡线模式占位表
- *   1 = 赛道A · 九宫格138           4 = 赛道B · 九宫格138（默认）
+ *   1 = 赛道A · 九宫格138（默认）   4 = 赛道B · 九宫格138
  *   2 = 赛道A · 九宫格349           5 = 赛道B · 九宫格349
  *   3 = 赛道A · 九宫格248           6 = 赛道B · 九宫格248
  */
 #define ROUTE_TRACK_A                 0
 #define ROUTE_TRACK_B                 1
 #ifndef ROUTE_TRACK_SIDE
-#define ROUTE_TRACK_SIDE              ROUTE_TRACK_B
+#define ROUTE_TRACK_SIDE              ROUTE_TRACK_A
 #endif
 #if ROUTE_TRACK_SIDE != ROUTE_TRACK_A && ROUTE_TRACK_SIDE != ROUTE_TRACK_B
 #error "ROUTE_TRACK_SIDE must be ROUTE_TRACK_A(0) or ROUTE_TRACK_B(1)"

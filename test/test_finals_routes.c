@@ -122,15 +122,17 @@ static void check_selected_scheme_table(void)
      * all other rows keep arc_radius_cm == 0.0f. */
     assert(route[0].turn_speed == 100 && route[1].turn_speed == 100);
     for (size_t i = 3U; i <= 5U; ++i) assert(route[i].turn_speed == 95);
-    /* Apex -> B: keep the full mirrored 120 deg pivot but cut approach travel.
-     * Replay the transition after the measured-speed gate opens. */
-    assert(route[3].turn_approach_cm == 5.5f && route[4].turn_approach_cm == 5.5f);
-    assert(route[5].angle_deg == (ROUTE_SCHEME_SELECT >= 4 ? 120.0f : -120.0f));
-    {
+    /* A missed the exit after the first left pivot. Keep B's longer approach.
+     * Include braking travel and check the measured-speed gate on both rows. */
+    assert(route[4].turn_approach_cm == 5.5f);
+    for (size_t row = 3U; row <= 5U; row += 2U) {
+        float approach = (row == 3U && ROUTE_SCHEME_SELECT >= 4) ? 5.5f : 0.5f;
+        assert(route[row].turn_approach_cm == approach);
+        assert(route[row].angle_deg == (ROUTE_SCHEME_SELECT >= 4 ? 120.0f : -120.0f));
         RoutePlanner sharp;
         route_init(&sharp, route, route_count, NULL, NULL);
         route_start(&sharp, 0.0f, 0U);
-        sharp.index = 5U;
+        sharp.index = row;
         sharp.state = ROUTE_BRAKING;
         sharp.phase_ms = 100U;
         sharp.entry_cm = 50.0f;
@@ -141,11 +143,11 @@ static void check_selected_scheme_table(void)
         route_set_speed(&sharp, 95.0f, 95.0f);
         route_update_pose(&sharp, center, 50.2f, 0, 104U, 50.2f, 0);
         assert(sharp.state == ROUTE_EXECUTING && sharp.turn_approaching);
-        route_update_pose(&sharp, center, 50.4f, 0, 106U, 50.4f, 0);
+        route_update_pose(&sharp, center, 49.9f + approach, 0, 106U, 49.9f + approach, 0);
         assert(sharp.turn_approaching);
-        route_update_pose(&sharp, center, 50.5f, 0, 108U, 50.5f, 0);
+        route_update_pose(&sharp, center, 50.0f + approach, 0, 108U, 50.0f + approach, 0);
         assert(!sharp.turn_approaching && sharp.state == ROUTE_EXECUTING);
-        float target = route[5].angle_deg * PI_F / 180.0f;
+        float target = route[row].angle_deg * PI_F / 180.0f;
         GrayObservation gap = gray_classify(0U, true, 0.0f);
         route_update_pose(&sharp, gap, 70, target * 0.99f, 510U, 51, 18);
         assert(sharp.state == ROUTE_EXECUTING);
