@@ -273,7 +273,7 @@ static void test_stop_sprint_esc_cutoff_and_no_brake_arc(void)
     assert(line_follow_recommended_esc_throttle(&f) > ESC_CRUISE_THROTTLE);
     assert(line_follow_recommended_esc_throttle(&f) <= ESC_MAX_THROTTLE + 1e-6f);
 
-    /* 3. 验证九宫格内直角弯（CORNER_ARC_GRID_RADIUS_CM）全程恒定 0.60，不因 near_node/制动/过弯/高角速度临时升压 */
+    /* 3. 验证九宫格内直角弯（CORNER_ARC_GRID_RADIUS_CM）与普通弯道一致，入口制动仍使用制动油门 */
     {
         static const RouteStep grid_esc_steps[] = {
             ROUTE_ARC_RIGHT_R(28.0f, 50, 50.0f, CORNER_ARC_GRID_RADIUS_CM),
@@ -291,23 +291,23 @@ static void test_stop_sprint_esc_cutoff_and_no_brake_arc(void)
         fg.yaw_rate_rad_s = 10.0f;
         fg.braking_active = true;
         fg.braking_required_cm_s2 = 400.0f;
-        assert(nearf(line_follow_recommended_esc_throttle(&fg), ESC_CRUISE_THROTTLE, 1e-4f));
+        assert(nearf(line_follow_recommended_esc_throttle(&fg), ESC_CORNER_THROTTLE, 1e-4f));
         fg.route.state = ROUTE_CANDIDATE;
-        assert(nearf(line_follow_recommended_esc_throttle(&fg), ESC_CRUISE_THROTTLE, 1e-4f));
+        assert(nearf(line_follow_recommended_esc_throttle(&fg), ESC_CORNER_THROTTLE, 1e-4f));
         fg.route.state = ROUTE_BRAKING;
-        assert(nearf(line_follow_recommended_esc_throttle(&fg), ESC_CRUISE_THROTTLE, 1e-4f));
+        assert(nearf(line_follow_recommended_esc_throttle(&fg), ESC_BRAKE_THROTTLE, 1e-4f));
         fg.route.state = ROUTE_EXECUTING;
         fg.route.arc_active = true;
-        assert(nearf(line_follow_recommended_esc_throttle(&fg), ESC_CRUISE_THROTTLE, 1e-4f));
+        assert(nearf(line_follow_recommended_esc_throttle(&fg), ESC_CORNER_THROTTLE, 1e-4f));
         fg.route.state = ROUTE_CLEARING;
         fg.route.arc_active = false;
         fg.route.arc_just_exited = true;
-        assert(nearf(line_follow_recommended_esc_throttle(&fg), ESC_CRUISE_THROTTLE, 1e-4f));
-        /* 九宫格内直穿长格（58/185/50）同样不临时升压 */
+        assert(nearf(line_follow_recommended_esc_throttle(&fg), ESC_CORNER_THROTTLE, 1e-4f));
+        /* 九宫格内直穿长格（58/185/50）临近角点也提前升压 */
         fg.route.index = 1U;
         fg.route.state = ROUTE_FOLLOW;
         fg.route.arc_just_exited = false;
-        assert(nearf(line_follow_recommended_esc_throttle(&fg), ESC_CRUISE_THROTTLE, 1e-4f));
+        assert(nearf(line_follow_recommended_esc_throttle(&fg), ESC_CORNER_THROTTLE, 1e-4f));
     }
 
     /* 切到末段 ROUTE_STOP_SPRINT（step 1），先模拟刚出弯 post_turn_aligning=true：必须保持负压 */

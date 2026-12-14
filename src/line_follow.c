@@ -1013,7 +1013,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         if(f->post_turn_align_samples>=LINE_CONFIRM_SAMPLES) {
             f->post_turn_aligning=false;
             f->route.post_turn_slow=false;
-            f->route.arc_just_exited=false;
+            f->route.arc_just_exited=f->route.arc_anchor_valid=false;
             f->exit_accelerating=true;
         } else {
             f->post_turn_aligning=true;
@@ -1040,7 +1040,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                 if(f->post_turn_align_samples>=LINE_CONFIRM_SAMPLES) {
                     f->post_turn_aligning=false;
                     f->route.post_turn_slow=false;
-                    f->route.arc_just_exited=false;
+                    f->route.arc_just_exited=f->route.arc_anchor_valid=false;
                     f->exit_accelerating=TURN_EXIT_ACCEL_ENABLED;
                 }
             } else {
@@ -1910,15 +1910,6 @@ static float clamp_esc_throttle(float throttle)
     return throttle >= cap ? cap : throttle;
 }
 
-#if PRESET_ROUTE_ENABLED
-static bool route_step_is_grid_right_angle(const RouteStep *s)
-{
-    return s && (s->action == LEFT || s->action == RIGHT) &&
-           s->corner_arc_enabled &&
-           fabsf(s->arc_radius_cm - CORNER_ARC_GRID_RADIUS_CM) < 0.05f;
-}
-#endif
-
 float line_follow_recommended_esc_throttle(const LineFollow *f)
 {
     if (!f || f->state == LINE_IDLE || f->state == LINE_STOPPED) return 0.0f;
@@ -1934,10 +1925,6 @@ float line_follow_recommended_esc_throttle(const LineFollow *f)
     if (f->stop_sprint_esc_off && route_is_stop_sprint(&f->route))
         return 0.0f;
 #endif
-    /* 九宫格内直角转弯（CORNER_ARC_GRID_RADIUS_CM）全程保持恒定巡航负压，不临时升压。 */
-    if (f->route.index < f->route.count &&
-        route_step_is_grid_right_angle(&f->route.steps[f->route.index]))
-        return clamp_esc_throttle(ESC_CRUISE_THROTTLE);
     if (f->route.state == ROUTE_BRAKING || f->braking_reverse_active)
         return clamp_esc_throttle(ESC_BRAKE_THROTTLE);
     if (f->route.state == ROUTE_EXECUTING || f->route.arc_active || f->route.arc_just_exited)

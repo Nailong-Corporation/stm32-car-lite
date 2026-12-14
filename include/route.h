@@ -230,6 +230,12 @@ typedef struct {
     bool post_turn_slow;
     uint8_t post_turn_samples;
     uint8_t ins_gap_samples; /* 纯惯导直冲出八字期间连续空白帧数，确认已跨过八字短横线。 */
+    /* 出八字授权现场，保留至下一次 START，供终点失线后 DAP 回读。 */
+    float ins_trigger_progress_cm;
+    uint16_t ins_trigger_mask;
+    uint8_t ins_trigger_gap_samples;
+    bool ins_trigger_by_distance;
+    uint16_t ins_mask_by_cm[36]; /* 出八字第 i 到 i+1 cm 内所有滤波后目标线掩码的按位或。 */
 } RoutePlanner;
 
 /* Unwrapped target heading at the end of the current turn. */

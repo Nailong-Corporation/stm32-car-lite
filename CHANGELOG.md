@@ -6,6 +6,25 @@
 
 ---
 
+## 2026-12-14
+
+- B·138 起点连续倒角。DAP 首弯参考航向 +0.089 rad，交接时转过 44.81°，到角与交接掩码均为零。第二弯未启动，第 1 步失线 32.17 cm 停车。[修正首弯反向航偏及同侧窄线交接](src/route.c)，两步均保持 100 cm/s，保留第二弯多帧证据和轮速门禁。[六路线回归](test/test_finals_routes.c)及默认构建通过，未烧录，待实车复测。
+  读取时 ELF SHA-256 `615422ef5a3f9b3d1d157f02e49ea2879dcb9baeaa3c3df2dece1c0fc5c96ccb`，导出 62352 字节与读回程序区一致。64 KiB Flash SHA-256 `f5864538f845c31bfbaab2f2bddaf48e1ebea483b56b630fbca9bcd5c3cb86d6`，RAM 前 8 KiB SHA-256 `f8d7de204ed1719039266dd7989e636004301d1f8f7cd78450697f786f28626c`。
+
+- 八字出口二次 DAP。B·138 第 31 步 `ins_trigger_by_distance=true`，触发段距 42.144 cm，掩码 0，空隙计数 3，实际起转约 42.79 cm。第 32 步失线 32.20 cm 停车。六方案[兜底段距](src/route_table.c)改为 34 cm，独立保留 19 cm 灰度门禁、0.5 cm 兜底接近距和 7 cm 正常接近距，增加逐厘米掩码。[漏检回归](test/test_finals_routes.c)修改前失败、修改后通过。未烧录，实车效果待验证。
+  读取时 ELF SHA-256 `df9807007a4e1876136f3aa72721c639a73d69f6fa57f4d8c5013ac65d0fef2a`，导出 62272 字节与板上对应区间一致。64 KiB Flash SHA-256 `d0d139e41940c98d1f062ebf943e0edde35911fe8154da3b502d4c49b1aa78e5`，RAM 前 8 KiB SHA-256 `e5cbb5c7a3cccb031c0b09feb85af77e109b79e2018228fb51f6606434438380`。
+
+- B·138 八字回线。第 31 步走满 42 cm 触发 0.5 cm 兜底，停车时相对入弯 −59.72°，第 32 步失线 32.20 cm。末 64 帧无线，未覆盖出环触发点，漏检原因待复测。六方案恢复 `38b4e05` 的第 28～31 步速度 95/150/150/80 cm/s。修复 [制动跨过段末时丢失已确认接近距](src/route.c)，保留授权诊断。[回归](test/test_finals_routes.c) 使用实际路线表覆盖双环、回正、长直道交接与制动跨界。未烧录。
+  读取时 ELF SHA-256 `61411d0fefddecff2d87a887c468761652fff068f22b3c027cc7ee1331f2e709`，导出 62216 字节与板上对应区间一致。64 KiB Flash SHA-256 `0e6e8a2c9e69273eb5811bc47c7199d6fc8f811e874f7d4d1b60900436eb1451`，RAM 前 8 KiB SHA-256 `2c713a70afc2d3581314500f21e842c3d2f41548c511f3b520287eddfe9ce869`。
+
+- B·138 旁虚线末段第 27 步出弯后，第 28 步失线 302 ms / 30.19 cm 停车。IMU 相对入弯 −89.40°，估算出口横偏 +3.91 cm，末 64 帧无线。修复 [离口交接](src/route.c) 提前清空角点导致 FOLLOW 横偏修正失效，六方案第 27 步巡航与弯速调至 105 cm/s。保留失线停车保护。[镜像与出弯失线回归](test/test_finals_routes.c) 和默认构建通过，未烧录，待实车复测。
+  读取时 ELF SHA-256 `4d51c040111cf0b050a97f3d2748caafedcc04aa0e6808c971a1ba6ae0f95664`，导出的 62168 字节与读回程序区相符。64 KiB Flash SHA-256 `8e93675e5c0fb5d6a9e6e9dec0bbf5fff2568e1a18feb324fb952e75b6064579`，RAM 前 8 KiB SHA-256 `aae4852ebbaefdf79e097df4cfeaea99ba4fcf02bf21845d389cf16056b78783`。
+
+- DAP 只读，B·138 第 5 步目标 +120°，第 6 步停车时相对入弯航向 +120.41°，IMU 未降级，失线 400 ms / 32.08 cm，末 64 帧均无线。按确认点前方 17 cm 为角点估算出口横偏约 5.6 cm。六方案仅末处三角形枢轴确认后直行 5.5 → 0.5 cm，保留 ±120°、95 cm/s 与入口门禁。[路径表](src/route_table.c)与[回归](test/test_finals_routes.c)。未烧录，须实车验证捕线。
+  读取时 ELF SHA-256 `27593c94479ced71a64d8e85616d9a1e4f751da097542a6213a6e5aaa96e304a`，从 ELF 导出的 62168 字节与板上对应区间一致，旧独立 BIN 不匹配。64 KiB Flash SHA-256 `0c3843ffdd2a1b61da0f484653c427106468f835b5aff07411b20d15a26eaa73`，RAM 前 8 KiB SHA-256 `737015ae17a0867b063128ad6ab3931225291d0ee7b4d246d43ceae2f305777d`。
+
+- 六套决赛路线含九宫格统一使用转弯负压目标 1650 µs，转弯目标提高 5 cm/s，原等速入弯行同步提高巡航目标。入口制动与停车保护不变。[路径表测试](test/test_finals_routes.c)及[负压测试](test/test_lite_refactor.c)随 `sh test/run_host_tests.sh` 通过，默认 `pio run` 成功。未烧录、未实车验证。
+
 ## 2026-12-12
 
 ### 提升非九宫格转弯速率并将转弯负压设为 `1650 µs`（`0.65f`）

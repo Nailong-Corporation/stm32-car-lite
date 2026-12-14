@@ -50,14 +50,14 @@
  *     138 / 349 / 248   = 3×3 九宫格指定必经格走法
  * 映射到统一方案号 ROUTE_SCHEME_SELECT（与仿真器 route_parser.ts 1:1 对齐）：
  *   0 = 纯巡线模式占位表
- *   1 = 赛道A · 九宫格138（默认）   4 = 赛道B · 九宫格138
+ *   1 = 赛道A · 九宫格138           4 = 赛道B · 九宫格138（默认）
  *   2 = 赛道A · 九宫格349           5 = 赛道B · 九宫格349
  *   3 = 赛道A · 九宫格248           6 = 赛道B · 九宫格248
  */
 #define ROUTE_TRACK_A                 0
 #define ROUTE_TRACK_B                 1
 #ifndef ROUTE_TRACK_SIDE
-#define ROUTE_TRACK_SIDE              ROUTE_TRACK_A
+#define ROUTE_TRACK_SIDE              ROUTE_TRACK_B
 #endif
 #if ROUTE_TRACK_SIDE != ROUTE_TRACK_A && ROUTE_TRACK_SIDE != ROUTE_TRACK_B
 #error "ROUTE_TRACK_SIDE must be ROUTE_TRACK_A(0) or ROUTE_TRACK_B(1)"
@@ -1007,6 +1007,8 @@
 #ifndef ROUTE_GATE_LOOKAHEAD_CM
 #define ROUTE_GATE_LOOKAHEAD_CM           (GRAY_FORWARD_OFFSET_CM + GRAY_SENSOR_HALF_SPAN_CM)
 #endif
+/* 八字出口短横线约在 10 cm，缩短漏检兜底段距时仍保留原有识别窗口下界。 */
+#define INS_RETURN_MIN_GATE_CM 19.0f
 #define ROUTE_WAYPOINT_GATE_CM 12.0f /* 位姿横偏超过此值即改信灰度，且用于丢线窗口 arm */
 #define ROUTE_WAYPOINT_EXIT_CM 14.0f /* pose turn hand-off distance from the corner */
 #define ROUTE_WAYPOINT_EXIT_ANGLE_RAD 0.12f /* looser hand-off covers a faster pivot's residual */
