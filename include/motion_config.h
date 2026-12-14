@@ -1007,6 +1007,8 @@
 #ifndef ROUTE_GATE_LOOKAHEAD_CM
 #define ROUTE_GATE_LOOKAHEAD_CM           (GRAY_FORWARD_OFFSET_CM + GRAY_SENSOR_HALF_SPAN_CM)
 #endif
+/* 八字出口短横线约在 10 cm，缩短漏检兜底段距时仍保留原有识别窗口下界。 */
+#define INS_RETURN_MIN_GATE_CM 19.0f
 #define ROUTE_WAYPOINT_GATE_CM 12.0f /* 位姿横偏超过此值即改信灰度，且用于丢线窗口 arm */
 #define ROUTE_WAYPOINT_EXIT_CM 14.0f /* pose turn hand-off distance from the corner */
 #define ROUTE_WAYPOINT_EXIT_ANGLE_RAD 0.12f /* looser hand-off covers a faster pivot's residual */
