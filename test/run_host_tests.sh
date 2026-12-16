@@ -19,6 +19,7 @@ sh "$project_dir/test/run_imu_sample_stability_tests.sh"
 
 # 3. Generic navigation & motion tests (component-free)
 sh "$project_dir/test/run_finals_routes_tests.sh"
+sh "$project_dir/test/run_finals_lap_tests.sh" smoke
 sh "$project_dir/test/run_deepseek_issues_tests.sh"
 sh "$project_dir/test/run_fork_and_curve_tests.sh"
 sh "$project_dir/test/run_corner_arc_tests.sh"

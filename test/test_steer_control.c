@@ -227,13 +227,14 @@ static void test_2000dps_high_yaw_rate(void)
     CHECK(MPU6050_GYRO_CONFIG_2000DPS == 0x18U);
     CHECK(MPU6050_MAX_YAW_RATE_RAD_S >= 30.0f);
 
-    /* Verify ESC dynamic corner boost triggers even in pure line-follow mode */
+    /* Pure line following keeps at least its profile cruise throttle on sharp turns. */
     LineFollow f;
     line_follow_init(&f, make_cal(), NULL, 0, NULL, NULL);
     f.state = LINE_TRACKING;
     f.observation = gray_classify(0x80U, false, 0.0f); /* position = +7 */
     f.yaw_rate_rad_s = 14.0f; /* ~802 deg/s sharp turn */
-    CHECK(fabsf(line_follow_recommended_esc_throttle(&f) - ESC_CORNER_THROTTLE) < 0.001f);
+    CHECK(fabsf(line_follow_recommended_esc_throttle(&f) -
+                fmaxf(PROFILE_ESC_CRUISE_THROTTLE, ESC_CORNER_THROTTLE)) < 0.001f);
 }
 
 int main(void)

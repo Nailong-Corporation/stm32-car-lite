@@ -42,17 +42,18 @@
 #endif
 
 /* ==================== 2026 决赛正式赛道与九宫格编译期选择 ====================
- * 通过二轴开关选择正式赛道与 45° 九宫格走法（也支持直接 -DROUTE_SCHEME_SELECT=0..6 覆盖）：
+ * 通过二轴开关选择正式赛道与 45° 九宫格走法（也支持直接 -DROUTE_SCHEME_SELECT=0..8 覆盖）：
  *   ROUTE_TRACK_SIDE:
  *     ROUTE_TRACK_A (0) = 赛道A（原图/上赛道，起点朝北 -π/2）
  *     ROUTE_TRACK_B (1) = 赛道B（上下对称/下赛道，起点朝南 +π/2，全路线左右与转角镜像）
  *   ROUTE_GRID_MODE:
- *     138 / 349 / 248   = 3×3 九宫格指定必经格走法
- * 映射到统一方案号 ROUTE_SCHEME_SELECT（与仿真器 route_parser.ts 1:1 对齐）：
+ *     138 / 349 / 248 / 468 = 3×3 九宫格指定必经格走法
+ * 映射到统一方案号 ROUTE_SCHEME_SELECT：
  *   0 = 纯巡线模式占位表
  *   1 = 赛道A · 九宫格138（默认）   4 = 赛道B · 九宫格138
  *   2 = 赛道A · 九宫格349           5 = 赛道B · 九宫格349
  *   3 = 赛道A · 九宫格248           6 = 赛道B · 九宫格248
+ *   7 = 赛道A · 九宫格468           8 = 赛道B · 九宫格468
  */
 #define ROUTE_TRACK_A                 0
 #define ROUTE_TRACK_B                 1
@@ -66,8 +67,8 @@
 #ifndef ROUTE_GRID_MODE
 #define ROUTE_GRID_MODE               138
 #endif
-#if ROUTE_GRID_MODE != 138 && ROUTE_GRID_MODE != 349 && ROUTE_GRID_MODE != 248
-#error "ROUTE_GRID_MODE must be 138, 349, or 248"
+#if ROUTE_GRID_MODE != 138 && ROUTE_GRID_MODE != 349 && ROUTE_GRID_MODE != 248 && ROUTE_GRID_MODE != 468
+#error "ROUTE_GRID_MODE must be 138, 349, 248, or 468"
 #endif
 
 #ifndef ROUTE_SCHEME_SELECT
@@ -76,22 +77,30 @@
 #define ROUTE_SCHEME_SELECT           1
 #elif ROUTE_GRID_MODE == 349
 #define ROUTE_SCHEME_SELECT           2
-#else
+#elif ROUTE_GRID_MODE == 248
 #define ROUTE_SCHEME_SELECT           3
+#else
+#define ROUTE_SCHEME_SELECT           7
 #endif
 #else /* ROUTE_TRACK_B */
 #if ROUTE_GRID_MODE == 138
 #define ROUTE_SCHEME_SELECT           4
 #elif ROUTE_GRID_MODE == 349
 #define ROUTE_SCHEME_SELECT           5
-#else
+#elif ROUTE_GRID_MODE == 248
 #define ROUTE_SCHEME_SELECT           6
+#else
+#define ROUTE_SCHEME_SELECT           8
 #endif
 #endif
 #endif
-#if ROUTE_SCHEME_SELECT < 0 || ROUTE_SCHEME_SELECT > 6
-#error "ROUTE_SCHEME_SELECT must be in 0..6"
+#if ROUTE_SCHEME_SELECT < 0 || ROUTE_SCHEME_SELECT > 8
+#error "ROUTE_SCHEME_SELECT must be in 0..8"
 #endif
+
+/* 直选方案号时，起点位姿与闭合动作也必须使用该方案的赛道。 */
+#define ROUTE_SCHEME_IS_B \
+    ((ROUTE_SCHEME_SELECT >= 4 && ROUTE_SCHEME_SELECT <= 6) || ROUTE_SCHEME_SELECT == 8)
 
 /* MPU6050 航向选择：0 编码器轮差估角；1 优先 IMU，失败锁定降级编码器。
  * 当前 1；初始化失败不阻塞 START，运行丢样从当前航向继续累计轮差。
@@ -203,7 +212,7 @@
 
 /* 多圈闭合动作（仅 ROUTE_REPEAT_COUNT != 1 时使用）：赛道A 左转 / 赛道B 右转。 */
 #ifndef ROUTE_REPEAT_ACTION
-#if ROUTE_SCHEME_SELECT >= 4 && ROUTE_SCHEME_SELECT <= 6
+#if ROUTE_SCHEME_IS_B
 #define ROUTE_REPEAT_ACTION         RIGHT
 #else
 #define ROUTE_REPEAT_ACTION         LEFT
@@ -223,7 +232,7 @@
  * 待机/停车/IMU 校准恒为 0；START 后先按 ESC_PRECHARGE_THROTTLE 预建立负压再放车轮起步；
  * 行驶中随直道 / 弯前重刹 / 圆弧过弯动态调节负压，兼顾抓地力与电池压降。 */
 #ifndef ESC_ENABLED
-#define ESC_ENABLED                   1
+#define ESC_ENABLED                   0
 #endif
 #if ESC_ENABLED != 0 && ESC_ENABLED != 1
 #error "ESC_ENABLED must be 0 or 1"
@@ -232,22 +241,25 @@
 #define ESC_MAX_THROTTLE              0.80f /* 全局负压硬上限 80% -> 1800 us，任意工况不得超过 */
 #endif
 #ifndef ESC_PRECHARGE_THROTTLE
-#define ESC_PRECHARGE_THROTTLE        0.60f /* 60% 油门 -> 1600 us */
+#define ESC_PRECHARGE_THROTTLE        0.20f /* 1200 us，预增压期间约 2 s 达到目标 */
 #endif
 #ifndef ESC_PRECHARGE_TIME_S
 #define ESC_PRECHARGE_TIME_S          3.0f
 #endif
 #ifndef ESC_CRUISE_THROTTLE
-#define ESC_CRUISE_THROTTLE           0.60f /* 60% 油门 -> 1600 us 稳态直道负压 */
+#define ESC_CRUISE_THROTTLE           0.30f /* 1300 us，比赛路径直道 */
 #endif
 #ifndef ESC_BRAKE_THROTTLE
-#define ESC_BRAKE_THROTTLE            0.60f /* 60% 油门 -> 1600 us（弯前临近角点由 max(BRAKE, CORNER) 提前升至 1650 us） */
+#define ESC_BRAKE_THROTTLE            0.30f /* 1300 us，入口制动 */
 #endif
 #ifndef ESC_CORNER_THROTTLE
-#define ESC_CORNER_THROTTLE           0.65f /* 65% 油门 -> 1650 us 转弯负压（提高过弯抓地力并兼顾转向灵活度） */
+#define ESC_CORNER_THROTTLE           0.40f /* 1400 us，转弯和临近角点 */
+#endif
+#ifndef ESC_PRECHARGE_SLEW_PER_S
+#define ESC_PRECHARGE_SLEW_PER_S      0.10f
 #endif
 #ifndef ESC_SLEW_PER_S
-#define ESC_SLEW_PER_S                3.5f
+#define ESC_SLEW_PER_S                0.60f /* 行驶油门变化率，STOP 仍直接归零 */
 #endif
 /* 末段长直线全速冲刺（ROUTE_STOP_SPRINT）关闭负压开关：
  * 出弯回正稳定且越过最小直道里程后将风扇油门平滑归零，降低裙边滚阻与电池压降。 */
@@ -715,6 +727,17 @@
 #define HEADING_HOLD_LOOKBACK_MS     20U     /* 锁定进入干扰前 20 ms 的历史航向角，避开边沿畸变 */
 #define HEADING_HOLD_KP_RAD_S_PER_RAD 4.5f   /* 航向保持外环比例：航向误差 -> 期望角速度 (rad/s) */
 #define HEADING_HOLD_MAX_YAW_RATE_RAD_S 6.0f
+/* 旁侧虚线并线时允许短暂保速。超窗后仍按普通失线时距保护。 */
+#define DASH_BRIDGE_MS                 60U
+#define DASH_BRIDGE_CM                 8.0f
+#define APPROACH_HEADING_MEMORY_CM     8.0f /* 直线末端航向仅供近距离转角参考。 */
+#define DASH_TRACK_RAD_PER_UNIT        0.10f /* 实线质心修正，受出口轴限幅 */
+#define DASH_EXIT_WINDOW_CM            20.0f /* 只在出弯初段允许偏心重捕 */
+#define DASH_EXIT_MATCH_CM             3.1f  /* 投影与观测横偏的最大残差 */
+#define DASH_TIP_WINDOW_CM             28.0f /* 外侧末路只提供转向提示，不刷新失线计时 */
+#define DASH_EXIT_MAX_RAD              0.42f /* 以出口轴为基准，最多偏约 24° */
+#define DASH_GAP_RAD_PER_UNIT          0.08f /* 按最后可靠偏移回线，受 DASH_EXIT_MAX_RAD 限幅 */
+#define DASH_EXIT_POSITION_LIMIT       4.2f  /* 出弯初期允许向虚线侧偏约 3.6 cm */
 #define HEADING_KP_CM_S_PER_RAD       12.0f  /* 兼容动作/直行保持增益 (cm/s)/rad。 */
 #define INTERFERENCE_TIMEOUT_MS     400U   /* 两模式共用：最后稳定观测起的异常总时限，单位 ms。 */
 #ifndef INTERFERENCE_MAX_DISTANCE_CM
@@ -777,7 +800,7 @@
 #define CORNER_ARC_RADIUS_CM        11.5f
 #endif
 #ifndef CORNER_ARC_GRID_RADIUS_CM
-#define CORNER_ARC_GRID_RADIUS_CM   9.5f
+#define CORNER_ARC_GRID_RADIUS_CM   10.0f
 #endif
 #ifndef CORNER_ARC_SPEED_CM_S
 #define CORNER_ARC_SPEED_CM_S       80.0f
@@ -803,6 +826,12 @@
 #ifndef CORNER_ARC_ENTRY_LEAD_S
 #define CORNER_ARC_ENTRY_LEAD_S     0.045f /* 500 Hz + 轻量化低滞后，前瞻时间减半 */
 #endif
+#define ARC_CLEAR_HALF_LIMIT_RATIO  0.35f /* 圆弧离口窄线纠偏时内轮保留至少 30% 外轮目标。 */
+/* 九宫格入口仅用同向实测角速度预测差速收尾，完成判据仍看实测转角。 */
+#define GRID_AXIS_TOL_RAD           0.25f /* 格内确认航向偏离设计来向过大时按实测重锚。 */
+#define GRID_ENTRY_YAW_LEAD_S       0.050f
+#define GRID_ENTRY_MAX_YAW_LEAD_RATIO 0.85f /* 至少保留 15% 实测余角用于收尾差速。 */
+#define GRID_ENTRY_SPLIT_LAG_CM     2.5f /* 45° 两臂分开至外区时，探头已越过尖端。 */
 #ifndef CORNER_ARC_CONFIRM_LAG_CM
 #define CORNER_ARC_CONFIRM_LAG_CM   1.0f /* 500 Hz 下 2~3 帧确认滞后更短 */
 #endif
@@ -990,14 +1019,14 @@
 #define ROUTE_START_X_CM 51.8128f
 #endif
 #ifndef ROUTE_START_Y_CM
-#if ROUTE_SCHEME_SELECT >= 4 && ROUTE_SCHEME_SELECT <= 6
+#if ROUTE_SCHEME_IS_B
 #define ROUTE_START_Y_CM 121.7934f
 #else
 #define ROUTE_START_Y_CM 158.2066f
 #endif
 #endif
 #ifndef ROUTE_START_HEADING_RAD
-#if ROUTE_SCHEME_SELECT >= 4 && ROUTE_SCHEME_SELECT <= 6
+#if ROUTE_SCHEME_IS_B
 #define ROUTE_START_HEADING_RAD 1.57079633f
 #else
 #define ROUTE_START_HEADING_RAD -1.57079633f
@@ -1007,8 +1036,50 @@
 #ifndef ROUTE_GATE_LOOKAHEAD_CM
 #define ROUTE_GATE_LOOKAHEAD_CM           (GRAY_FORWARD_OFFSET_CM + GRAY_SENSOR_HALF_SPAN_CM)
 #endif
-/* 八字出口短横线约在 10 cm，缩短漏检兜底段距时仍保留原有识别窗口下界。 */
-#define INS_RETURN_MIN_GATE_CM 19.0f
+/* 首个 45° 枢轴，第二个倒角仍按表内 100 cm/s。 */
+#define START_CHAMFER_SPEED_CM_S (ESC_ENABLED ? 75 : 65)
+/* 三角形直道预接管。仅用于比赛路径的两段小半径惯导弧。 */
+#define TRIANGLE_X_FROM_GAP_CM 144.4f
+#define GAP_CROSS_SPEED_CM_S (ESC_ENABLED ? 240 : 200)
+#define TRIANGLE_SPEED_CM_S (ESC_ENABLED ? 83 : 70)
+#define TRIANGLE_DIFF_SLEW_CM_S2 (ESC_ENABLED ? 250.0f : 190.0f)
+#define TRIANGLE_LINK_CM (ESC_ENABLED ? 21.5f : 24.0f)
+
+/* 直线与圆弧独立限速。短段的峰值取决于实测轮速、弯前包络和牵引力。 */
+#define CHAMFER_EXIT_APPROACH_CM    (ESC_ENABLED ? 3.5f : 2.5f)
+#define EIGHT_ENTRY_APPROACH_CM     (ESC_ENABLED ? 12.0f : 11.0f)
+#define GRID_ENTRY_SPEED_CM_S       (ESC_ENABLED ? 100 : 94)
+#define GRID_SPEED_CM_S             (ESC_ENABLED ? 92 : 67)
+#define JOG_ENTRY_SPEED_CM_S        (ESC_ENABLED ? 90 : 80)
+/* [24] → [25] 两角间距 80 cm，上一弯原点已扣半轮距。按 R14 切点触发，
+ * 无横臂时留 1.6 cm 里程余量，开扇另提前 2 cm。与灰度前置距、枢轴接近距独立。 */
+#define DASH_INS_TRIGGER_CM         (80.0f - WHEEL_TRACK_CM * 0.5f - 14.0f + 1.6f - (ESC_ENABLED ? 2.0f : 0.0f))
+/* 末段探头到角的标称段距为 140 - 6 - 17 = 117 cm。灰度先确认，里程兜底。 */
+#define DASH_INS_MIDDLE_CM          66.0f
+#define DASH_INS_LAST_MIN_CM        117.0f
+#define DASH_INS_LAST_CM            126.0f
+#define DASH_INS_WINDOW_CM          2.0f
+#define DASH_FIRST_SPEED_CM_S       (ESC_ENABLED ? 105 : 73)
+#define DASH_CORNER_SPEED_CM_S      (ESC_ENABLED ? 110 : 80)
+#define DASH_EXIT_SPEED_CM_S        (ESC_ENABLED ? 105 : 80)
+#define EIGHT_SPEED_CM_S            (ESC_ENABLED ? 150 : 106)
+#define EIGHT_ENTRY_SPEED_CM_S      (ESC_ENABLED ? 95 : 75)
+#define EIGHT_UPPER_RADIUS_CM       (ESC_ENABLED ? 29.0f : 26.0f)
+#define EIGHT_CROSS_CM              (ESC_ENABLED ? 32.0f : 37.0f)
+#define EIGHT_LOWER_RADIUS_CM       (ESC_ENABLED ? 29.0f : 30.0f)
+#define EIGHT_RETURN_RADIUS_CM      30.0f
+#define EIGHT_RETURN_CM             36.0f
+#define EIGHT_RETURN_PROJECTION_CM  (ESC_ENABLED ? 150.75f : 152.5f)
+#define EIGHT_RETURN_LEAD_GAIN      (ESC_ENABLED ? 0.8f : 1.25f)
+#define EIGHT_ALIGN_CM              12.0f
+#define EIGHT_ACCEL_CM_S2           (ESC_ENABLED ? 660.0f : 340.0f)
+#define EIGHT_DIFF_SLEW_CM_S2       480.0f
+#define EIGHT_YAW_SCALE             0.92f
+/* 弧间制动滑过切点时禁止迟起弧。 */
+#define INS_NODE_OVERRUN_CM 10.0f
+/* 八字出口纯惯导投影触发的最短段距。 */
+#define EIGHT_RETURN_MIN_CM 9.0f
+#define INS_RETURN_MIN_GATE_CM 19.0f /* 旧表 CUSTOM_TURN 直冲 */
 #define ROUTE_WAYPOINT_GATE_CM 12.0f /* 位姿横偏超过此值即改信灰度，且用于丢线窗口 arm */
 #define ROUTE_WAYPOINT_EXIT_CM 14.0f /* pose turn hand-off distance from the corner */
 #define ROUTE_WAYPOINT_EXIT_ANGLE_RAD 0.12f /* looser hand-off covers a faster pivot's residual */

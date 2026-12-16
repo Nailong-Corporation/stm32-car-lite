@@ -38,19 +38,28 @@ p follow.route.entry_cm
 p follow.route.turn_approach_cm
 p follow.route.turn_approach_origin_cm
 p follow.route.turn_approaching
-p follow.route.pose_trigger_late_cm
+p follow.route.arc_confirm_cm
 p follow.route.corner_arc_complete
 p follow.route.turn_capturing
 p follow.route.line_exit_confirmed
-p follow.route.turn_rewind_active
-p follow.route.turn_rewind_pending
+p follow.route.arc_confirm_raw_heading_rad
+p follow.route.arc_base_heading_rad
+p follow.route.line_exit_heading_rad
 p follow.route.arc_progress_rad
 p follow.route.arc_roll_cm
-p follow.route.waypoint_x_cm[0]
-p follow.route.waypoint_y_cm[0]
+p follow.route.pose_axle_x_cm
+p follow.route.pose_axle_y_cm
 p follow.route.origin_cm
-p follow.route.pose_gap_bar_cm
-p follow.route.pose_cross_cm
+p follow.route.arc_along_cm
+p follow.route.arc_across_cm
+p follow.route.survey_state
+p follow.route.survey_h
+p follow.route.return_pos
+p follow.route.ins_trigger_progress_cm
+p follow.route.ins_trigger_by_distance
+p follow.route.ins_trigger_mask
+p follow.reliable_position
+p follow.hold_heading_rad
 p follow.odometry.heading_rad
 p follow.odometry.distance_cm
 p follow.imu_heading_offset_rad
@@ -64,6 +73,22 @@ p follow.route.steps[3]
 printf "=== turn exit diagnostics ===\n"
 p follow.turn_exit[0]
 p follow.turn_exit[1]
+set $grid_step = 6
+while $grid_step <= 23 && $grid_step < sizeof(follow.turn_exit) / sizeof(follow.turn_exit[0])
+    printf "=== grid step %d ===\n", $grid_step
+    p follow.turn_exit[$grid_step]
+    set $grid_step = $grid_step + 1
+end
+set $exit_step = 24
+while $exit_step <= 31 && $exit_step < follow.route.count && $exit_step < sizeof(follow.turn_exit) / sizeof(follow.turn_exit[0])
+    printf "=== stairs / figure eight, step %d ===\n", $exit_step
+    p follow.route.steps[$exit_step]
+    p follow.turn_exit[$exit_step]
+    set $exit_step = $exit_step + 1
+end
+
+printf "=== per-cm unmodified masks on the three stair legs ===\n"
+p/x follow.route.dash_mask_by_cm
 
 printf "=== turn trace (last samples) ===\n"
 p follow.turn_trace

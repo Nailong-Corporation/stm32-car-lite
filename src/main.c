@@ -295,7 +295,7 @@ int main(void)
             }
             if (esc_precharge_armed) {
                 float pre_t = esc_ramp_update(&esc_ramp, true, ESC_CRUISE_THROTTLE,
-                    ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, ESC_SLEW_PER_S, dt_s);
+                    ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, ESC_PRECHARGE_SLEW_PER_S, dt_s);
                 esc_set_throttle(pre_t);
                 if (esc_ramp.precharge_done) {
                     esc_precharge_armed = false;

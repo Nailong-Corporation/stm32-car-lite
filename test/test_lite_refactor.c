@@ -29,37 +29,40 @@ static void test_esc_ramp_and_interlock(void)
     assert(nearf(ESC_PRECHARGE_TIME_S, 3.0f, 1e-4f));
 
     /* 待机与非法输入恒为 0 */
-    assert(esc_ramp_update(&ramp, false, 0.8f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, 3.5f, 0.002f) == 0.0f);
+    assert(esc_ramp_update(&ramp, false, 0.8f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, ESC_SLEW_PER_S, 0.002f) == 0.0f);
     assert(!ramp.active && !ramp.precharge_done);
 
     /* START 预增压：3.0 s 内按 ESC_PRECHARGE_THROTTLE 爬升，未满时间 precharge_done=false */
     float out = 0.0f;
     for (int i = 0; i < 1499; ++i) { /* 2998 ms */
-        out = esc_ramp_update(&ramp, true, 0.90f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, 3.5f, 0.002f);
+        out = esc_ramp_update(&ramp, true, 0.90f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, ESC_PRECHARGE_SLEW_PER_S, 0.002f);
+        if (i == 499) assert(nearf(out, 0.10f, 0.001f));
+        if (i == 999) assert(nearf(out, 0.20f, 0.001f));
+        assert(out <= 0.20f);
     }
     assert(ramp.active && !ramp.precharge_done);
     assert(nearf(out, ESC_PRECHARGE_THROTTLE, 0.01f));
 
     /* 再跑 4 ms（累计 3.002 s）-> 完成预增压并向目标爬升（目标 0.90 须受 ESC_MAX_THROTTLE=0.80 硬上限截断） */
     for (int i = 0; i < 2; ++i) {
-        out = esc_ramp_update(&ramp, true, 0.90f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, 3.5f, 0.002f);
+        out = esc_ramp_update(&ramp, true, 0.90f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, ESC_SLEW_PER_S, 0.002f);
     }
     assert(ramp.precharge_done);
     assert(out > ESC_PRECHARGE_THROTTLE && out <= ESC_MAX_THROTTLE);
 
     /* 继续推进至稳态 -> 必须严格钳死在 ESC_MAX_THROTTLE (0.80f)，不得到达 0.90；再验证直道回落到 0.40 */
-    for (int i = 0; i < 100; ++i) {
-        out = esc_ramp_update(&ramp, true, 0.90f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, 3.5f, 0.002f);
+    for (int i = 0; i < 520; ++i) {
+        out = esc_ramp_update(&ramp, true, 0.90f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, ESC_SLEW_PER_S, 0.002f);
     }
     assert(nearf(out, ESC_MAX_THROTTLE, 0.005f));
     assert(out <= 0.8001f);
-    for (int i = 0; i < 200; ++i) {
-        out = esc_ramp_update(&ramp, true, 0.40f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, 3.5f, 0.002f);
+    for (int i = 0; i < 350; ++i) {
+        out = esc_ramp_update(&ramp, true, 0.40f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, ESC_SLEW_PER_S, 0.002f);
     }
     assert(nearf(out, 0.40f, 0.005f));
 
     /* 急停/失能立即归零（无慢降延迟） */
-    out = esc_ramp_update(&ramp, false, 0.85f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, 3.5f, 0.002f);
+    out = esc_ramp_update(&ramp, false, 0.85f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, ESC_SLEW_PER_S, 0.002f);
     assert(out == 0.0f && !ramp.active && !ramp.precharge_done);
 
     /* BLHeli_S 单向 (1000~2000 us) 默认映射与可选双向 (1500~2000 us) 兼容映射及越界/NaN 保护 */
@@ -79,11 +82,11 @@ static void test_esc_ramp_and_interlock(void)
     assert(esc_throttle_to_pulse_us(0.5f, 1500U, 1500U) == 1500U);
     assert(nearf(ESC_MAX_THROTTLE, 0.80f, 1e-4f));
     assert(nearf(ESC_BRAKE_THROTTLE, ESC_CRUISE_THROTTLE, 1e-4f));
-    assert(nearf(ESC_CORNER_THROTTLE, 0.65f, 1e-4f));
-    assert(esc_throttle_to_pulse_us(ESC_PRECHARGE_THROTTLE, 1000U, 2000U) == 1600U);
-    assert(esc_throttle_to_pulse_us(ESC_CRUISE_THROTTLE, 1000U, 2000U) == 1600U);
-    assert(esc_throttle_to_pulse_us(ESC_BRAKE_THROTTLE, 1000U, 2000U) == 1600U);
-    assert(esc_throttle_to_pulse_us(ESC_CORNER_THROTTLE, 1000U, 2000U) == 1650U);
+    assert(nearf(ESC_CORNER_THROTTLE, 0.40f, 1e-4f));
+    assert(esc_throttle_to_pulse_us(ESC_PRECHARGE_THROTTLE, 1000U, 2000U) == 1200U);
+    assert(esc_throttle_to_pulse_us(ESC_CRUISE_THROTTLE, 1000U, 2000U) == 1300U);
+    assert(esc_throttle_to_pulse_us(ESC_BRAKE_THROTTLE, 1000U, 2000U) == 1300U);
+    assert(esc_throttle_to_pulse_us(ESC_CORNER_THROTTLE, 1000U, 2000U) == 1400U);
     printf("  [PASS] ESC precharge, dynamic throttle ramp, BLHeli_S pulse mapping, and emergency cutoff\n");
 }
 
@@ -248,7 +251,7 @@ static void test_stop_sprint_esc_cutoff_and_no_brake_arc(void)
         assert(p.state == ROUTE_BRAKING);
     }
 
-    /* 2. 验证 near_node 提前增压（cruise==turn 无减速包络时，距节点 <= ESC_NEAR_NODE_LOOKAHEAD_CM 提前拉升至 0.85）
+    /* 2. 验证 near_node 提前增压（cruise==turn 无减速包络时，距节点 <= ESC_NEAR_NODE_LOOKAHEAD_CM 提前拉升至弯道目标）
      * 以及末段冲刺回正后关闭负压的全生命周期。 */
     GraySensor gs;
     gray_sensor_init(&gs);
@@ -256,8 +259,8 @@ static void test_stop_sprint_esc_cutoff_and_no_brake_arc(void)
     float cm_per_cnt = 3.14159265f * LEFT_WHEEL_DIAMETER_CM / LEFT_COUNTS_PER_WHEEL_REV;
     float l_cm = 0.0f, r_cm = 0.0f;
     uint8_t raw_center = GRAY_INVERT_ENABLED ? (uint8_t)~0x18U : 0x18U;
-    /* 启动进入 step 0（长度 60 cm）：起步距节点 60 > 48 cm -> ESC_CRUISE_THROTTLE(0.60)，
-     * 推进到 d >= 15 cm（距节点 <= 45 <= 48 cm）-> 自动拉升至 ESC_CORNER_THROTTLE(0.85) */
+    /* 启动进入 step 0（长度 60 cm）：起步距节点 60 > 48 cm -> ESC_CRUISE_THROTTLE(0.30)，
+     * 推进到 d >= 15 cm（距节点 <= 45 <= 48 cm）-> 自动拉升至 ESC_CORNER_THROTTLE(0.40) */
     for (int i = 0; i < 12; ++i) {
         uint32_t now = (uint32_t)(i * 2);
         GrayObservation obs = gray_sensor_update(&gs, raw_center, false, 0.0f);
@@ -267,7 +270,7 @@ static void test_stop_sprint_esc_cutoff_and_no_brake_arc(void)
     }
     assert(f.state == LINE_TRACKING && f.route.index == 0U);
     assert(nearf(line_follow_recommended_esc_throttle(&f), ESC_CRUISE_THROTTLE, 1e-4f));
-    /* 推进里程至 15 cm（剩余 45 cm <= ESC_NEAR_NODE_LOOKAHEAD_CM=48）-> 提前升至 ESC_CORNER_THROTTLE (0.65 / 1650 us) */
+    /* 推进里程至 15 cm（剩余 45 cm <= ESC_NEAR_NODE_LOOKAHEAD_CM=48）-> 提前升至 ESC_CORNER_THROTTLE (0.40 / 1400 us) */
     f.odometry.distance_cm = 15.0f;
     assert(nearf(line_follow_recommended_esc_throttle(&f), ESC_CORNER_THROTTLE, 1e-4f));
     assert(line_follow_recommended_esc_throttle(&f) > ESC_CRUISE_THROTTLE);
@@ -318,7 +321,7 @@ static void test_stop_sprint_esc_cutoff_and_no_brake_arc(void)
     f.post_turn_aligning = true;
     f.stop_sprint_esc_off = false;
     assert(route_is_stop_sprint(&f.route));
-    assert(line_follow_recommended_esc_throttle(&f) > 0.5f);
+    assert(nearf(line_follow_recommended_esc_throttle(&f), ESC_CRUISE_THROTTLE, 1e-4f));
 
     /* 出弯回正完成，但距离尚不足 10 cm -> 仍保负压；达到 >=10 cm 且角速度平稳 -> 锁存关闭归零 */
     f.post_turn_aligning = false;
@@ -351,7 +354,7 @@ static void test_stop_sprint_esc_cutoff_and_no_brake_arc(void)
     f.route.repeat_count = 2U;
     f.route.completed_laps = 0U;
     assert(!route_is_stop_sprint(&f.route));
-    assert(line_follow_recommended_esc_throttle(&f) > 0.5f);
+    assert(nearf(line_follow_recommended_esc_throttle(&f), ESC_CORNER_THROTTLE, 1e-4f));
 
     /* 停机清零锁存位 */
     line_follow_stop(&f, LINE_STOP_ROUTE_COMPLETE);
@@ -522,10 +525,10 @@ static void test_45deg_pivot_tight_settle_band(void)
                                           24U, 0.002f, false, HEADING_SAMPLE_OK, 0.685f);
         assert(f.route.state == ROUTE_EXECUTING);
         assert(f.right_target_cm_s > 5.0f && f.right_target_cm_s < speeds[si]);
-        /* 过弯推荐负压为 ESC_CORNER_THROTTLE (0.65 / 1650 us) */
+        /* 过弯推荐负压为 ESC_CORNER_THROTTLE (0.40 / 1400 us) */
         assert(nearf(line_follow_recommended_esc_throttle(&f), ESC_CORNER_THROTTLE, 1e-4f));
     }
-    printf("  [PASS] 45-deg compact pivot tight settle band & 1650us corner ESC\n");
+    printf("  [PASS] 45-deg compact pivot tight settle band & 1400us corner ESC\n");
 }
 
 static float dist_pt_seg_2d(float px, float py, float ax, float ay, float bx, float by)

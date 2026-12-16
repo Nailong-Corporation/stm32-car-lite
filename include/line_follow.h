@@ -82,10 +82,14 @@ typedef struct {
     uint32_t capture_ms;
     float capture_turn_rad, capture_left_target_cm_s, capture_right_target_cm_s;
     uint16_t capture_mask;
+    bool inertial_entry;      /* 此次由局部惯导触发。 */
+    float confirm_progress_cm; /* 圆弧确认时相对本段原点的里程。 */
     uint32_t clearing_ms, handoff_ms;
     float clearing_turn_rad, minimum_turn_rad, handoff_turn_rad;
     uint16_t clearing_mask, handoff_mask;
 } TurnExitDiagnostics;
+/* 按路径行保留发车到八字出口的独立记录，包含阶梯的四个角。 */
+#define TURN_EXIT_COUNT 32U
 /* 最近的转弯采样，停车后保留；20 ms 间隔，循环覆盖（轻量化精简至 32 帧省 RAM）。 */
 #define TURN_TRACE_CAPACITY 32U
 typedef struct {
@@ -122,6 +126,28 @@ typedef struct {
     LineState state;
     LineStopReason stop_reason;
     LineStartResult start_result;
+    bool have_reliable, abnormal;
+    /* 方框内发车直行捕线阶段：收到 START 后立即保持初始姿态直行，
+     * 忽略无线/全白方框边缘，直到捕到稳定窄线才归零距离/路径原点并开始巡线。 */
+    bool start_line_seeking;
+    bool exit_accelerating; /* 低速离口完成后快速加速，达到规划目标后清除。 */
+    bool post_turn_aligning; /* 出弯未完成灰度居中+实际航向对准：期间缓慢提速，达标后切快速提速。 */
+    uint8_t post_turn_align_samples;
+    uint8_t valid_count;
+    uint8_t single_line_count;
+#if PRESET_ROUTE_ENABLED && GRAY_CHANNEL_COUNT == 16U
+    uint16_t split_gap; /* 仅供普通巡线，保留路口与发车使用的原始观测。 */
+    uint8_t split_count, split_weak;
+#endif
+    bool gray_bus_healthy;
+    uint8_t gray_fault_streak;
+    bool imu_yaw_rate_sample_valid;
+    float reliable_position, base, correction, left_target_cm_s, right_target_cm_s;
+    float hold_heading_rad, abnormal_origin_cm;
+    float held_pwm_correction; /* Open-loop interference hold, not measured heading. */
+    float yaw_rate_rad_s; /* 当前有效偏航角速度（IMU 优先直接角速度，否则编码器微分），右转正。 */
+    float outer_omega_ref_rad_s; /* 外环/航向保持输出给角速度内环的参考角速度 (rad/s)。 */
+    float imu_yaw_rate_sample_rad_s;
     Odometry odometry;
     RoutePlanner route;
     SpeedControl speed;
@@ -141,30 +167,14 @@ typedef struct {
     Pid pivot_pid; /* 紧凑切点枢轴角度 PID 状态（含近目标抗饱和积分与零滞后角速度阻尼）。 */
     SteerInnerLoop inner_yaw; /* 内环陀螺仪角速度环（LADRC 默认 / 高速 PID 备选）。 */
     MotorCommand command; /* Final PWM output in either mode. */
-    bool have_reliable, abnormal;
-    /* 方框内发车直行捕线阶段：收到 START 后立即保持初始姿态直行，
-     * 忽略无线/全白方框边缘，直到捕到稳定窄线才归零距离/路径原点并开始巡线。 */
-    bool start_line_seeking;
     uint32_t start_seek_ms;
     float start_seek_distance_cm;
-    uint8_t valid_count;
-    uint8_t single_line_count;
-    float reliable_position, base, correction, left_target_cm_s, right_target_cm_s;
-    float hold_heading_rad, abnormal_origin_cm;
-    float held_pwm_correction; /* Open-loop interference hold, not measured heading. */
-    float yaw_rate_rad_s; /* 当前有效偏航角速度（IMU 优先直接角速度，否则编码器微分），右转正。 */
-    float outer_omega_ref_rad_s; /* 外环/航向保持输出给角速度内环的参考角速度 (rad/s)。 */
-    bool imu_yaw_rate_sample_valid;
-    float imu_yaw_rate_sample_rad_s;
     HeadingHistorySample heading_history[HEADING_HISTORY_CAPACITY];
     uint8_t heading_history_next, heading_history_count;
     uint32_t heading_history_last_ms;
     float turn_yaw_rate_rad_s; /* 航向增量低通值，仅用于转弯对齐门禁判断。 */
     bool exit_heading_pending; /* 捕线后未对齐：相邻非目标过口暂用几何出口轴。 */
     float exit_heading_rad, exit_heading_origin_cm;
-    bool exit_accelerating; /* 低速离口完成后快速加速，达到规划目标后清除。 */
-    bool post_turn_aligning; /* 出弯未完成灰度居中+实际航向对准：期间缓慢提速，达标后切快速提速。 */
-    uint8_t post_turn_align_samples;
     float post_turn_heading_rad; /* 本次转弯期望出弯航向（供非位姿或编码器降级对准判据使用）。 */
     bool stop_sprint_esc_off; /* 末段全速冲刺确认出弯回正后锁存关闭负压风扇。 */
     float startup_elapsed_s; /* 每次明确 START 重新计时。 */
@@ -174,11 +184,6 @@ typedef struct {
     GrayObservation observation;
     EncoderCounts sample_counts;
     RouteState route_state_before_update;
-#if BLACKBOX_LOG_ENABLED
-    LineStopSnapshot stop_snapshot;
-    TurnExitDiagnostics turn_exit[2]; /* 前两个弯的离口角度记录，START清零。 */
-    TurnTrace turn_trace; /* 接受人工 START 清零；停止后读取 follow.turn_trace。 */
-#endif
     HeadingSource heading_source;
     HeadingFallbackReason heading_fallback_reason;
     uint32_t heading_fallback_ms; /* Sticky until line_follow_init / MCU reset. */
@@ -191,8 +196,6 @@ typedef struct {
     bool imu_heading_last_valid;
     float imu_heading_last_rad;
     /* 灰度总线运行期健康状态（Issue #13）：默认 true，故障时屏蔽旧掩码并有界停车。 */
-    bool gray_bus_healthy;
-    uint8_t gray_fault_streak;
     uint32_t gray_fault_count;
     uint32_t gray_fault_since_ms;
     float gray_fault_origin_cm;
@@ -211,6 +214,10 @@ typedef struct {
      * （现场表现为一按 START 就左转，而不是先直行）。 */
     float imu_heading_offset_rad;
 #if BLACKBOX_LOG_ENABLED
+    LineStopSnapshot stop_snapshot;
+    /* 停止后仍可读取先前各角的确认里程、灰度掩码和离口角度。 */
+    TurnExitDiagnostics turn_exit[TURN_EXIT_COUNT];
+    TurnTrace turn_trace; /* 接受人工 START 清零；停止后读取 follow.turn_trace。 */
     NavigationTrace navigation_trace;
 #endif
 } LineFollow;

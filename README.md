@@ -41,9 +41,9 @@ STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + **16 路多路复用数字
 
 ### D. 无刷负压风扇 BLHeli_S ESC 解锁与联锁验证（务必注意扇叶安全！）
 - [ ] **信号线与 BEC 隔离**：确认 8 位 BLHeli_S 电调仅接**信号线（→ `PA15` / A15 载板 `J18` `PWM G`）**与**地线（`GND` → STM32 `GND` 共地）**；若电调自带 BEC +5 V 红线，**必须退针绝缘不接**。电机转向固定（单向运转）；如抽气方向反，直接对调无刷电机任意两相线或用 BLHeliSuite 改向。
-- [ ] **上电零油门解锁**：`include/motion_config.h` 默认 `ESC_ENABLED = 1`（纯验证或暂不启扇可改 `0` 或 `-DESC_ENABLED=0`）、`ESC_PWM_HZ = 400U`、`ESC_BIDIRECTIONAL = 0`（BLHeli_S 单向固定方向模式）。上电瞬间 `PA15` 先在 `esc_safe_gpio_init()` 释放 JTDI（保留 SWD `PA13/PA14`）并拉低，随后立即输出 **`1000 µs`（最低油门/停转解锁）**，确认电调发出正常解锁提示音且**风扇不转**（严禁未按 START 误转；若电调刷写了双向模式，可用 `-DESC_BIDIRECTIONAL=1` 切回 `1500 µs` 解锁）。
+- [ ] **上电零油门解锁**：`include/motion_config.h` 默认 `ESC_ENABLED = 0`（保持零油门，跳过预增压，可用 `-DESC_ENABLED=1` 启用风扇）、`ESC_PWM_HZ = 400U`、`ESC_BIDIRECTIONAL = 0`（BLHeli_S 单向固定方向模式）。上电瞬间 `PA15` 先在 `esc_safe_gpio_init()` 释放 JTDI（保留 SWD `PA13/PA14`）并拉低，随后立即输出 **`1000 µs`（最低油门/停转解锁）**，确认电调发出正常解锁提示音且**风扇不转**（严禁未按 START 误转；若电调刷写了双向模式，可用 `-DESC_BIDIRECTIONAL=1` 切回 `1500 µs` 解锁）。
 - [ ] **单机负压在线测试**：确认扇叶安全后运行 `sh tools/esc_test.sh`（默认 `1150 µs` / `15%` 油门，支持 `1000..1800` 或 `0%..80%`；自动兼容 `400 Hz [ARR=2499]` 与 `50 Hz [ARR=19999]`、`TIM2_CH1 (PA15)`、`MOTOR_STBY` 停机校验与单向 `1000 µs` 解锁，按 `Ctrl+C` 立即归零 `1000 µs` 并恢复 MCU 运行）。
-- [ ] **5 秒延时启动、3 秒负压预启动与急停联锁**：按物理 START 键先进入 `START_DELAY_MS (5000 ms)` 倒计时（倒计时期间电机与风扇均停转，再次按键或触发拿起保护立即取消；可通过 `g_diagnostics.start_delay_active` / `start_delay_remaining_ms` 观察），无线/指令发车（`g_control_request`）跳过 5 s 延时；随后若启用风扇（`ESC_ENABLED = 1`）则先以 `ESC_PRECHARGE_THROTTLE` 预启动 **`3.0 s`**（油门 `[0.0, 1.0]` 映射至 `1000~2000 µs` 固定方向正转）建立负压，满 3 秒后再放行车轮出发；按 STOP 或触发拿起保护 `LINE_STOP_TILT` 时风扇**毫秒级归回 `1000 µs` 停转**。首次联调请先不装扇叶或做好防护，核对固定转向为向下抽气。
+- [ ] **5 秒延时启动、3 秒负压预启动与急停联锁**：按物理 START 键先进入 `START_DELAY_MS (5000 ms)` 倒计时（倒计时期间电机与风扇均停转，再次按键或触发拿起保护立即取消；可通过 `g_diagnostics.start_delay_active` / `start_delay_remaining_ms` 观察），无线/指令发车（`g_control_request`）跳过 5 s 延时；随后若启用风扇（`ESC_ENABLED = 1`）则在 **3 s** 预启动期间用约 2 s 从零升到 `ESC_PRECHARGE_THROTTLE = 0.20`，再保持约 1 s（油门 `[0.0, 1.0]` 映射至 `1000~2000 µs` 固定方向正转）建立负压，满 3 秒后再放行车轮出发；按 STOP 或触发拿起保护 `LINE_STOP_TILT` 时风扇**毫秒级归回 `1000 µs` 停转**。首次联调请先不装扇叶或做好防护，核对固定转向为向下抽气。
 - [ ] **振动隔离核对**：风扇开到目标油门静止压地，观察 `g_diagnostics.imu_gyro_raw` 抖动与 `pitch_deg`（应 `< 5°`），若加速度计或角速度环受高频振动污染，给 MPU6050 加薄硅胶减振垫或把 `MPU6050_DLPF_CFG` 从 `2 (98 Hz)` 降到 `3 (42 Hz)` 或 `4 (20 Hz)`。
 
 ### E. 灰度巡线、500 Hz 串级 LADRC/PD、满速前馈与高速圆弧逐级标定
@@ -70,12 +70,12 @@ STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + **16 路多路复用数字
   - **`SPEED_PROFILE=1`（稳定版 `STABLE`，默认）**：按最差负压 `1.0 N` 与 `0.8×μ_k` 保守限速，无负压 `100/80 cm/s`、开负压 `120/100 cm/s`、`ESC=0.60`（`1600 µs`），稳定通过各类弯道与参数波动；
   - **`SPEED_PROFILE=2`（快速版 `FAST`）**：提速并按 `2.0 N / μ_k` 设定抓地，无负压 `125/100 cm/s`、开负压 `150/120 cm/s`、`ESC=0.70`（`1700 µs`）；
   - **`SPEED_PROFILE=3`（极速版 `EXTREME`）**：按 `3.5 N / 0.9×μ_s` 满负压（`ESC=0.80`，`1800 µs`）优化速度，无负压 `145/115 cm/s`、开负压 `165/140 cm/s`。
-  - （注：全局负压油门硬上限 `ESC_MAX_THROTTLE = 0.80f`（单向 `1800 µs`），驱动层与控制层强制钳位；默认 `PRESET_ROUTE_ENABLED=1` 比赛路径模式下，`ESC_PRECHARGE_THROTTLE` / `ESC_CRUISE_THROTTLE` / `ESC_BRAKE_THROTTLE` 设为 `0.60f`（`1600 µs`），所有转弯与临近角点（含九宫格） `ESC_CORNER_THROTTLE` 设为 **`0.65f`（`1650 µs`）**；末段 `ROUTE_STOP_SPRINT` 出弯回正稳定且越过 `10 cm` 后锁存关闭负压至 `0.0f` 冲线。）
+  - 比赛路径默认关闭风扇。启用时，预增压 20%（1200 µs），直道和入口制动 30%（1300 µs），临近角点、重刹预增压和转弯 40%（1400 µs）。行驶中每秒最多改变 60 个百分点。末段 `ROUTE_STOP_SPRINT` 回正且行驶至少 10 cm 后关闭负压。全局硬上限仍为 80%，停车与异常立即归零。
 - **灰度总线运行时健康门控**：[`src/main.c`](src/main.c) 与 [`src/line_follow.c`](src/line_follow.c) 协同处理 `gray_driver_read()` 失败，不再静默喂给控制器缓存旧掩码：异常帧立即置 `GRAY_NONE`、禁止带总线故障 `START`，连续 `3` 帧且超过 `200 ms`（或超失线距离）直接触发保护停机（诊断 `gray_bus_healthy / gray_fault_streak / gray_fault_count`）。
 - **陀螺仪满量程 `±2000 °/s` 软硬件对齐**：MPU6050 硬件配为 `±2000 °/s`（`0x18U`）+ DLPF `98 Hz (0x02U)`，软件合法角速度天花板 `MPU6050_MAX_YAW_RATE_RAD_S = 34.0 rad/s (~1948 °/s)`，消除急弯高角速度伪故障降级；[`platformio.ini`](platformio.ini) 禁用 `-flto` 避免 `SysTick_Handler` 被覆盖。
 - **16 路 5-GPIO 多路复用与尺寸同步（2026-12-02）**：[`include/gray_bus_config.h`](include/gray_bus_config.h)、[`include/board_config.h`](include/board_config.h) 与 [`src/gray_driver.c`](src/gray_driver.c) 将默认 `GRAY_BUS_MODE` 切回 `GRAY_BUS_GPIO (0)` 并升级为 16 路方式二 5-GPIO 采集（`PA10=As [5V 耐压 FT]`, `PA1..PA4=S0..S3`，切道建立 `4 µs`，全帧约 `64 µs`），全链路掩码扩宽至 `uint16_t`；同步更新 [`include/motion_config.h`](include/motion_config.h) 几何尺寸：16 路传感器宽 **`12.0 cm`**（间距 `0.8 cm`、半跨 `6.0 cm`）、前伸距 `GRAY_FORWARD_OFFSET_CM = 17.0 cm`、轮距 `WHEEL_TRACK_CM = 12.0 cm`，并优化 16 路 135° 锐角线索门槛（`GRAY_CORNER_CUE_ASYM_CH = 2.5f`、`PURE_CORNER_CLEAR_CM = 5.0f`）。
 - **2026 决赛正式赛道预设路径与通用过弯增强（2026-12-05）**：默认 `PRESET_ROUTE_ENABLED=1`（`ROUTE_TRACK_SIDE=0` 赛道 A · `ROUTE_GRID_MODE=138` 方案 1，Flash `62512 B / 95.4%`，RAM `7760 B / 37.9%`；`-DPRESET_ROUTE_ENABLED=0` 纯高速巡线为 Flash `35872 B / 54.7%`、RAM `7560 B / 36.9%`）；已彻底清除旧电子元器件特例，支持 `ROUTE_REPEAT_COUNT = 1U` 默认单圈于 `STOP` 停机、`15°–90°` `CUSTOM_TURN` 无岔路 `bend_gate` 过弯（覆盖五边形 `72°` 折角）、未折叠紧凑切点枢轴航向差（支持 `±180°` 发卡折返）、取消 `<= 70 cm` 短段 `60 cm/s` 强制截断、按转角检验滚动圆弧出弯腿长、切点枢轴平滑平方根收敛及 `HEXAGON` 统一使用 `ODOMETRY_HEADING_SCALE`。
-- **无刷负压风扇与灰度多模总线**：[`src/esc.c`](src/esc.c)（`PA15 / TIM2_CH1`，`TIM2_PARTIAL_1` + `SWJ_NOJTAG` 保留 SWD `PA13/PA14`，适配 **8 位 BLHeli_S 固定单向电调**，信号线接 `PA15` / A15 载板 `J18` 含 `R5` `10 kΩ` 下拉、`GND` 共地，若带 BEC 红线不接，默认 `400 Hz` PWM、`ESC_BIDIRECTIONAL=0` 单向 `1000 µs` 解锁、`1000~2000 µs` 油门映射，`ESC_ENABLED` 默认 `1`，设 `0` 可关闭动态油门）START `3.0 s` 预启动建立负压后再发车、直道/过弯大偏角/制动动态调压；[`include/gray_bus_config.h`](include/gray_bus_config.h) 按 `GRAY_BUS_MODE` 四选一仅编译所选接口。
+- **无刷负压风扇与灰度多模总线**：[`src/esc.c`](src/esc.c)（`PA15 / TIM2_CH1`，`TIM2_PARTIAL_1` + `SWJ_NOJTAG` 保留 SWD `PA13/PA14`，适配 **8 位 BLHeli_S 固定单向电调**，信号线接 `PA15` / A15 载板 `J18` 含 `R5` `10 kΩ` 下拉、`GND` 共地，若带 BEC 红线不接，默认 `400 Hz` PWM、`ESC_BIDIRECTIONAL=0` 单向 `1000 µs` 解锁、`1000~2000 µs` 油门映射，`ESC_ENABLED` 默认 `0`）启用后 START `3.0 s` 预启动建立负压后再发车、直道/过弯大偏角/制动动态调压；[`include/gray_bus_config.h`](include/gray_bus_config.h) 按 `GRAY_BUS_MODE` 四选一仅编译所选接口。
 - **探头与机械初值**：探头前伸 `GRAY_FORWARD_OFFSET_CM = 17.0 cm`、16 路跨度 `12.0 cm`（半跨 `6.0 cm`）、轮距 `WHEEL_TRACK_CM = 12.0 cm`、局部 INS 滚动圆弧半径 `CORNER_ARC_RADIUS_CM = 11.5 cm`、25 mm 轮 + 1000 线 × 1:10 编码器（`PULSE_DIR` 默认 `10000` 计数/圈）、[`src/mpu6050.c`](src/mpu6050.c) / [`src/tilt_guard.c`](src/tilt_guard.c) 支持任意 3D 竖装轴映射与 3D 重力防拿起保护。
 
 历史版本记录与原始证据见 [`CHANGELOG.md`](CHANGELOG.md) 与 [`docs/evidence/`](docs/evidence/README.md)。当前生效的工程规则见 [`AGENTS.md`](AGENTS.md)。
@@ -88,10 +88,12 @@ STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + **16 路多路复用数字
 pio run                                                                      # 默认构建：PRESET_ROUTE_ENABLED=1, 赛道A·九宫格138 (SCHEME=1)
 PLATFORMIO_BUILD_FLAGS="-DROUTE_TRACK_SIDE=0 -DROUTE_GRID_MODE=349" pio run  # 赛道A·九宫格349 (SCHEME=2)
 PLATFORMIO_BUILD_FLAGS="-DROUTE_TRACK_SIDE=1 -DROUTE_GRID_MODE=248" pio run  # 赛道B(上下对称)·九宫格248 (SCHEME=6)
+PLATFORMIO_BUILD_FLAGS="-DROUTE_TRACK_SIDE=0 -DROUTE_GRID_MODE=468" pio run  # A · 468 左图（方案 7）
+PLATFORMIO_BUILD_FLAGS="-DROUTE_TRACK_SIDE=1 -DROUTE_GRID_MODE=468" pio run  # B · 468 右图（方案 8）
 PLATFORMIO_BUILD_FLAGS="-DPRESET_ROUTE_ENABLED=0" pio run                    # 纯高速巡线模式 (SPEED_PROFILE=1/2/3)
 PLATFORMIO_BUILD_FLAGS="-DSTEER_INNER_MODE=2" pio run                        # 备选：500 Hz 高速位置式 PID 内环
 sh test/run_host_tests.sh                                                    # 主机回归：ASan/UBSan，全套通过
-sh test/run_finals_routes_tests.sh                                           # 决赛 6 方案合法性、镜像与 72°/180° 专项回归
+sh test/run_finals_routes_tests.sh                                           # 决赛 8 方案合法性、镜像、468 全格仿真与 72°/180° 专项回归
 sh test/run_speed_profiles_tests.sh                                          # 三档速度配置与物理抓地限速回归
 sh test/run_deepseek_issues_tests.sh                                         # DeepSeek #1-#14 专项回归
 git diff --check                                                             # 空白检查
@@ -226,7 +228,22 @@ right_pwm = base_pwm - correction_pwm
 ```
 
 正误差 = 目标线在右侧 → 正修正使左轮更快 → 向右转。两轮“正指令均向前”仍须架空确认。
-单区域宽度上限：16 路下编码器模式 `12` 路、PWM 模式 `14` 路（8 路兼容模式下分别为 `6` 路 / `7` 路），超宽按歧义。**只有可靠单一区域**才进**外环二次项非线性 PD**（无积分项 `I=0`，默认参数下 `|e| > 3` 平滑接入边缘增强曲率 `OUTER_EDGE_KP2_RAD_S = 0.270f`）输出期望角速度 $\omega_{\text{ref}}$ 给 **500 Hz 内环 LADRC / 高速 PID**；全白（`0x0000`）/ 全黑（`0xFFFF`）/ 多区域斑马线立即冻结外环并切换**进入干扰前 20 ms 历史陀螺航向保持**（`LINE_GAP_HOLD`）笔直冲过，直至连续 `LINE_CONFIRM_SAMPLES=3` 帧稳定恢复窄线；纯巡线模式（`PRESET_ROUTE_ENABLED=0`）下若入白前记住了单边急弯，自动按动态收紧半径（`R = 9.5 → 6.0 cm`）与摩擦圆外轮限速有界圆弧搜线找回新直道。3 帧逐路 2-of-3 多数滤波后再做分类（500 Hz 下约 `4 ms` / 2 帧延迟）；若灰度总线读取失败，控制器立即屏蔽旧缓存掩码。
+单区域宽度上限：16 路下编码器模式 `12` 路、PWM 模式 `14` 路（8 路兼容模式下分别为 `6` 路 / `7` 路），超宽按歧义。**可靠单一区域**进入**外环二次项非线性 PD**（无积分项 `I=0`，默认参数下 `|e| > 3` 平滑接入边缘增强曲率 `OUTER_EDGE_KP2_RAD_S = 0.270f`）输出期望角速度 $\omega_{\text{ref}}$ 给 **500 Hz 内环 LADRC / 高速 PID**；全白（`0x0000`）/ 全黑（`0xFFFF`）/ 多区域斑马线立即冻结外环并切换**进入干扰前 20 ms 历史陀螺航向保持**（`LINE_GAP_HOLD`）笔直冲过，直至连续 `LINE_CONFIRM_SAMPLES=3` 帧稳定恢复窄线；纯巡线模式（`PRESET_ROUTE_ENABLED=0`）下若入白前记住了单边急弯，自动按动态收紧半径（`R = 9.5 → 6.0 cm`）与摩擦圆外轮限速有界圆弧搜线找回新直道。3 帧逐路 2-of-3 多数滤波后再做分类（500 Hz 下约 `4 ms` / 2 帧延迟）；若灰度总线读取失败，控制器立即屏蔽旧缓存掩码。
+
+**虚线三弯（第 25～27 步）**。16 路位姿模式从上一步离口后重建段距原点，`dash_ins_armed` 置位后才允许惯导兜底。A 侧先守右、再守左两次，B 侧镜像。三个弯半径均为 14 cm，巡航目标 195 cm/s，关扇弯速依次为 73、80、80 cm/s，启扇为 105、110、105 cm/s。
+
+- 第 25 步表内门禁段长 63 cm，扣除 23 cm 前瞻后，段距 40 cm 起允许转向侧外六路全亮、单区至少 7 路且非全排的横臂确认。第 26、27 步分别从 59、117 cm 起接收灰度证据。三段惯导兜底分别为 61.6（启扇 59.6）、66、126 cm，允许 2 cm 确认窗口。仍检查总线、航向、多帧、位移和实测轮速。
+- 按守线侧选择 2～4 路实线质心。出弯 20 cm 内允许用出口投影辅助重捕。每帧以当前航向加 `0.10 rad × 位置` 纠偏。上一弯由惯导确认且位置绝对值不超过 0.5 时，改用出口轴为基准。目标始终限制在出口轴 ±0.42 rad。
+- 出弯对正后，最后可靠位置向守线侧偏出 2 个权重单位再失线时，按出口轴加 `0.08 rad × 最后可靠位置` 回线，避免平行偏走。偏角不累加，不刷新可靠位置或失线预算。触及中心的宽带最多保速 60 ms 或 8 cm，连续 3 帧可信实线恢复纠偏。
+- `sh test/run_finals_lap_tests.sh early full blind` 分别检查提前遇到真角、常规全圈和遮挡。提前遇角仿真在段距 36 cm 时将车轴移到距角点 22 cm 处，不改变控制器里程。要求 40～44 cm 内确认，第一弯至第二弯车轴向终点直道一侧越过实线中心不足 6 cm。该值是仿真验收条件，不能据此判定实车比赛合规。
+- `sh test/run_finals_routes_tests.sh` 覆盖 A/B 镜像掩码和第 24～28 步滚动仿真。仿真假定虚线每 3 cm 亮、3 cm 空，常规线距 4.5 cm，加扰时缩到 3 cm 并遮掉部分实线。上述阈值仍需实车核对。
+
+**16 路位姿巡线的单通道缺口**。一条窄线中间有一路漏白时，探头仍可能看到两个相邻区域。例如 `0x0580` 的 S7、S8、S10 亮，S9 暗。普通 `ROUTE_FOLLOW` 下，若总线健康、近期有可靠位置、未锁横线或选边，连续 3 帧在同一路出现缺口，且每帧满足以下条件，控制器按补齐后的窄线中心纠偏。
+
+- 仅有两个区域，4 路范围内亮 3 路，至少一路在 S6～S9。
+- 补齐后的位置与最近可靠位置相差不超过 2 个权重单位。以 `0x0580` 为例，控制用位置约为 +0.93。
+
+确认后，同一缺口退化为 `0x0500` 这类隔一位的两个亮点时，最多沿用 2 帧。随后需要重新确认。补线期间基础速度受 `AMBIGUOUS_SPEED_CM_S` 限制。诊断和路径判断保留实际掩码，补出的中心不参与发车、路口授权、离口确认或干净航向记录。无线和持续歧义仍受位姿模式 30 cm / 2 s 保护。
 
 `LOST_LINE_STOP_ENABLED=0` 只影响非路径实验；`PRESET_ROUTE_ENABLED=1` 时路径模式强制有界停车。
 
@@ -324,21 +341,83 @@ SysTick 只做 1 ms 计数 + 置标志，判定与相位在控制循环 `status_
 
 ## 9. 路径表（默认 `PRESET_ROUTE_ENABLED=1`，2026 决赛正式赛道）
 
-`src/route_table.c` 内置 **2026 决赛正式赛道（840 × 280 cm）** 上下对称 A/B 双赛道 × `138 / 349 / 248` 三种 45° 菱形 3×3 九宫格走法共 6 套 33 行路径表（外加方案 0 纯巡线占位表；起点倒角 `[0..1]` `100 cm/s`，第 2 行走 `ROUTE_STRAIGHT_GAP` 240 cm/s 直冲跨过 U 型阶梯 60 cm 缺口，三角形 `[3..5]` 采用负压快枢轴 `95 cm/s`（首处确认后 A 直走 0.5 cm、B 直走 2.5 cm，第二处均为 5.5 cm，末处均为 0.5 cm。三处均检查实测入口轮速，制动滑行计入接近距离），入格 `[6]` 100 cm/s、出格 `[23]` 90 cm/s，九宫格 `[7..22]` 16 行采用 `ROUTE_ARC_{LEFT,RIGHT}_R` `R = CORNER_ARC_GRID_RADIUS_CM = 9.5 cm` / `55 cm/s`，非九宫格直角弯 `[24..27]` 采用弯前不降速圆弧 （第 24 步 90 cm/s，第 25、26 步 120 cm/s，第 27 步旁虚线末段巡航与弯速均为 105 cm/s，第 25～27 步半径 14 cm），右侧 8 字环岛 `[28]` `95 cm/s`、`[29..30]` 采用双 `ROUTE_HEXAGON_R` `R = 28.5 cm / 150 cm/s` 连续纯惯导圆弧高速直穿 `U3` 与 `L5`、`[31]` 纯惯导直冲 `34 cm`（门禁 `19 cm`、`80 cm/s`）重锚终点长直道，末段 `[32]` `ROUTE_STOP_SPRINT` 出弯回正后关闭负压全速 240 cm/s 冲线）：
+`src/route_table.c` 内置 **2026 决赛正式赛道（840 × 280 cm）** 上下对称 A/B 双赛道 × `138 / 349 / 248 / 468` 四种 45° 菱形 3×3 九宫格走法共 8 套 33 行路径表（外加方案 0 纯巡线占位表；起点倒角 `[0]` 关扇 65、启扇 75 cm/s，`[1]` 100 cm/s，第 2 行走 `ROUTE_STRAIGHT_GAP` 直冲跨过 U 型阶梯 60 cm 缺口，三角形 `[3..5]` 从分叉前直线开始走局部惯导双圆弧，入格 `[6]` 468 为 95 cm/s、其余为 100 cm/s、出格 `[23]` 90 cm/s，九宫格 `[7..22]` 16 行采用 `ROUTE_ARC_{LEFT,RIGHT}_R` `R = CORNER_ARC_GRID_RADIUS_CM = 9.5 cm` / `55 cm/s`，第 24 步弯速关扇 80、启扇 90 cm/s，第 25～27 步半径 14 cm，速度见虚线三弯，右侧八字 [28..31] 从入口授权到回程直线全程惯导，末段 [32] 用 ROUTE_STOP_SPRINT 回正后关闭负压，240 cm/s 冲线）。
 
-首圈起点连续同向 45° 倒角在位姿模式下均保持 100 cm/s 入口上限和外轮目标。首弯确认航向若向反侧偏离发车方向不超过 0.12 rad，用发车局部零航向作为转角基准。首弯到角后若已前进 0.4 cm 且同侧窄线偏差达到 4.5，可提前结束离口。该帧不算第二弯证据，第二弯仍需门禁后的同侧灰度多帧与位移确认，并检查实测轮速。全程无线不启动第二弯。
+起点连续两个同向 45° 倒角。首弯入口轮速上限和枢轴外轮目标用 `START_CHAMFER_SPEED_CM_S`（关扇 65、启扇 75 cm/s），减少内轮减速、车身偏航尚未跟上时的前冲。第二弯保持 100 cm/s。两步接近距离仍为 0.5、3.5 cm。首圈位姿模式下，首弯确认航向若向反侧偏离发车方向不超过 0.12 rad，用发车局部零航向作为转角基准。首弯到角后若已前进 0.4 cm 且同侧窄线偏差达到 4.5，可提前结束离口。该帧不算第二弯证据，第二弯仍需门禁后的同侧灰度多帧与位移确认，并检查实测轮速。全程无线不启动第二弯。
 
-B 赛道三角形第 4 步（第二个右转 120°）在 16 路模式下可识别偏右顶点。连续 3 帧右偏窄线（2～4 路，位置权重 >2 且 ≤4.5）后，段距达到 15 cm 且门禁已开，右半排触及最外两路之一的双区（共 ≥4 路）或单区宽带（≥6 路）可作为候选。连续 4 帧且位移 ≥0.15 cm 才确认，仍检查双轮入口速度。单靠里程或失线不会授权。DAP 可读 `follow.route.apex_mask_by_cm[0..63]` 查看该段每厘米滤波掩码的按位或，未采样区间也为零，START 清空。
+**三角形连续圆弧（第 3～5 步）**
 
-八字出口第 31 步设独立的灰度识别下限 `INS_RETURN_MIN_GATE_CM = 19 cm`，避免短横线误触发。门禁后识别空隙（含外侧窄残线），确认长直道后从确认点计 7 cm，制动滑行计入接近距离。未命中时在 34 cm 触发距离兜底，再计 0.5 cm，轮速达标后起转。该名义起转点参考历史命中位置 27.3 cm 加 7 cm，待实车复测。制动跨过段末不改变已锁存的触发方式。
+![A 赛道三角形惯导仿真轨迹](docs/triangle-ins.svg)
 
-停车后可读 `follow.route` 的 `ins_trigger_progress_cm`（触发段距）、`ins_trigger_mask`、`ins_trigger_gap_samples`、`ins_trigger_by_distance`（满距兜底）。`ins_mask_by_cm[i]` 记录直冲识别期间段距 [i, i+1) cm 内滤波目标线掩码的按位或，仅供诊断。零值也可能表示该区间未采样。下次 START 清零。
+A 赛道连续左转，B 赛道镜像右转。X 前直线确定惯导基准，起弧前仍用可靠窄线纠偏。两段圆弧和弧间直线靠惯导行驶。陀螺仪提供累计航向，编码器提供里程。两轮半差渐变，减少突然入弧时的横滑。
+
+| 配置 | 跨 U 目标速度 | 三角形目标轴速 | 弧间直行 | 半差变化率上限 |
+|---|---:|---:|---:|---:|
+| 默认关闭负压 | 200 cm/s | 70 cm/s | 24 cm | 190 cm/s² |
+| `-DESC_ENABLED=1` | 240 cm/s | 83 cm/s | 21.5 cm | 250 cm/s² |
+
+16 路跨 U 进入三角形前，除原有单区窄线外，累计见到至少 3 帧无线且从入口走满 50 cm 后，连续 3 帧相同的双区窄带（连续四路中仅内部一路缺失，触及 S6～S9）也可确定捕线原点。换掩码重新计帧，仅用于这次离口。
+
+1. 第 3 步 `ROUTE_LINE_ARC` 从 U 后捕线点计距。16 路下 73 cm 减去探头前瞻 23 cm，在 50 cm 后连续 3 帧确认直线、位移至少 0.10 cm 时锁航向。两轮实测速度须达标。单区窄线允许略偏心，连续四路中漏掉内部一路的窄带也可用于接管。
+   接管后至起弧前，16 路探头距当前 X 估计点超过 10 cm 时，单区 2～5 路实线按 `基准航向 + 0.08 rad × position` 纠偏，并在 X 前更新来线掩码。X 附近、失线、宽线或多区时立即回到基准航向。修正量不累加，两弧的目标角保持不变。
+2. 用跨 U 起点里程加 144.4 cm 估计探头扫到 X 的位置。16 路关扇时，若跨 U 入口到捕线的轮计距离不足 62 cm，按差值将预计点提前，最多提前 3 cm，以补偿制动滑行时的里程低估。预计点前后 7 cm 内，来线保留至少两路、同侧外缘新增至少两路，连续 4 帧且位移 ≥0.15 cm 时校正一次。没有分叉信号就沿用预计点。再走 41 cm 切入半径 15.4 cm 的 240° 圆弧，制动滑行计入里程。
+3. 第 4 步 `ROUTE_HEXAGON_R` 沿首弧计划出口航向直穿 X，复核轮速后走半径 14.43 cm 的 120° 圆弧。两弧累计航向为 ±360°。弧内和弧间均不需要灰度节点。
+4. 第 5 步 `ROUTE_INS_EXIT` 保持航向至少 18 cm，航向误差 ≤0.12 rad 且连续 3 帧单区无分支窄线（16 路时 2～6 路）才恢复巡线。第 6 步以捕线点为里程原点，表内段长 100 cm。
+
+直线接管前超出 73 cm 或达到 2 s、弧间超出 10 cm 余量、弧内超时超距均以 `ROUTE_FAILURE_WINDOW` 停车。末弧后 30 cm 或 2 s 仍未捕线以 `ROUTE_FAILURE_EXIT_LOST` 停车。灰度总线故障保护始终生效。DAP 可读 `follow.route.triangle_x_cm`、`triangle_x_corrected` 和 `node_mask_by_cm[0..47]`，最后一项按段距 64～112 cm 每厘米记录接管后、起弧前滤波掩码的按位或，未采样区间也为零。
+
+**九宫格连续转弯（第 6～23 步）**
+
+- 16 路下，常规路口门禁在段距 77 cm 打开。尖端漏采后若 Y 形两臂已经分开，另从段距 83 cm 起识别双区。要求最近 8 cm 且 250 ms 内有连续中心线，左右外侧各至少 3 路，连续 2 帧且位移至少 0.05 cm。空白不能授权。双臂分离时把局部角点前距缩短 2.5 cm，补偿探头越过尖端的距离。实测轮速仍须达标。
+- 入口确认时若与近期居中航向相差不超过 0.06 rad，用居中航向作为 45° 基准。只对这处圆弧按同向角速度预估 50 ms 的转动，提前收差速。预测最多抵扣剩余转角的 85%，保留最后几度的转向能力。实测转角达到 45° 且弧长达标才离口。第 6 步和格内 9.5 cm 圆弧离口时，窄线纠偏给内轮保留至少 30% 的外轮目标。外轮目标、反向保护和故障停车条件保持原值。
+- 16 路位姿模式下，从入口到格内各弯的到角帧起，直至离口结束，都检查下一步的路口。下一步须是格内直角弯或出口 45° 弯，且达到独立段距门禁。补偿后的单格段距至少 5 cm，双格至少 35 cm，出口至少 3 cm。双格中间的十字不授权转弯。
+- 采样相邻、目标侧外区至少 3 路，且单区至少 6 路，或多区至少 8 路、含中心且双侧外区各至少 3 路时，可以提前结束 2 cm 离口。当前帧交给下一步重新分型，后续仍要满足多帧、位移与实测轮速门禁。普通窄线、单帧或失线不能授权下一弯。
+- 确认航向与上一弯的目标出口方向相差不超过 `GRID_AXIS_TOL_RAD`（0.25 rad，约 14.3°）时，用该出口方向作为下一弯的来向，避免连续转弯累积航偏。超过范围时保留原确认基准。制动期间仍用修正前的确认航向检查偏转，转弯完成仍检查实测航向和弧长。
+- 停车后用匹配的 ELF 和 [DAP 读取脚本](tools/read-turn-state.gdb) 查看 `follow.turn_exit[6..23]`。用 `capture_seen`、`capture_mask`、`confirm_progress_cm` 判断是否执行以及确认点，用 `clearing_turn_rad` 和 `handoff_turn_rad` 查看相对入弯基准的到角和交棒转角（目标方向为正，单位 rad）。到角帧直接交棒时本步 `clearing_ms` 和 `handoff_ms` 相同，下一步 `capture_ms` 必须更晚。每次接受 START 清零，后续格点不会覆盖。`g_diagnostics.turn_exit` 仅含发车两弯。
+
+![九宫格第二个路口的仿真起转位置对比](docs/grid-second-cross.svg)
+
+[入口到角与首格横线重合的仿真对照](docs/grid-first-cross.svg)
+
+**复现局部仿真**　各段独立运行。起点测试从方框内静止发车，要求完成两次枢轴、跨过 U 型缺口并在出口重新捕线。三角形测试从 U 型缺口前、初速 220 cm/s 开始，运行至第 7 步。旁虚线测试从第 24 步角点前 24 cm、初速 90 cm/s 开始，要求按序完成四次圆弧并进入第 28 步。使用实际 C 固件、16 路采样、三帧滤波、轮速反馈和 PWM 电机响应。初始横偏取 −1、0、+1 cm，线宽取 2 和 2.5 cm，九宫格和旁虚线另测 3 cm。
+
+- `sh test/run_finals_routes_tests.sh` 覆盖八套路径。每套起点 18 组，含两种滚动模型和一组模拟车身前冲、偏航滞后的模型。三角形 26 组，含两种轮差转向比例、接管起遮掉 X 与两弧的对照，以及接管后向左、向右各横移 4.5 cm 的测试。九宫格入口每套 37 组，含尖端遮挡 3.1 cm 和 20 ms 一阶偏航滞后。其中 1 组在入口弧内将轴位移设为编码器积分的 1.30 倍，模拟到角与首格横线重合。要求在首格之前起转、轮轴经过格点 15 cm 内并进入第 8 步。旁虚线每套 63 组，其中 36 组覆盖两种轮差转向比例和实线遮挡对照，9 组在第 25 步圆弧中模拟时间常数为 60 ms 的一阶偏航滞后，9 组在第 26 步通用门禁刚打开时注入 2 cm 半排宽带（A 侧 `0x00FF`、B 侧 `0xFF00`），检查提前误转和后续真弯捕获。另 9 组在第 25 步偏航滞后的基础上，把离口横偏设为向虚线侧 4.5 cm，并加入 0.15 rad 航向偏差，要求第 26 步局部坐标 x 为 54～55 cm 时横偏小于 2.5 cm，最终完成四弯。这些扰动仅用于压力测试，未拟合实车轮胎侧滑。
+- 整格闭环覆盖全部八套走法，每套 18 组正常滚动和 18 组从第 7 步起持续 30 ms 偏航滞后、入弧轴位移放大 15% 的仿真。A/B·138 另各一组只在第 7 步使用 0.40 偏航增益和 30% 额外前冲，验证第二格横线与首弯到角重合。按独立格点坐标检查起转位置、逐格最近距离、黑匣子顺序和第 24 步出口朝向，避免绕过格点后靠远处横线补数。
+- `node test/run_triangle_friction.mjs` 默认从 `../../../stm32car_simulator`（相对仓库根目录）加载底盘模型，也可在命令末尾指定仿真器根目录。需要该项目已安装的 esbuild。每套运行无扰动及 10 个随机种子，起点另加发车朝向 −0.05、0、+0.05 rad，共 198 组，三角形含遮线对照共 132 组。扰动包括质量、摩擦和负压。用 `TRIANGLE_ESC=0` 或 `TRIANGLE_ESC=1` 切换风扇配置。设置 `TRIANGLE_TRACE=1` 可将居中、2.5 cm 线宽、无扰动的轨迹写到标准输出，列为方案、毫秒、步骤、状态、x、y、航向（cm、rad）。
+- 外部网页的路径解析器尚未支持新宏。联仿直接编译本仓库的路径表。首弧最外点到 R–Apex 斜边和弧间直线到穿越 X 的斜线分别要求偏差 ≤4 cm，出口交接横偏 <3 cm。这些值不含圆弧主动切掉的尖角。图中为单组结果，实车需复核入口确认位置、转向响应和出口横偏。
+
+### 八字入口至回程直线
+
+16 路位姿模式从第 28 步 U0 通过段距与灰度节点授权起锁定入口横轴。制动、150° 枢轴、三段惯导圆弧、弧间直线和末弧后回正全程禁止灰度转向、提前加速或故障捕线。保留灰度总线故障保护、入口实测轮速检查和阶段时距限制。第 30 步到角时以局部里程计估算的径向外扩量计算提前量，关扇乘 1.25、启扇乘 0.8，限于 0～7 cm。第 31 步沿上一出口轴至少走 9 cm，入口法向投影达到关扇 152.5 cm、启扇 150.75 cm 减提前量后进入半径 30 cm 的 60° 圆弧，段距 36 cm 兜底。到角后沿长直线锁航向至少 12 cm，航向误差 ≤0.06 rad 才交给第 32 步，超 20 cm 或 1500 ms 仍未完成则停车。
+
+| 行 | 动作（B 镜像） | 关扇 | 启扇 |
+|---|---|---|---|
+| 28 | 入环枢轴 +150° | 接近 11 cm，外轮 75 cm/s | 接近 12 cm，外轮 95 cm/s |
+| 29 | −120° 上环 | R26 cm | R29 cm |
+| 30 | 直穿 X 后 +90° | 37 cm 后 R30 cm | 32 cm 后 R29 cm |
+| 31 | +60° 接西向长直线 | R30 cm | R30 cm |
+
+三弧轴速目标为关扇 106、启扇 150 cm/s。以入口顶边为零，向长直线为正，长直线位于 2 × 76.942 + 15 = 168.884 cm。末弧理想法向位移为 30 × (1 − cos 60°) = 15 cm，几何切入投影为 153.884 cm。实车响应有延迟，先用闭环仿真确定开关扇各自的起转基准，再根据上一同向弧外扩量提前。增益是仿真参数。入口授权点的横偏、轮胎侧滑与航向误差仍会传到出口。
+
+![八字惯导仿真与参考轨迹](docs/eight-ins.svg)
+
+**现场模型复算**　`python3 test/calibrate_finals_field.py` 用历史 DAP 的 32 帧轮速与相对转角拟合轮差响应。关扇 42.5～106 cm/s 之间的等效增益从 0.68 线性降至 0.60，区间外钳位，时间常数 35 ms。零 PWM 内轮减速度上限 1550 cm/s²、时间常数 26 ms。原记录只有零目标，零 PWM 是模型假设。现场模型仅在八字接管期生效，其他路段沿用轮地摩擦模型。数据来自旧版，读取时 ELF 与板上 Flash 不一致，无法从中验证地面横移、启扇或新末弧的实车精度。
+
+**重跑仿真**　`sh test/run_finals_lap_tests.sh full early blind field` 直接编译本仓库的 C 控制器。前三组覆盖开关扇，field 只测关扇。用 `EIGHT_TRACE=1 sh test/run_finals_lap_tests.sh field | python3 test/plot_eight.py >docs/eight-ins.svg` 重画首组 A138 轨迹。仓库外的网页仿真器独立维护。
+
+全圈仿真从第 28 步入口授权后到第 32 步交接前并行运行一辆对照车。两车使用相同的编码器和惯导数据，对照车依次输入空白、全排、中心和左右偏线。逐周期检查状态、左右轮目标、PWM 及交接时刻一致。
+
+停车后可读 `follow.route` 的 `ins_trigger_progress_cm`（触发段距）、`return_pos`（起弧触发时入口法向投影）、`return_lead_cm`（外扩提前量）、`ins_trigger_mask`（只记录）、`ins_trigger_by_distance`（纯惯导触发后为真）。`ins_mask_by_cm[i]` 记录末弧起转前段距 [i, i+1) cm 内滤波目标线掩码的按位或，仅供诊断。零值也可能表示该区间未采样。下次 START 清零。
 
 | 编译期宏 | 可选值 | 说明 |
 |---|---|---|
 | `ROUTE_TRACK_SIDE` | `ROUTE_TRACK_A (0)` / `ROUTE_TRACK_B (1)` | `0` = 赛道 A（原图/上赛道，起点朝北 `-π/2`）；`1` = 赛道 B（上下对称，起点朝南 `+π/2`，全路线左右镜像） |
-| `ROUTE_GRID_MODE` | `138` / `349` / `248` | 45° 旋转 3×3 九宫格（40 cm/格）必经格序列 |
-| `ROUTE_SCHEME_SELECT` | `0..6` | 自动由 `(ROUTE_TRACK_SIDE, ROUTE_GRID_MODE)` 映射（`1..3` = A-138/349/248，`4..6` = B-138/349/248），亦支持 `-DROUTE_SCHEME_SELECT=N` 直选 |
+| `ROUTE_GRID_MODE` | `138` / `349` / `248` / `468` | 45° 旋转 3×3 九宫格（40 cm/格）必经格组合 |
+| `ROUTE_SCHEME_SELECT` | `0..8` | 自动由 `(ROUTE_TRACK_SIDE, ROUTE_GRID_MODE)` 映射（`1..3` = A-138/349/248，`4..6` = B-138/349/248，`7` = A-468，`8` = B-468），亦支持 `-DROUTE_SCHEME_SELECT=N` 直选 |
+
+**468 走法**　从起点向前看，A 对应左图，入格左转 45°，出格右转 45°。B 对应右图，转向全部镜像。依次绕 4、6、8 格。图示第 2、3 个箭头合并为第 8 步，直穿 `G(1,1)` 后在 `G(2,1)` 转弯。该步沿线长 80 cm，段距门禁 58 cm，巡航目标 185 cm/s，弯速目标 55 cm/s。
+
+[路径表测试](test/test_finals_routes.c)逐一核对 18 个箭头。[闭环仿真](test/test_triangle_sim.c)从入口前 100 cm、初速 100 cm/s 开始，每侧测试两种轮差转向比例、三种线宽和三种初始横偏，共 18 组。要求第 6～23 步依次通过预期角点附近（轮轴最近距离 <15 cm），回正后进入第 24 步。模型未包含实车全部滑移和传感器误差。
 
 字段顺序：
 
@@ -347,12 +426,12 @@ B 赛道三角形第 4 步（第二个右转 120°）在 16 路模式下可识�
  angle_deg, corner_arc_enabled, turn_approach_cm, arc_radius_cm}
 ```
 
-- 便捷宏（`include/route.h`）：`ROUTE_FORK_LEFT/RIGHT`、`ROUTE_ARC_LEFT/RIGHT`、`ROUTE_ARC_LEFT_R/RIGHT_R`、`ROUTE_ARC_LEFT_KEEP/RIGHT_KEEP`、`ROUTE_ARC_LEFT_KEEP_R/RIGHT_KEEP_R`、`ROUTE_PIVOT_LEFT/RIGHT`、`ROUTE_STRAIGHT`、`ROUTE_STRAIGHT_GAP`、`ROUTE_STOP`、`ROUTE_STOP_SPRINT`、`ROUTE_CUSTOM_TURN`、`ROUTE_HEXAGON`、`ROUTE_HEXAGON_R`。
+- 便捷宏（`include/route.h`）：`ROUTE_FORK_LEFT/RIGHT`、`ROUTE_ARC_LEFT/RIGHT`、`ROUTE_ARC_LEFT_R/RIGHT_R`、`ROUTE_ARC_LEFT_KEEP/RIGHT_KEEP`、`ROUTE_ARC_LEFT_KEEP_R/RIGHT_KEEP_R`、`ROUTE_PIVOT_LEFT/RIGHT`、`ROUTE_STRAIGHT`、`ROUTE_STRAIGHT_GAP`、`ROUTE_STOP`、`ROUTE_STOP_SPRINT`、`ROUTE_CUSTOM_TURN`、`ROUTE_HEXAGON`、`ROUTE_HEXAGON_R`、`ROUTE_LINE_ARC`、`ROUTE_INS_EXIT`。
 - **低角度缓弯不单独建项**：直接将沿弯道/斜线的弧长并入 `segment_length_cm`，由高速串级巡线自然通过；段内已取消全局直线 `waypoint` 强绑，避免斜向行驶时被旧直线航向拉偏。
 - **分叉路口（`FORK_LEFT` / `FORK_RIGHT`）**：到达段距门禁后自动靠左/靠右选边继续高速巡线（双区域选最左/最右分支，单区域加宽带选最左/最右 2 路），不触发急停、不做陀螺仪定点转向，过口回到单条窄线后切换下一段。
 - **大角度急弯（`LEFT` / `RIGHT` / `CUSTOM_TURN`）**：在节点确认瞬间按当前实际斜向到达航向动态锚定局部 INS 滚动圆弧或切点枢轴。
 - `segment_length_cm` = START / 上次动作完成点 → 目标灰度触发点的沿线弧长；`0` 表示仅按计数授权。末项必须 `STOP`，中途不得 `STOP`；`turn_speed ≤ cruise_speed ≤ min(VEHICLE_MAX_SPEED_CM_S, WHEEL_TARGET_MAX_CM_S)`；`ROUTE_REPEAT_COUNT` 默认 `1U`（跑完 1 圈停机，且 `route_init()` 拒绝“仅 1 行 `STOP` 且 `repeat_count == 0U`”）；行数上限 `ROUTE_MAX_STEPS = 64`。
-- **HEXAGON 通用 INS 圆弧绕环**：按当前入口航向动态锚定圆心（`R = HEXAGON_ARC_RADIUS_CM`），`turn_approach_cm == 0` 默认走 `HEXAGON_ARC_APPROACH_CM` 直行到切点，匀速绕环至满足转角/弧长条件交棒 `ROUTE_CLEARING`（曲率前馈统一按 `ODOMETRY_HEADING_SCALE` 缩放并使用零滞后陀螺角速度）。详见 [`docs/hexagon.md`](docs/hexagon.md)。
+- **HEXAGON 通用 INS 圆弧绕环**：按当前入口航向动态锚定圆心（`R = HEXAGON_ARC_RADIUS_CM`），优先使用表内半径，接近距为 0 时纯 INS 行立即起弧，通用环岛直行 `HEXAGON_ARC_APPROACH_CM` 到切点，匀速绕环至满足转角/弧长条件交棒 `ROUTE_CLEARING`（曲率前馈统一按 `ODOMETRY_HEADING_SCALE` 缩放并使用零滞后陀螺角速度）。详见 [`docs/hexagon.md`](docs/hexagon.md)。
 
 ---
 
@@ -361,7 +440,7 @@ B 赛道三角形第 4 步（第二个右转 120°）在 16 路模式下可识�
 | 位置 | 常量 / 字段 | 说明 |
 |---|---|---|
 | `control_config.h` | `BLACKBOX_LOG_ENABLED` | 黑匣子日志开关：默认 `1`（开启 `navigation_trace`/`turn_trace`/`turn_exit`/`stop_snapshot`）；设 `0` 或 `-DBLACKBOX_LOG_ENABLED=0` 关闭后运行时不记录黑匣子数据并释放对应 RAM/Flash |
-| `motion_config.h` | `PRESET_ROUTE_ENABLED` / `ROUTE_TRACK_SIDE` / `ROUTE_GRID_MODE` / `STEER_INNER_MODE` / `ESC_ENABLED` | 默认 `PRESET_ROUTE_ENABLED=1`（赛道 A · 九宫格 138，`-DPRESET_ROUTE_ENABLED=0` 切纯巡线）+ `1` 一阶 LADRC + `ESC_ENABLED=1` |
+| `motion_config.h` | `PRESET_ROUTE_ENABLED` / `ROUTE_TRACK_SIDE` / `ROUTE_GRID_MODE` / `STEER_INNER_MODE` / `ESC_ENABLED` | 默认 `PRESET_ROUTE_ENABLED=1`（赛道 A · 九宫格 138，`-DPRESET_ROUTE_ENABLED=0` 切纯巡线）+ `1` 一阶 LADRC + `ESC_ENABLED=0` |
 | `motion_config.h` | `OUTER_KP1/KP2/EDGE_KP2/KD_RAD_S` / `LADRC_B0/WC/WO` | 外环二次项 PD 与内环 500 Hz LADRC 核心整定参数 |
 | `motion_config.h` | `ROUTE_START_X_CM/Y_CM/HEADING_RAD` | 随 `ROUTE_SCHEME_SELECT` 自动切换赛道 A `(51.8128, 158.2066, -π/2)` / 赛道 B `(51.8128, 121.7934, +π/2)` |
 | 同上 | `CORNER_ARC_RADIUS_CM`、`CORNER_ARC_GRID_RADIUS_CM`、`HEXAGON_ARC_*` | 全局圆弧半径（`11.5 cm`）、九宫格单步半径（`9.5 cm`，支持表内 `arc_radius_cm` 覆盖）及环岛几何 |
@@ -395,7 +474,12 @@ B 赛道三角形第 4 步（第二个右转 120°）在 16 路模式下可识�
 
 ```mermaid
 flowchart LR
-    GRAY[16路灰度 5-GPIO复用: 总线健康门控/极性/3帧多数滤波] --> OUTER[外环: C1边缘增强二次项PD I=0 -> omega_ref]
+    GRAY[16路灰度复用 / 总线健康门控 / 极性 / 3帧多数滤波] -->|可靠单区| OUTER[外环: C1边缘增强二次项PD I=0 -> omega_ref]
+    GRAY -->|位姿巡线同一缺口连续3帧| SPLIT[仅补算窄线中心并限速] --> OUTER
+    GRAY -->|16路 KEEP 直边| DASH[位置连续且方向匹配的实线]
+    DASH -->|实线质心纠偏并限制出口轴偏角| HOLD
+    DASH -->|守线侧实线消失时保留最后可靠纠偏方向| HOLD
+    DASH -->|宽带或外侧突跳| HOLD
     GRAY --> HOLD[全白/全黑/斑马线: 冻结PD + 锁前20ms历史陀螺航向 / 纯巡线锐角搜索]
     GRAY --> EVID[可选路径: 中心历史/分支/倒角同侧边线]
     IMU[MPU6050 ±2000dps: 15B Burst] --> RATE[零滞后陀螺角速度 gyro_z_rate]
@@ -408,9 +492,18 @@ flowchart LR
     HOLD --> INNER
     RATE --> INNER
     INNER --> MIX[outer_targets 差速混合 / 转向优先限幅]
-    EVID -->|八字出口19cm后确认长直道或34cm兜底| ROUTE[可选路径状态机 / 滚动圆弧 / 环岛]
+    ODO -->|八字出口纯惯导投影或段距兜底| ROUTE[可选路径状态机 / 滚动圆弧 / 环岛]
+    ODO -->|虚线三弯离口重建原点后分段兜底| ROUTE
+    EVID -->|虚线三弯各自门禁后确认| ROUTE
+    EVID -->|九宫格入口探头到位且近期居中时可确认分离双臂| ROUTE
+    EVID -->|九宫格各弯到角且下一步过门禁时交接同侧强分支| ROUTE
+    EVID -->|跨U后同一单路缺口窄带连续三帧可确定捕线原点| ROUTE
+    EVID -->|首弧前窄线纠偏、X里程校正及出口捕线| ROUTE
+    ODO -->|切点里程与局部位置| ROUTE
+    HEAD -->|连续圆弧累计转角| ROUTE
     ROUTE -->|圆弧出弯锚点与目标航向| HOLD
     ODO -->|相对出口轴的横偏| HOLD
+    RATE -->|KEEP入弧偏航滞后时加强差速| ROUTE
     ROUTE --> MIX
     ODO --> SPEED[双轮速度环 + 弯前撤前馈]
     MIX --> SPEED
@@ -436,13 +529,24 @@ stateDiagram-v2
     IMU_INIT --> IDLE: 成功用 IMU / 失败降级编码器
     IDLE --> GAP_HOLD: 人工 START(校验灰度总线) + 5s延时 + 可选ESC预增压 (方框内未压线: 保持初始姿态直行捕线, 不计距、忽略方框边缘全白)
     IDLE --> TRACKING: 人工 START(校验灰度总线) + 5s延时 + 可选ESC预增压 + 已压连续有效线
+    TRACKING --> TRACKING: KEEP并线时锁航向保速最多60ms或8cm，连续3帧实线恢复纠偏
+    TRACKING --> GAP_HOLD: KEEP孤立虚线或并线超窗，出弯按最后可靠实线偏向保持，沿用原失线预算
     TRACKING --> GAP_HOLD: 全白0x00 / 全黑0xFF / 多区域斑马线 (锁20ms前历史航向或锐角搜线)
     GAP_HOLD --> TRACKING: 连续3帧可靠窄线恢复(方框发车捕线后起算距离)
+    GAP_HOLD --> TRACKING: 16路位姿巡线连续3帧确认同一单路缺口，仅用于纠偏
     GAP_HOLD --> STOPPED: LOST_LINE_STOP_ENABLED=1且超400ms/15cm(位姿有界失线2000ms/30cm，方框捕线超3000ms/80cm; 纯巡线搜线超1200ms/40cm)
     TRACKING --> ROUTE_MANEUVER: PRESET_ROUTE_ENABLED=1 门禁+节点确认(制动/圆弧/枢轴/离口)
+    GAP_HOLD --> ROUTE_MANEUVER: 九宫格入口分离双臂经距离与多帧确认后检查轮速
+    ROUTE_MANEUVER --> ROUTE_MANEUVER: 九宫格到角后按下一步门禁交接强分支，后续灰度和轮速确认后起转
+    ROUTE_MANEUVER --> ROUTE_MANEUVER: 格内圆弧离口窄线纠偏保留内轮目标
+    ROUTE_MANEUVER --> ROUTE_MANEUVER: KEEP圆弧通过入口轮速门禁后立即建立差速，偏航跟上后恢复常规控制
     ROUTE_MANEUVER --> ROUTE_MANEUVER: 起点第一弯到角且同侧窄线靠边时提前离口，重新确认第二弯
+    ROUTE_MANEUVER --> GAP_HOLD: 跨U后连续三帧相同缺口窄带完成离口，等待可靠线
+    ROUTE_MANEUVER --> ROUTE_MANEUVER: 三角形首弧前窄线纠偏，X附近锁航向并仅校正里程，转240度后直穿再转120度
+    ROUTE_MANEUVER --> TRACKING: 末弧后直行至少18cm，航向对准且连续3帧捕线
+    ROUTE_MANEUVER --> STOPPED: 三角形窗口超限或出口捕线超30cm或2s
     ROUTE_MANEUVER --> GAP_HOLD: 圆弧离口未捕线，保留角点并按出口横偏纠正
-    ROUTE_MANEUVER --> TRACKING: 过弯离口稳定解锁，八字出口按确认时的接近距回正
+    ROUTE_MANEUVER --> TRACKING: 八字回正保持至少12cm且航向达标后恢复巡线
     ROUTE_MANEUVER --> STOPPED: 终点STOP完成或动作超时故障
     TRACKING --> STOPPED: 堵转 / 确认反向 / 3D拿起 / 500Hz超预算 / 灰度总线故障
     STOPPED --> IDLE: 复位或人工重新 START

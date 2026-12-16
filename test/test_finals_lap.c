@@ -1,0 +1,457 @@
+/* 决赛全程闭环。直接调用实际编译的灰度、里程、路径表、控制器和风扇斜坡。
+ * 轨道用 A 的坐标描述，B 的传感器、轮速与陀螺镜像。绝不把仿真位姿传入固件。
+ * 计时从发车框中开始驱动到程序报完赛，风扇已预充。 */
+#include "line_follow.h"
+#include "esc.h"
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <string.h>
+_Static_assert(GRAY_CHANNEL_COUNT == 16 && CONTROL_PERIOD_MS == 2, "16 sensors at 500 Hz");
+#define DT 0.002
+#define M (ROUTE_SCHEME_IS_B ? -1.0 : 1.0)
+#define PI 3.14159265358979323846
+#define JX (375.0 + 120 * 1.4142135623730951 + 30)
+#define TX (JX + 87.4)
+#define CX (TX + 100)
+#define CY (65 + 76.94208842938134)
+#define FX (51.8128 + 15)
+#define FY (CY + 76.94208842938134 + 15)
+#define U0X (CX - 20 * 1.7320508075688772 + 16.94208842938134 * 1.7320508075688772)
+static double clamp(double x, double a, double b) { return x < a ? a : x > b ? b : x; }
+typedef struct {
+    double x, y, dx, dy, inv, minx, maxx, miny, maxy;
+    int dash;
+} Strip;
+static Strip tape[128];
+static int nt;
+static void line(double x, double y, double u, double v, int dash)
+{
+    double a = u - x, b = v - y;
+    assert(nt < 128 && a * a + b * b > 0);
+    tape[nt++] = (Strip){
+        x,   y, a, b, 1 / (a * a + b * b), fmin(x, u) - 8, fmax(x, u) + 8, fmin(y, v) - 8, fmax(y, v) + 8,
+        dash};
+}
+static void solid(double x, double y, double u, double v) { line(x, y, u, v, 0); }
+/* 赛道实线尺寸保持不变。虚线端点来自 A/B 照片的角点投影估计，单位 cm。
+ * 三边分别独立铺设，末条虚线越过折角。注意第一段与后两段的虚线在车身异侧。 */
+static void layout(double gap_shift, double phase)
+{
+    nt = 0;
+    double sx = 225 + 27.4 / sqrt(3) - 178.4 - 15 / sqrt(2);
+    double sy = 97.6 + 15 / sqrt(2) + 50;
+    solid(sx - 15, sy, sx + 15, sy);
+    solid(sx - 15, sy, sx - 15, sy + 40);
+    solid(sx + 15, sy, sx + 15, sy + 40);
+    solid(sx - 15, sy + 40, sx + 15, sy + 40);
+    solid(sx, sy, sx, sy - 50);
+    sx += 15 / sqrt(2);
+    solid(sx - 15 / sqrt(2), sy - 50, sx, 97.6);
+    solid(sx, 97.6, sx + 30, 97.6);
+    solid(sx + 30, 97.6, sx + 30, 157.6);
+    solid(sx + 90, 97.6, sx + 90, 157.6);
+    solid(sx + 30, 157.6, sx + 90, 157.6);
+    for (int i = 0; i < 60; i += 4)
+        line(sx + 30 + i, 127.6, sx + 32 + i, 127.6, 1);
+    double x = 225 + 27.4 / sqrt(3);
+    solid(sx + 90, 97.6, x + 50, 97.6);
+    solid(x + 50, 97.6, x + 25, 97.6 - 25 * sqrt(3));
+    solid(x + 25, 97.6 - 25 * sqrt(3), 225, 125);
+    solid(225, 125, 375, 125);
+    for (int i = 0; i <= 120; i += 40)
+        for (int j = -1; j <= 1; j += 2)
+            solid(375 + i / sqrt(2), 125 + i * j / sqrt(2), 375 + (i + 120) / sqrt(2),
+                  125 + (i - 120) * j / sqrt(2));
+    solid(JX - 30, 125, JX, 125);
+    solid(JX, 125, JX, 205);
+    solid(JX, 205, TX, 205);
+    solid(TX, 205, TX, 65);
+    static const double photo_a[][2] = {{-1, 18}, {27, 46},  {53, 73},  {5, 23},  {31, 44},
+                                        {52, 66}, {72, 86},  {-5, 10},  {19, 34}, {44, 61},
+                                        {69, 82}, {90, 106}, {116, 133}};
+    static const double photo_b[][2] = {{-1, 14}, {22, 36}, {44, 58}, {62, 70},   {7, 19},
+                                        {32, 45}, {53, 65}, {73, 86}, {-5, 8},    {17, 31},
+                                        {40, 53}, {60, 73}, {80, 93}, {100, 112}, {121, 134}};
+    const int b = M < 0;
+    const double (*interval)[2] = b ? photo_b : photo_a;
+    int first = b ? 4 : 3;
+    for (int k = 0; k < (b ? 15 : 13); k++) {
+        double d = interval[k][0] + phase, e = interval[k][1] + phase;
+        double gap = gap_shift + (k < first ? 5.0 : k < first + 4 ? 4.8 : b ? 4.0 : 3.5);
+        if (k < first)
+            line(JX + gap, 125 + d, JX + gap, 125 + e, 1);
+        else if (k < first + 4)
+            line(JX + d, 205 + gap, JX + e, 205 + gap, 1);
+        else
+            line(TX + gap, 205 - d, TX + gap, 205 - e, 1);
+    }
+    /* 八字斜边直接接到上下实线端点，保留底部 15 cm 短接线。 */
+    solid(TX, 65, CX + 25, 65);
+    for (int j = -1; j <= 1; j += 2) {
+        double y = CY + j * (CY - 65), u = CX - 20 * sqrt(3);
+        solid(U0X, y, u, CY + 60 * j);
+        solid(u, CY + 60 * j, u, CY + 20 * j);
+        solid(u, CY + 20 * j, CX, CY);
+        double px = CX + 50 * cos(PI / 5), py = CY + j * 50 * sin(PI / 5);
+        solid(CX, CY, px, py);
+        solid(px, py, CX + 25, y);
+        if (j > 0)
+            solid(U0X, y, CX + 25, y);
+    }
+    solid(CX + 25, FY - 15, CX + 25, FY);
+    solid(CX + 25, FY, FX, FY);
+    solid(FX, FY - 5, FX, FY + 5);
+}
+static uint16_t read_tape(double x, double y, double h, double width)
+{
+    double c = cos(h), s = sin(h), r = width * .5;
+    x += GRAY_FORWARD_OFFSET_CM * c;
+    y += GRAY_FORWARD_OFFSET_CM * s;
+    uint16_t mask = 0;
+    for (int n = 0; n < nt; n++) {
+        const Strip *p = &tape[n];
+        if (x < p->minx || x > p->maxx || y < p->miny || y > p->maxy)
+            continue;
+        double u = x - p->x, v = y - p->y;
+        double tmid = (u * p->dx + v * p->dy) * p->inv, dt = (-s * p->dx + c * p->dy) * p->inv;
+        for (unsigned i = 0; i < 16; i++) {
+            double side = M * (i * .8 - 6);
+            double t = tmid + dt * side;
+            if ((t < 0 || t > 1) && p->dash)
+                continue;
+            t = clamp(t, 0, 1);
+            double a = u - s * side - t * p->dx, b = v + c * side - t * p->dy;
+            if (a * a + b * b <= r * r)
+                mask |= 1U << i;
+        }
+    }
+    return mask;
+}
+#include "finals_dynamics.h"
+static double wheel(double v, double pwm, bool drive, double throttle, double gain)
+{
+    double tau = !drive ? .350 : pwm == 0 ? .045 : .040;
+    double nv = drive ? pwm * gain * VEHICLE_MAX_SPEED_CM_S / 255.0 : 0;
+    return fmax(0, v + clamp((nv - v) * (1 - exp(-DT / tau)), -(700 + 220 * throttle) * DT, 1200 * DT));
+}
+/* 每条路径的 19 个格点（含起点、重访及需直穿的交点），十位 r、个位 c。 */
+static const unsigned grid[][19] = {
+    {0, 1, 11, 10, 0, 1, 11, 12, 2, 3, 13, 12, 22, 32, 31, 21, 22, 32, 33},
+    {0, 10, 11, 21, 20, 10, 11, 12, 2, 3, 13, 12, 22, 23, 33, 32, 22, 23, 33},
+    {0, 10, 11, 21, 20, 10, 11, 1, 2, 12, 11, 21, 22, 32, 31, 21, 22, 23, 33},
+    {0, 1, 11, 21, 20, 10, 11, 21, 22, 12, 13, 23, 22, 32, 31, 21, 22, 32, 33}};
+
+enum { SCALED, ROLLING, FRICTION, FIELD };
+typedef struct {
+    int model, seed;
+    bool early_corner;
+    int obstruction; /* [25] 门禁至授权期间的传感器遮挡场景，0 为原图。 */
+    double width, offset, yaw;
+    double gap_shift, phase;
+    double scale, lag, bias, mismatch;
+} Trial;
+
+typedef struct {
+    unsigned count, failures, slowest, fastest, fallback;
+    double time, grid_ms, jog_ms, eight_ms, max_grid, max_jog, max_cross, max_exit;
+} Scores;
+
+static double grid_distance(int point, double x, double y)
+{
+    int r = point / 10, c = point % 10;
+    return hypot(375 + (r + c) * 40 / sqrt(2) - x, 125 + (r - c) * 40 / sqrt(2) - y);
+}
+
+static void simulate(Trial trial, Scores *scores)
+{
+    int model = trial.model, seed = trial.seed;
+    layout(trial.gap_shift, trial.phase);
+    const double cruise = ESC_ENABLED ? ESC_CRUISE_THROTTLE : 0;
+    EscRamp fan = {.active = true, .precharge_done = true, .throttle = cruise};
+    Body b = {.x = 51.8128 + trial.offset, .y = 158.2066 + 23, .h = -PI / 2 + trial.yaw};
+    prepare(&b, cruise, seed);
+    double vl = 0, vr = 0, dl = 0, dr = 0;
+    OdometryCalibration cal = {LEFT_WHEEL_DIAMETER_CM,
+                               RIGHT_WHEEL_DIAMETER_CM,
+                               LEFT_COUNTS_PER_WHEEL_REV,
+                               RIGHT_COUNTS_PER_WHEEL_REV,
+                               WHEEL_TRACK_CM,
+                               ENCODER_LEFT_SIGN,
+                               ENCODER_RIGHT_SIGN,
+                               true};
+    LineFollow f;
+
+    assert(route_count == 33);
+    line_follow_init(&f, cal, route, route_count, NULL, NULL);
+    GraySensor gray;
+    gray_sensor_init(&gray);
+    EncoderCounts counts = {0};
+    double imu = 0, gyro = 0, omega = 0;
+    for (unsigned t = 2; t <= 10; t += 2)
+        line_follow_update_heading_sample(&f, gray_classify(0, true, 0), counts, t, DT, t == 10,
+                                          HEADING_SAMPLE_OK, 0);
+    assert(f.start_line_seeking);
+    int prev = -1;
+    unsigned tt[33] = {0};
+    int mode = ROUTE_SCHEME_SELECT >= 7 ? 3 : (ROUTE_SCHEME_SELECT - 1) % 3;
+    int skip = (int[]){18, 12, 22, 8}[mode];
+    double near[19], jog[4], cross = INFINITY, branch = INFINITY, exit_err = INFINITY;
+    for (int i = 0; i < 19; i++)
+        near[i] = INFINITY;
+    for (int i = 0; i < 4; i++)
+        jog[i] = INFINITY;
+    int t;
+    int order_ok = 1;
+    unsigned obscured = 0;
+    bool ins_seen = false, shifted = false;
+    LineFollow shadow;
+    bool checking_return = false;
+    unsigned ins_steps = 0;
+    const bool trace = getenv("EIGHT_TRACE") && trial.width == 2.5 && !trial.offset && !trial.yaw && seed <= 1;
+    uint16_t mask = 0;
+    for (t = 12; t <= 60010; t += 2) {
+        RoutePlanner *p = &f.route;
+        /* 模拟现场首弯在 40～42 cm 就扫到横臂。只挪仿真车轴，保留控制器里程。 */
+        if (trial.early_corner && !shifted && p->index == 25 &&
+            f.odometry.distance_cm - p->origin_cm >= 36.f) {
+            b.y = 183;
+            shifted = true;
+        }
+        mask = read_tape(b.x, b.y, b.h, trial.width);
+        /* 在滤波之前替换观测，不写路径状态。即使始终有笔直中心线也必须转弯。 */
+        if (trial.obstruction && p->index == 25 &&
+            (p->state == ROUTE_FOLLOW || p->state == ROUTE_CANDIDATE) &&
+            f.odometry.distance_cm - p->origin_cm >= 46.f) {
+            const uint16_t masks[] = {0, 0, 0x0180, M > 0 ? 0x0007 : 0xe000, GRAY_MASK_ALL};
+            mask = masks[trial.obstruction];
+            obscured++;
+        }
+        GrayObservation o = gray_sensor_update(&gray, GRAY_INVERT_ENABLED ? (uint16_t)~mask : mask,
+                                               line_follow_have_recent_position(&f, t), f.reliable_position);
+        counts.left = (uint16_t)((int)(dl / f.odometry.left_cm_per_count) * ENCODER_LEFT_SIGN);
+        counts.right = (uint16_t)((int)(dr / f.odometry.right_cm_per_count) * ENCODER_RIGHT_SIGN);
+        /* 对照车与原车共用轮速和惯导，从入口确认到长直线只替换灰度输入。 */
+        if (p->return_axis_valid) {
+            if (!checking_return) {
+                shadow = f;
+                checking_return = true;
+            }
+            const uint16_t stripes[] = {0, 0xFFFF, 0x0180, 0x0030, 0x0C00};
+            GrayObservation alt = gray_classify(stripes[(t / 20) % 5], true, 0);
+            line_follow_set_imu_yaw_rate(&shadow, true, gyro * M);
+            line_follow_update_heading_sample(&shadow, alt, counts, t, DT, false, HEADING_SAMPLE_OK, imu * M);
+        }
+        line_follow_set_imu_yaw_rate(&f, true, gyro * M);
+        line_follow_update_heading_sample(&f, o, counts, t, DT, false, HEADING_SAMPLE_OK, imu * M);
+        int i = (int)p->index;
+        if (trace && i >= 28 && prev < 32)
+            printf("T %d %d %d %d %d %.3f %.3f %.3f %.3f %.3f\n", model, seed, t, i, p->state,
+                   b.x - CX, b.y - 65, remainder(b.h - PI, 2 * PI) * 180 / PI,
+                   p->return_pos, p->ins_trigger_progress_cm);
+
+        assert(i >= 0 && i < 33);
+        if (checking_return) {
+            assert(shadow.route.index == p->index && shadow.route.state == p->state);
+            if (i >= 28 && i <= 31) {
+                assert(p->return_axis_valid);
+                ins_steps |= 1U << (i - 28);
+                assert(shadow.left_target_cm_s == f.left_target_cm_s && shadow.right_target_cm_s == f.right_target_cm_s);
+                assert(shadow.command.left == f.command.left && shadow.command.right == f.command.right);
+            } else {
+                assert(i == 32 && !p->return_axis_valid && ins_steps == 15 && p->ins_trigger_by_distance &&
+                       p->ins_trigger_progress_cm >= EIGHT_RETURN_MIN_CM &&
+                       p->ins_trigger_progress_cm < EIGHT_RETURN_CM &&
+                       p->return_pos >= EIGHT_RETURN_PROJECTION_CM - p->return_lead_cm &&
+                       p->return_lead_cm >= 0 && p->return_lead_cm <= 7 &&
+                       f.odometry.distance_cm - p->clear_cm >= EIGHT_ALIGN_CM &&
+                       fabs(f.odometry.heading_rad - p->line_exit_heading_rad) <= POST_TURN_ALIGNED_HEADING_RAD &&
+                       shadow.route.ins_trigger_progress_cm == p->ins_trigger_progress_cm);
+                checking_return = false;
+            }
+        }
+        if (i == 25 && p->state == ROUTE_EXECUTING && !ins_seen) {
+            const TurnExitDiagnostics *record = &f.turn_exit[25];
+            ins_seen = p->last_confirmed_kind == JUNCTION_EVIDENCE_INS && record->inertial_entry &&
+                       record->confirm_progress_cm >= (trial.early_corner ? 40.f : 52.f) &&
+                       (!trial.early_corner || record->confirm_progress_cm < 44.f) &&
+                       record->confirm_progress_cm <= DASH_INS_TRIGGER_CM + DASH_INS_WINDOW_CM &&
+                       !p->passing_junction && route_uses_corner_arc(p);
+        }
+        /* 首弯不能借终点长直线绕行。提前扫到真角时另检查 6 cm 横偏。 */
+        if ((i == 25 || i == 26) && b.y >= (trial.early_corner ? 211 : FY - 15))
+            order_ok = 0;
+        if (i >= 25 && i <= 27) {
+            const float latest[] = {DASH_INS_TRIGGER_CM, DASH_INS_MIDDLE_CM, DASH_INS_LAST_CM};
+            if (i == 27 && p->state == ROUTE_EXECUTING &&
+                f.turn_exit[i].confirm_progress_cm < DASH_INS_LAST_MIN_CM)
+                order_ok = 0;
+            if (!p->dash_ins_armed || (p->state == ROUTE_EXECUTING &&
+                (p->passing_junction || !route_uses_corner_arc(p) ||
+                 f.turn_exit[i].confirm_progress_cm > latest[i-25] + DASH_INS_WINDOW_CM)))
+                order_ok = 0;
+        }
+        if (i == 28 && p->dash_ins_armed)
+            order_ok = 0;
+        if (i != prev) {
+            if (i != prev + 1)
+                order_ok = 0;
+            tt[i] = t - 10;
+            if (i == 32) {
+                if (ins_steps != 15 || fabs(remainder(b.h - PI, 2 * PI)) > .12)
+                    order_ok = 0;
+                exit_err = fabs(b.y - FY);
+            }
+            prev = i;
+        }
+        /* 独立按车轴的物理真值验路线。按顺序检查直穿点和目标点，防止跳格。
+         * 0..32 行必须逐一通过，车在 T 杠处停车才算成功。 */
+        if (i >= 6 && i <= 23) {
+            int k = i - 6 + (i >= skip);
+            if (i == skip) {
+                near[k - 1] = fmin(near[k - 1], grid_distance(grid[mode][k - 1], b.x, b.y));
+                if (near[k - 1] > 11 && grid_distance(grid[mode][k], b.x, b.y) < 11)
+                    order_ok = 0;
+            }
+            near[k] = fmin(near[k], grid_distance(grid[mode][k], b.x, b.y));
+        }
+        if (i >= 24 && i < 28) {
+            const double px[] = {JX, JX, TX, TX}, py[] = {125, 205, 205, 65};
+            jog[i - 24] = fmin(jog[i - 24], hypot(b.x - px[i - 24], b.y - py[i - 24]));
+        }
+        if (i == 28)
+            branch = fmin(branch, hypot(b.x - U0X, b.y - 65));
+        if (i == 30 || i == 29)
+            cross = fmin(cross, hypot(b.x - CX, b.y - CY));
+        if (f.state == LINE_STOPPED || p->state == ROUTE_RECOVERING || p->failure)
+            break;
+        bool drive = f.command.enabled && (f.command.left != 0 || f.command.right != 0);
+        double throttle = esc_ramp_update(&fan, ESC_ENABLED, line_follow_recommended_esc_throttle(&f),
+                                          ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, ESC_SLEW_PER_S, DT);
+        /* 现场数据只覆盖关扇八字。其余路段沿用摩擦模型。 */
+        bool field_active = model == FIELD && p->return_axis_valid;
+        double nl = (field_active ? field_wheel : wheel)(vl, f.command.left, drive, throttle, 1 + trial.mismatch),
+               nr = (field_active ? field_wheel : wheel)(vr, f.command.right, drive, throttle, 1 - trial.mismatch);
+        double l = (vl + nl) * .5 * DT, r = (vr + nr) * .5 * DT;
+        dl += l;
+        dr += r;
+        if (field_active) {
+            omega = field_advance(&b, M > 0 ? vl : vr, M > 0 ? nl : nr, M > 0 ? vr : vl, M > 0 ? nr : nl);
+        } else if (model >= FRICTION) {
+            omega = advance(&b, M > 0 ? vl : vr, M > 0 ? nl : nr, M > 0 ? vr : vl, M > 0 ? nr : nl, throttle,
+                            seed);
+        } else {
+            double speed = .5 * (l + r) / DT;
+            double roll = M * (l - r) / (DT * WHEEL_TRACK_CM) * (model == 1 ? 1 : ODOMETRY_HEADING_SCALE);
+            omega = roll;
+            b.x += speed * DT * cos(b.h + omega * .5 * DT);
+            b.y += speed * DT * sin(b.h + omega * .5 * DT);
+            b.h += omega * DT;
+        }
+        gyro += (omega * trial.scale + trial.bias - gyro) * DT / (DT + trial.lag);
+        imu += gyro * DT;
+        vl = nl;
+        vr = nr;
+    }
+
+    double grid_error = 0, jog_error = 0;
+    for (int i = 0; i < 19; i++)
+        grid_error = fmax(grid_error, near[i]);
+    for (int i = 0; i < 4; i++)
+        jog_error = fmax(jog_error, jog[i]);
+    scores->count++;
+    if ((trial.early_corner && !shifted) || !ins_seen || (trial.obstruction && obscured < 3) || !order_ok ||
+        f.stop_reason != LINE_STOP_ROUTE_COMPLETE || prev != 32 || f.route.failure ||
+        f.route.navigation_recoveries || grid_error > 11 || jog_error > 10 || branch > 14 || cross > 10 ||
+        exit_err > 6 || fabs(b.y - FY) > 5 || fabs(b.x - FX - 11) > 4) {
+        if (scores->failures++ < 5)
+            fprintf(stderr,
+                    "FAIL scheme=%d fan=%d model=%d seed=%d scene=%d ins=%d width=%g offset=%g yaw=%g gap=%g "
+                    "phase=%g gain=%g lag=%g bias=%g drive=%g step=%d stop=%d failure=%d ms=%d xy=%.1f,%.1f "
+                    "mask=%04x grid=%.1f jog=%.1f fork=%.1f center=%.1f exit=%.1f\n",
+                    ROUTE_SCHEME_SELECT, ESC_ENABLED, model, seed, trial.obstruction, ins_seen, trial.width,
+                    trial.offset, trial.yaw, trial.gap_shift, trial.phase, trial.scale, trial.lag, trial.bias,
+                    trial.mismatch, prev, f.stop_reason, f.route.failure, t - 10, b.x, b.y, mask, grid_error,
+                    jog_error, branch, cross, exit_err);
+        return;
+    }
+    unsigned ms = t - 10;
+    scores->time += ms;
+    scores->grid_ms += tt[24] - tt[6];
+    scores->jog_ms += tt[28] - tt[24];
+    scores->eight_ms += tt[32] - tt[28];
+    if (!scores->fastest || ms < scores->fastest)
+        scores->fastest = ms;
+    if (ms > scores->slowest)
+        scores->slowest = ms;
+    scores->fallback += f.route.ins_trigger_progress_cm >= EIGHT_RETURN_CM;
+    scores->max_grid = fmax(scores->max_grid, grid_error);
+    scores->max_jog = fmax(scores->max_jog, jog_error);
+    scores->max_cross = fmax(scores->max_cross, cross);
+    scores->max_exit = fmax(scores->max_exit, exit_err);
+}
+
+int main(int argc, char **argv)
+{
+    bool blind = argc > 1 && !strcmp(argv[1], "blind");
+    bool early = argc > 1 && !strcmp(argv[1], "early");
+    bool full = early || blind || (argc > 1 && !strcmp(argv[1], "full"));
+    bool field = argc > 1 && !strcmp(argv[1], "field");
+    if (field && ESC_ENABLED) return 2;
+    full |= field;
+    bool stress = argc > 1 && !strcmp(argv[1], "stress");
+    if (argc > 1 && !full && !stress && strcmp(argv[1], "smoke"))
+        return 2;
+    int failed = 0;
+    for (int model = field ? FIELD : stress ? FRICTION : SCALED; model <= (field ? FIELD : FRICTION); model++) {
+        Scores a = {0};
+        if (stress) {
+            /* 组合误差与不同地面种子。仅改变物理模型和传感器数据。 */
+            for (int i = 0; i < 1792; i++) {
+                Trial t = {.model = model,
+                           .seed = i + 1,
+                           .width = 2 + .5 * (i % 3),
+                           .offset = i % 5 * .5 - 1,
+                           .yaw = ((i / 5) % 3 - 1) * .03,
+                           .gap_shift = (i % 4 - 1) * .25,
+                           .phase = (i % 7 - 3) * .75,
+                           .scale = 1 + ((i / 3) % 3 - 1) * .01,
+                           .lag = .003,
+                           .bias = (i % 2 ? -.005 : .005),
+                           .mismatch = (i / 2 % 2 ? -.01 : .01)};
+                simulate(t, &a);
+            }
+        } else {
+            int n = full ? 1 : 0;
+            for (int width = 0; width < 3; width++)
+                for (int offset = -n; offset <= n; offset++)
+                    for (int yaw = -n; yaw <= n; yaw++)
+                        for (int j = 0; j <= (full && model >= FRICTION ? 2 : 0); j++) {
+                            Trial t = {.model = model,
+                                       .early_corner = early,
+                                       .seed = full ? j : width,
+                                       .width = 2 + .5 * width,
+                                       .offset = full ? offset : width - 1,
+                                       .yaw = full ? yaw * .03 : (1 - width) * .03,
+                                       .scale = 1};
+                            if (blind) {
+                                for (t.obstruction = 1; t.obstruction <= 4; t.obstruction++)
+                                    simulate(t, &a);
+                            } else
+                                simulate(t, &a);
+                        }
+        }
+        unsigned ok = a.count - a.failures;
+        if (a.failures)
+            failed = 1;
+        double n = ok ? ok * 1000. : 1.;
+        printf("%s suite=%s scheme=%d fan=%d model=%d laps=%u/%u mean=%.3f range=%.3f..%.3f grid=%.3f "
+               "jog=%.3f eight=%.3f fallback=%u max_grid=%.2f max_jog=%.2f max_cross=%.2f max_exit=%.2f\n",
+               a.failures ? "FAIL" : "PASS", argc > 1 ? argv[1] : "smoke", ROUTE_SCHEME_SELECT, ESC_ENABLED,
+               model, ok, a.count, a.time / n, a.fastest * .001, a.slowest * .001, a.grid_ms / n,
+               a.jog_ms / n, a.eight_ms / n, a.fallback, a.max_grid, a.max_jog, a.max_cross, a.max_exit);
+    }
+    return failed;
+}
