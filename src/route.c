@@ -302,6 +302,38 @@ static uint8_t branch_sides(GrayObservation o)
 }
 
 #if GRAY_CHANNEL_COUNT == 16U
+/* B 赛道连续三个右转 120° 枢轴的中间短边。来线偏右时，顶点的
+ * 两条线可能全在中心区外。仅让同侧分叉或宽带延续这段窄线历史。 */
+static bool offset_apex(RoutePlanner *p, GrayObservation o, float d, bool adjacent)
+{
+    const RouteStep *s = &p->steps[p->index];
+    if (p->index != 4U || p->count <= 5U ||
+        s->action != CUSTOM_TURN || s->corner_arc_enabled || s->angle_deg != 120.0f ||
+        p->steps[3].angle_deg != 120.0f || p->steps[5].angle_deg != 120.0f ||
+        s->segment_length_cm <= 0)
+        return false;
+
+    float progress = d - p->origin_cm;
+    if (progress >= 0 && progress < sizeof p->apex_mask_by_cm / sizeof p->apex_mask_by_cm[0])
+        p->apex_mask_by_cm[(unsigned)progress] |= o.line_mask;
+
+    bool armed = p->apex_line_samples >= LINE_CONFIRM_SAMPLES;
+    if (adjacent && route_is_narrow_line(o) && o.white_count >= 2U &&
+        o.white_count <= JUNCTION_EDGE_MAX_WIDTH && o.position > JUNCTION_CENTER_LIMIT &&
+        o.position <= 4.5f) {
+        if (!armed) ++p->apex_line_samples;
+        return false;
+    }
+    p->apex_line_samples = 0;
+    bool continuing = p->state == ROUTE_CANDIDATE && p->candidate_kind == JUNCTION_EVIDENCE_OFFSET_APEX;
+    return adjacent && ((armed && p->state == ROUTE_FOLLOW) || continuing) &&
+           route_target_ready(p, d, true) &&
+           progress >= s->segment_length_cm - GRAY_FORWARD_OFFSET_CM &&
+           !(o.line_mask & GRAY_LEFT_HALF_MASK) && (o.line_mask & 0xC000U) &&
+           ((o.region_count == 2U && o.white_count >= 4U) ||
+            (o.region_count == 1U && o.white_count >= GRAY_HISTORY_WIDE_MIN_BITS));
+}
+
 static bool has_wide_gap16(uint16_t mask)
 {
     /* 桥接单路掉点后若仍存在 >=2 段分离白区，说明中间有 >=2 路蓝底间隙（如直道旁平行虚线），
@@ -360,6 +392,9 @@ static void reset_evidence(RoutePlanner *p, uint32_t now)
     p->arc_settle_rad = CORNER_ARC_SETTLE_RAD;
     p->line_exit_confirmed = p->turn_ended_on_line = p->capture_line_seen = false;
     p->ins_gap_samples = 0;
+#if GRAY_CHANNEL_COUNT == 16U
+    p->apex_line_samples = 0;
+#endif
     p->candidate_separated = false;
     p->candidate_kind = JUNCTION_EVIDENCE_NONE;
     p->candidate_sides = 0;
@@ -433,6 +468,9 @@ void route_start(RoutePlanner *p, float d, uint32_t now)
     p->ins_trigger_gap_samples = 0;
     p->ins_trigger_by_distance = false;
     memset(p->ins_mask_by_cm, 0, sizeof p->ins_mask_by_cm);
+#if GRAY_CHANNEL_COUNT == 16U
+    memset(p->apex_mask_by_cm, 0, sizeof p->apex_mask_by_cm);
+#endif
     p->arc_just_exited = p->arc_active = false;
     p->arc_exit_speed_cm_s = 0.0f;
     p->index = 0;
@@ -1498,6 +1536,14 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             /* 16 路门禁开启后，纯反侧单边证据（如 A 赛道右侧虚线 / B 赛道左侧虚线）不可能是目标 90° 转向角。 */
             kind = JUNCTION_EVIDENCE_NONE;
             sides = 0;
+        }
+        if (offset_apex(p, o, d, adjacent)) {
+            history = true;
+            kind = JUNCTION_EVIDENCE_OFFSET_APEX;
+            sides = 2U;
+        } else if (p->candidate_kind == JUNCTION_EVIDENCE_OFFSET_APEX) {
+            /* 偏线候选不能把历史借给下一帧的反侧分叉或孤立噪点。 */
+            history = false;
         }
 #endif
         bool smooth = !(fork_ready || bend_gate || straight_gap_entry || keep_line_end) &&

@@ -23,7 +23,7 @@
  *   - U 型阶梯缺口直冲（60×60×60 cm U 型槽顶边 60 cm 无白线区，规则允许不转弯直接冲过）：
  *     第2步采用 ROUTE_STRAIGHT_GAP(22.00f, 240, 240.0f, 50.0f)，在 step_L_top 即锁定 20 ms 历史航向与局部 2D 锚点，
  *     以 500 Hz 航向+横偏闭环高速直冲跨过 60 cm 无白线区（丢线不减速），越过 step_R_top 折角后连续 3 帧捕回窄线即归零重锚下一段；
- *   - 60° 等边三角形三处 120° 锐角折弯：仿真证实反绕 +240° 优弧多绕 ~250 cm 且侧滑更慢，故采用负压高速紧凑切点枢轴（turn=95 cm/s, 首处 A 提前起转 ap=0.5 cm、B 保持 5.5 cm，第二处 ap=5.5 cm，末处 Apex -> B 提前切入 ap=0.5 cm）；
+ *   - 60° 等边三角形三处 120° 锐角折弯：仿真证实反绕 +240° 优弧多绕 ~250 cm 且侧滑更慢，故采用负压高速紧凑切点枢轴（turn=95 cm/s, 首处 A 提前起转 ap=0.5 cm、B 提前起转 ap=2.5 cm，第二处 ap=5.5 cm，末处 Apex -> B 提前切入 ap=0.5 cm）；
  *   - 45° 3×3 菱形九宫格（40 cm/格）：单处直穿合并为 80 cm 直段（门禁 58 cm, c=185, t=55），
  *     格内 7~22 行统一采用局部 INS 小半径滚动圆弧（R=CORNER_ARC_GRID_RADIUS_CM，单格 28 cm / c=55 / t=55）；
  *   - 非九宫格直角弯（24~27 行）：采用 cruise==turn 零弯前降速（24 行 D_R->jog_L_top 保持 R=11.5 / 90 cm/s 兼顾 248 反弯切入；
@@ -167,7 +167,7 @@ const RouteStep route[] = {
     ROUTE_CUSTOM_TURN( 45.00f, 240, 100.0f,  -45.0f, false,  0.5f), /*  0: start_mid -> chamf_bot (-45°枢轴) */
     ROUTE_CUSTOM_TURN( 20.00f, 200, 100.0f,  -45.0f, false,  3.5f), /*  1: chamf_bot -> chamf_top (-45°枢轴) */
     ROUTE_STRAIGHT_GAP(22.00f, 240, 240.0f, 50.0f),                 /*  2: chamf_top -> step_L_top -> step_R_top (直冲跨过60cm U型缺口, 保持位姿丢线不减速) */
-    ROUTE_CUSTOM_TURN(128.00f, 240,  95.0f,  120.0f, false,  5.5f), /*  3: step_R_top -> R (过60°交叉X, R120负压枢轴) */
+    ROUTE_CUSTOM_TURN(128.00f, 240,  95.0f,  120.0f, false,  2.5f), /*  3: step_R_top -> R (过60°交叉X, R120负压枢轴) */
     ROUTE_CUSTOM_TURN( 32.00f, 200,  95.0f,  120.0f, false,  5.5f), /*  4: R -> Apex (R120负压枢轴) */
     ROUTE_CUSTOM_TURN( 66.00f, 240,  95.0f,  120.0f, false,  0.5f), /*  5: Apex -> B (过60°交叉X, R120负压枢轴) */
     ROUTE_CUSTOM_TURN(130.00f, 240,100.0f,   45.0f, true,   0.0f), /*  9: B -> D_L 入九宫格138 (R45圆弧) */
@@ -207,7 +207,7 @@ const RouteStep route[] = {
     ROUTE_CUSTOM_TURN( 45.00f, 240, 100.0f,  -45.0f, false,  0.5f), /*  0: start_mid -> chamf_bot (-45°枢轴) */
     ROUTE_CUSTOM_TURN( 20.00f, 200, 100.0f,  -45.0f, false,  3.5f), /*  1: chamf_bot -> chamf_top (-45°枢轴) */
     ROUTE_STRAIGHT_GAP(22.00f, 240, 240.0f, 50.0f),                 /*  2: chamf_top -> step_L_top -> step_R_top (直冲跨过60cm U型缺口, 保持位姿丢线不减速) */
-    ROUTE_CUSTOM_TURN(128.00f, 240,  95.0f,  120.0f, false,  5.5f), /*  3: step_R_top -> R (过60°交叉X, R120负压枢轴) */
+    ROUTE_CUSTOM_TURN(128.00f, 240,  95.0f,  120.0f, false,  2.5f), /*  3: step_R_top -> R (过60°交叉X, R120负压枢轴) */
     ROUTE_CUSTOM_TURN( 32.00f, 200,  95.0f,  120.0f, false,  5.5f), /*  4: R -> Apex (R120负压枢轴) */
     ROUTE_CUSTOM_TURN( 66.00f, 240,  95.0f,  120.0f, false,  0.5f), /*  5: Apex -> B (过60°交叉X, R120负压枢轴) */
     ROUTE_CUSTOM_TURN(130.00f, 240,100.0f,  -45.0f, true,   0.0f), /*  9: B -> D_L 入九宫格349 (L45圆弧) */
@@ -247,7 +247,7 @@ const RouteStep route[] = {
     ROUTE_CUSTOM_TURN( 45.00f, 240, 100.0f,  -45.0f, false,  0.5f), /*  0: start_mid -> chamf_bot (-45°枢轴) */
     ROUTE_CUSTOM_TURN( 20.00f, 200, 100.0f,  -45.0f, false,  3.5f), /*  1: chamf_bot -> chamf_top (-45°枢轴) */
     ROUTE_STRAIGHT_GAP(22.00f, 240, 240.0f, 50.0f),                 /*  2: chamf_top -> step_L_top -> step_R_top (直冲跨过60cm U型缺口, 保持位姿丢线不减速) */
-    ROUTE_CUSTOM_TURN(128.00f, 240,  95.0f,  120.0f, false,  5.5f), /*  3: step_R_top -> R (过60°交叉X, R120负压枢轴) */
+    ROUTE_CUSTOM_TURN(128.00f, 240,  95.0f,  120.0f, false,  2.5f), /*  3: step_R_top -> R (过60°交叉X, R120负压枢轴) */
     ROUTE_CUSTOM_TURN( 32.00f, 200,  95.0f,  120.0f, false,  5.5f), /*  4: R -> Apex (R120负压枢轴) */
     ROUTE_CUSTOM_TURN( 66.00f, 240,  95.0f,  120.0f, false,  0.5f), /*  5: Apex -> B (过60°交叉X, R120负压枢轴) */
     ROUTE_CUSTOM_TURN(130.00f, 240,100.0f,  -45.0f, true,   0.0f), /*  9: B -> D_L 入九宫格248 (L45圆弧) */
