@@ -33,7 +33,7 @@
 
 /* 黑匣子运行日志开关：修改后须重新编译，可通过 -DBLACKBOX_LOG_ENABLED=0/1 覆盖。
  * 1：启用黑匣子数据记录（navigation_trace 64 帧控制周期环缓冲、turn_trace 32 帧转弯环缓冲、
- *    turn_exit[2] 离口诊断与 stop_snapshot 停车快照），供停稳后通过 SWD/DAP 事后分析；
+ *    follow.turn_exit[0..31] 离口诊断与 stop_snapshot 停车快照），供停稳后通过 SWD/DAP 事后分析；
  * 0：关闭黑匣子数据记录，运行时不再写入/拷贝上述黑匣子缓冲并释放对应 RAM 与 Flash。 */
 #ifndef BLACKBOX_LOG_ENABLED
 #define BLACKBOX_LOG_ENABLED        1
