@@ -49,6 +49,78 @@ static void test_start_chamfer_handoff(void)
     assert(fabsf(route_turn_exit_heading_rad(&p) - 2 * target) < 0.001f);
 }
 
+#if ROUTE_SCHEME_SELECT >= 4
+/* B·138 DAP 第 3 步到角为 0x1c00，下一段始终没有居中历史。
+ * 顶点不在末帧记录内，以下分叉、合并及干扰序列为合成输入。 */
+static void test_b_triangle_offset_apex(void)
+{
+    RoutePlanner p;
+    route_init(&p, route, route_count, NULL, NULL);
+    route_start(&p, 0, 0);
+    p.index = 4;
+    p.post_turn_slow = true;
+    route_set_speed(&p, 96, 95);
+    GrayObservation line = gray_classify(0x1C00U, true, 0);
+    GrayObservation split = gray_classify(0xDC00U, true, line.position);
+    GrayObservation wide = gray_classify(0xFC00U, true, line.position);
+    assert(line.position > JUNCTION_CENTER_LIMIT);
+    assert(split.region_count == 2 && !(split.line_mask & GRAY_CENTER_MASK));
+    for (unsigned i = 1; i <= 120; ++i) {
+        /* Too early for the apex, then an offset straight through the gate. */
+        route_update_pose(&p, i >= 30 && i <= 40 ? split : line, 0.16f*i, 0, 2*i, 0, 0);
+        assert(p.state == ROUTE_FOLLOW);
+    }
+    assert(!p.have_approach_center && p.capture_line_seen);
+    const uint16_t noise[] = {0, 0x1C00U, 0x7C00U, 0x003FU, 0x003BU, 0x8400U};
+    for (size_t n = 0; n < sizeof noise / sizeof noise[0]; ++n) {
+        RoutePlanner q = p;
+        for (unsigned i = 1; i <= 8; ++i)
+            route_update_pose(&q, gray_classify(noise[n], true, line.position),
+                              19.2f + 0.16f*i, 0, 240 + 2*i, 0, 0);
+        assert(q.state == ROUTE_FOLLOW && !q.junctions_seen);
+    }
+    RoutePlanner early = p;
+    early.origin_cm = 6;
+    for (unsigned i = 1; i <= 5; ++i)
+        route_update_pose(&early, split, 19.2f + 0.16f*i, 0, 240 + 2*i, 0, 0);
+    assert(early.state == ROUTE_FOLLOW && !early.junctions_seen);
+
+    for (size_t n = 0; n < sizeof noise / sizeof noise[0]; ++n) {
+        RoutePlanner interrupted = p;
+        for (unsigned i = 1; i <= 3; ++i)
+            route_update_pose(&interrupted, split, 19.2f + 0.16f*i, 0, 240 + 2*i, 0, 0);
+        assert(interrupted.state == ROUTE_CANDIDATE);
+        route_update_pose(&interrupted, gray_classify(noise[n], true, line.position),
+                          19.84f, 0, 248, 0, 0);
+        assert(interrupted.state == ROUTE_FOLLOW && !interrupted.candidate_count);
+    }
+    RoutePlanner stalled = p;
+    for (unsigned i = 1; i <= 5; ++i)
+        route_update_pose(&stalled, wide, 19.3f, 0, 240 + 2*i, 0, 0);
+    assert(stalled.state == ROUTE_CANDIDATE);
+    route_update_pose(&stalled, wide, 19.6f, 0, 300, 0, 0);
+    assert(stalled.state == ROUTE_FOLLOW && !stalled.candidate_count);
+
+    route_update_pose(&p, split, 19.36f, 0, 242, 0, 0);
+    assert(p.state == ROUTE_CANDIDATE && p.candidate_sides == 2U);
+    route_update_pose(&p, split, 19.52f, 0, 244, 0, 0);
+    route_update_pose(&p, wide, 19.68f, 0, 246, 0, 0);
+    assert(p.state == ROUTE_CANDIDATE);
+    route_update_pose(&p, wide, 19.84f, 0, 248, 0, 0);
+    assert(p.state == ROUTE_BRAKING && p.junctions_seen == 1);
+    route_set_speed(&p, 95, 95);
+    route_update_pose(&p, line, 20, 0, 250, 0, 0);
+    assert(p.state == ROUTE_EXECUTING && p.turn_approaching);
+    assert(fabsf(p.turn_approach_origin_cm - 19.84f) < 0.001f);
+    assert(p.turn_approach_cm == 5.5f);
+    assert(fabsf(route_turn_target_rad(&p) - 2 * PI_F / 3) < 0.001f);
+    assert(p.last_confirmed_kind == JUNCTION_EVIDENCE_OFFSET_APEX);
+    assert(p.apex_mask_by_cm[19] == 0xFC00U);
+    route_start(&p, 0, 0);
+    assert(!p.apex_mask_by_cm[19] && !p.apex_line_samples);
+}
+#endif
+
 /* DAP step 27 -> 28: no tape at the 2 cm handoff, heading already on axis,
  * axle 3.91 cm outside. Use an exit-aligned frame for both track mirrors. */
 static void test_dashed_exit_gap(void)
@@ -122,11 +194,11 @@ static void check_selected_scheme_table(void)
      * all other rows keep arc_radius_cm == 0.0f. */
     assert(route[0].turn_speed == 100 && route[1].turn_speed == 100);
     for (size_t i = 3U; i <= 5U; ++i) assert(route[i].turn_speed == 95);
-    /* A missed the exit after the first left pivot. Keep B's longer approach.
+    /* A missed the exit after the first left pivot. B handed off 2.8 cm right of center.
      * Include braking travel and check the measured-speed gate on both rows. */
     assert(route[4].turn_approach_cm == 5.5f);
     for (size_t row = 3U; row <= 5U; row += 2U) {
-        float approach = (row == 3U && ROUTE_SCHEME_SELECT >= 4) ? 5.5f : 0.5f;
+        float approach = (row == 3U && ROUTE_SCHEME_SELECT >= 4) ? 2.5f : 0.5f;
         assert(route[row].turn_approach_cm == approach);
         assert(route[row].angle_deg == (ROUTE_SCHEME_SELECT >= 4 ? 120.0f : -120.0f));
         RoutePlanner sharp;
@@ -1594,6 +1666,9 @@ int main(void)
     check_selected_scheme_table();
 #if ROUTE_SCHEME_SELECT != 0
     test_start_chamfer_handoff();
+#if ROUTE_SCHEME_SELECT >= 4
+    test_b_triangle_offset_apex();
+#endif
     test_dashed_exit_gap();
 #endif
 #if ROUTE_SCHEME_SELECT == 1

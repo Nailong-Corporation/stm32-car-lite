@@ -91,7 +91,8 @@ typedef enum {
 typedef void (*RouteStopCallback)(size_t step_index, void *context);
 typedef enum {
     JUNCTION_EVIDENCE_NONE, JUNCTION_EVIDENCE_CENTER_BRANCH,
-    JUNCTION_EVIDENCE_EDGE, JUNCTION_EVIDENCE_SEPARATED
+    JUNCTION_EVIDENCE_EDGE, JUNCTION_EVIDENCE_SEPARATED,
+    JUNCTION_EVIDENCE_OFFSET_APEX
 } JunctionEvidence;
 typedef enum {
     JUNCTION_REJECT_NONE, JUNCTION_REJECT_SHAPE, JUNCTION_REJECT_HISTORY,
@@ -229,6 +230,10 @@ typedef struct {
     float turn_approach_cm;
     bool post_turn_slow;
     uint8_t post_turn_samples;
+#if GRAY_CHANNEL_COUNT == 16U
+    uint8_t apex_line_samples; /* 三角形顶点前连续的偏右窄线帧数。 */
+    uint16_t apex_mask_by_cm[64]; /* B 赛道第二锐角，按段距记录目标线掩码，供 DAP 诊断。 */
+#endif
     uint8_t ins_gap_samples; /* 纯惯导直冲出八字期间连续空白帧数，确认已跨过八字短横线。 */
     /* 出八字授权现场，保留至下一次 START，供终点失线后 DAP 回读。 */
     float ins_trigger_progress_cm;
