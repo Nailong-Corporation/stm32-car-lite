@@ -124,7 +124,7 @@ typedef struct {
 #endif
 typedef struct {
     LineState state;
-    LineStopReason stop_reason;
+    LineStopReason stop_reason, bypassed_stop_reason;
     LineStartResult start_result;
     bool have_reliable, abnormal;
     /* 方框内发车直行捕线阶段：收到 START 后立即保持初始姿态直行，

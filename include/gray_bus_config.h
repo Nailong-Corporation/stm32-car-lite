@@ -87,4 +87,18 @@
 #define GRAY_CORNER_CUE_ASYM_CH       2.0f
 #endif
 
+/* 板上 S9 损坏时启用。编号为镜像后的逻辑通道，8 路模式无 S9。 */
+#ifndef GRAY_IGNORE_S9
+#define GRAY_IGNORE_S9 0
+#endif
+#if GRAY_IGNORE_S9 != 0 && GRAY_IGNORE_S9 != 1
+#error "GRAY_IGNORE_S9 must be 0 or 1"
+#endif
+#if GRAY_IGNORE_S9 && GRAY_CHANNEL_COUNT == 16U
+#define GRAY_MASK_DISABLED            0x0200U
+#else
+#define GRAY_MASK_DISABLED            0U
+#endif
+#define GRAY_MASK_ACTIVE              (GRAY_MASK_ALL & ~GRAY_MASK_DISABLED)
+
 #endif

@@ -7,8 +7,8 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 if [ "$#" -eq 0 ]; then set -- smoke; fi
 for suite do
     case "$suite" in
-        smoke|full|blind|early|field|stress) ;;
-        *) echo "用法 $0 [smoke] [full] [blind] [early] [field] [stress]" >&2; exit 2 ;;
+        smoke|full|blind|early|shifted|field|last_arm|last_gap|glare|drift|stress|eight_exit) ;;
+        *) echo "用法 $0 [smoke] [full] [blind] [early] [shifted] [field] [last_arm] [last_gap] [glare] [drift] [stress] [eight_exit]" >&2; exit 2 ;;
     esac
 done
 # -DSTM32F1 使用固件同款近似三角函数，物理真值仍用 double 和宿主机 libm。
@@ -18,7 +18,7 @@ run_config() {
     shift 2
     bin="$tmp/lap-$scheme-$fan"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -O2 \
-        -Iinclude -DHOST_UNIT_TEST -DSTM32F1 -DROUTE_SCHEME_SELECT="$scheme" -DESC_ENABLED="$fan" \
+        ${lap_flags:-} -Iinclude -DHOST_UNIT_TEST -DSTM32F1 -DROUTE_SCHEME_SELECT="$scheme" -DESC_ENABLED="$fan" \
         test/test_finals_lap.c src/esc.c src/gray_sensor.c src/pid.c src/steer_control.c \
         src/odometry.c src/braking_planner.c src/route.c src/route_table.c src/speed_control.c \
         src/line_follow.c src/fast_math.c -lm -o "$bin" || return 1
@@ -29,6 +29,7 @@ run_config() {
     done
     return "$failed"
 }
+lap_flags=""
 status=0
 for esc in 0 1; do
     for block in "1 2 3 7" "4 5 6 8"; do
@@ -40,5 +41,16 @@ for esc in 0 1; do
         for pid in $pids; do wait "$pid" || status=1; done
         for config in $block; do cat "$tmp/log$config"; done
     done
+done
+# S9 屏蔽在车体系固定，镜像后对回程航向的影响不同。保留主机诊断用于断言。
+for suite do
+    if [ "$suite" = eight_exit ]; then
+        lap_flags="-DGRAY_IGNORE_S9=1 -DAUTO_STOP_ENABLED=0 -DLOST_LINE_STOP_ENABLED=0"
+        echo "A349/B349 eight_exit with S9 masked and automatic stops off"
+        for config in 2 5; do
+            run_config "$config" 1 eight_exit || status=1
+        done
+        break
+    fi
 done
 exit "$status"

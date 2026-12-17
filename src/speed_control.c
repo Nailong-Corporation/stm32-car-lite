@@ -106,6 +106,7 @@ static SpeedFault wheel(Pid *pid, float target, float measured, float other_targ
 /* Feedback is already filtered by odometry. A single raw reverse count at
  * production scale yields about -0.594 cm/s at 5 ms: inhibit immediately,
  * but require bounded evidence before locking. Never ignore a zero-target wheel. */
+#if AUTO_STOP_ENABLED
 static bool reverse_confirmed(float measured, float dt, float *age, float *distance)
 {
     if (measured >= -SPEED_REVERSE_THRESHOLD_CM_S) {
@@ -118,6 +119,7 @@ static bool reverse_confirmed(float measured, float dt, float *age, float *dista
            *age + 0.0000001f >= SPEED_REVERSE_CONFIRM_S ||
            *distance + 0.0000001f >= SPEED_REVERSE_CONFIRM_CM;
 }
+#endif
 
 /**
  * @brief 执行左右轮速度内环，将最终 PWM 写入 command。
@@ -141,7 +143,9 @@ bool speed_control_update_decel(SpeedControl *s, float lt, float rt, float lm, f
         fault = SPEED_FAULT_INPUT; failed_wheel = 1;
     } else if (!isfinite(rt) || rt < 0 || rt > WHEEL_TARGET_MAX_CM_S || !isfinite(rm)) {
         fault = SPEED_FAULT_INPUT; failed_wheel = 2;
-    } else {
+    }
+#if AUTO_STOP_ENABLED
+    else {
         bool left_reverse = reverse_confirmed(lm, dt, &s->left_reverse_s, &s->left_reverse_cm);
         bool right_reverse = reverse_confirmed(rm, dt, &s->right_reverse_s, &s->right_reverse_cm);
         if (left_reverse || right_reverse) {
@@ -155,6 +159,11 @@ bool speed_control_update_decel(SpeedControl *s, float lt, float rt, float lm, f
             return true; /* command remains disabled; no integrator windup. */
         }
     }
+#else
+    /* 反向反馈不锁停，仍按实际轮速大小判断堵转。 */
+    lm = fabsf(lm);
+    rm = fabsf(rm);
+#endif
     float l = 0.0f, r = 0.0f, l_raw = 0.0f, r_raw = 0.0f;
     if (fault == SPEED_FAULT_NONE && s->traction_accel_cm_s2 > 0.0f) {
         if (!s->ref_primed) {

@@ -68,6 +68,8 @@ HAL_StatusTypeDef HAL_TIM_PWM_ConfigChannel(TIM_HandleTypeDef *timer, TIM_OC_Ini
 {
     assert(timer->Instance == TIM2);
     assert(channel == TIM_CHANNEL_1);
+    assert(oc->OCMode == TIM_OCMODE_PWM1);
+    assert(oc->OCPolarity == TIM_OCPOLARITY_HIGH);
     assert(oc->Pulse == ESC_IDLE_US);
     timer->Instance->compare[channel] = oc->Pulse;
     return next_hal_status();
@@ -135,6 +137,20 @@ int main(void)
     assert(g_afio_events[1] == AFIO_EV_SWJ_NOJTAG);
     assert(g_gpio_init_count == 1U && g_last_gpio_mode == GPIO_MODE_AF_PP);
     assert(fake_tim2.compare[0] == ESC_IDLE_US);
+
+#if ESC_ENABLED && !ESC_BIDIRECTIONAL
+    /* Check distinct CCR1 values from low bench-test and default route commands. */
+    esc_set_throttle(0.05f);
+    assert(fake_tim2.compare[0] == 1050U);
+    esc_set_throttle(0.15f);
+    assert(fake_tim2.compare[0] == 1150U);
+    esc_set_throttle(ESC_PRECHARGE_THROTTLE);
+    assert(fake_tim2.compare[0] == 1200U);
+    esc_set_throttle(ESC_CRUISE_THROTTLE);
+    assert(fake_tim2.compare[0] == 1200U);
+    esc_set_throttle(ESC_CORNER_THROTTLE);
+    assert(fake_tim2.compare[0] == 1300U);
+#endif
 
     esc_set_throttle(0.5f);
 #if ESC_ENABLED

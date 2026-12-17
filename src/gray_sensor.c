@@ -3,6 +3,10 @@
 #include <math.h>
 #include <string.h>
 
+#if GRAY_MASK_DISABLED && defined(__GNUC__) && !defined(__clang__) && defined(__arm__)
+#pragma GCC optimize ("Os")
+#endif
+
 /* 从低位取出首个连通区。最低亮位相加会进位越过该区，剩余高位不变。 */
 static unsigned first_run(unsigned mask)
 {
@@ -14,10 +18,24 @@ static unsigned run_width(unsigned run)
     return 32U - __builtin_clz(run) - __builtin_ctz(run);
 }
 
-static float run_position(unsigned run)
+/* 只在坏路两侧都亮时连接形状，连接位不进入观测掩码。 */
+static unsigned connected_mask(unsigned mask)
+{
+    return mask | ((mask << 1U) & (mask >> 1U) & GRAY_MASK_DISABLED);
+}
+
+float gray_run_position(unsigned run)
 {
     /* 等间距线性权重的平均值等于首尾中点，省去查表、累加及软浮点除法。 */
     int midpoint2 = __builtin_ctz(run) + 31 - __builtin_clz(run);
+#if GRAY_MASK_DISABLED
+    if (run & GRAY_MASK_DISABLED) {
+        int count = (int)run_width(run) - 1;
+        /* 从索引均值剔除 S9。只有跨越 S9 的带需要除以剩余采样数。 */
+        return (float)((midpoint2 - 15) * count + midpoint2 - 18) *
+               (7.0f / 15.0f) / (float)count;
+    }
+#endif
     return (midpoint2 - ((int)GRAY_CHANNEL_COUNT - 1)) * (7.0f / (GRAY_CHANNEL_COUNT - 1U));
 }
 
@@ -37,8 +55,9 @@ void gray_sensor_init(GraySensor *sensor)
 GrayObservation gray_classify(uint16_t line_mask, bool have_previous, float previous)
 {
     GrayObservation result = {0};
-    unsigned rest = line_mask & GRAY_MASK_ALL;
-    result.line_mask = result.prefilter_mask = (uint16_t)rest;
+    result.line_mask = result.prefilter_mask = (uint16_t)(line_mask & GRAY_MASK_ACTIVE);
+    unsigned shape = connected_mask(result.line_mask);
+    unsigned rest = shape;
     result.kind = GRAY_NONE;
     if (!rest) return result;
     unsigned left = first_run(rest);
@@ -47,17 +66,17 @@ GrayObservation gray_classify(uint16_t line_mask, bool have_previous, float prev
         unsigned run = first_run(rest);
         unsigned width = run_width(run);
         ++result.region_count;
-        result.white_count += width;
+        result.white_count += width - ((run & GRAY_MASK_DISABLED) != 0U);
         if (width > SENSOR_MAX_REGION_WIDTH) wide = true;
         rest ^= run;
     }
     result.kind = GRAY_AMBIGUOUS;
     if (wide || result.region_count > 2U) return result;
-    float position = run_position(left);
+    float position = gray_run_position(left);
     if (result.region_count == 2U) {
         if (!have_previous || !isfinite(previous)) return result;
-        unsigned right = result.line_mask ^ left;
-        float other = run_position(right);
+        unsigned right = shape ^ left;
+        float other = gray_run_position(right);
         float dl = fabsf(position - previous), dr = fabsf(other - previous);
         if ((dl > SENSOR_CONTINUITY_DISTANCE && dr > SENSOR_CONTINUITY_DISTANCE) ||
             fabsf(dl - dr) < SENSOR_CONTINUITY_MARGIN) return result;
@@ -67,7 +86,7 @@ GrayObservation gray_classify(uint16_t line_mask, bool have_previous, float prev
         }
     }
     result.kind = GRAY_VALID;
-    result.selected_mask = left;
+    result.selected_mask = (uint16_t)(left & GRAY_MASK_ACTIVE);
     result.position = position;
     return result;
 }
@@ -82,9 +101,9 @@ GrayObservation gray_sensor_update(GraySensor *sensor, uint16_t raw_mask,
     raw_mask &= (uint16_t)GRAY_MASK_ALL;
     /* 极性只在此转换；后续滤波、分类和控制统一使用 1 = 目标线。 */
 #if GRAY_INVERT_ENABLED
-    sensor->history[sensor->next] = (uint16_t)((~raw_mask) & GRAY_MASK_ALL);
+    sensor->history[sensor->next] = (uint16_t)((~raw_mask) & GRAY_MASK_ACTIVE);
 #else
-    sensor->history[sensor->next] = raw_mask;
+    sensor->history[sensor->next] = (uint16_t)(raw_mask & GRAY_MASK_ACTIVE);
 #endif
     sensor->next = (uint8_t)((sensor->next + 1U) % SENSOR_FILTER_SAMPLES);
     if (sensor->count < SENSOR_FILTER_SAMPLES) ++sensor->count;
@@ -108,7 +127,8 @@ GrayObservation gray_sensor_update(GraySensor *sensor, uint16_t raw_mask,
 #endif
     uint16_t prefilter = filtered;
 #if FLOOR_SEAM_FILTER_ENABLED
-    uint16_t neighbors = (uint16_t)(((filtered << 1U) | (filtered >> 1U)) & GRAY_MASK_ALL);
+    unsigned shape = connected_mask(filtered);
+    uint16_t neighbors = (uint16_t)((shape << 1U) | (shape >> 1U));
     filtered &= neighbors;
 #endif
     GrayObservation result = gray_classify(filtered, have_previous, previous);
@@ -120,13 +140,17 @@ GrayObservation gray_sensor_update(GraySensor *sensor, uint16_t raw_mask,
 
 bool gray_select_fork_position(uint16_t line_mask, int side, float *position_out)
 {
-    line_mask &= (uint16_t)GRAY_MASK_ALL;
+    line_mask = (uint16_t)connected_mask(line_mask & GRAY_MASK_ACTIVE);
     if (line_mask == 0U || side == 0 || !position_out) return false;
     unsigned run = first_run(line_mask);
     if (run == line_mask && run_width(run) > GRAY_FORK_NARROW_MAX_WIDTH) {
         /* 加宽单区取最外两路。 */
         unsigned bit = side < 0 ? __builtin_ctz(run) : 30 - __builtin_clz(run);
         run = 3U << bit;
+#if GRAY_MASK_DISABLED
+        if (run & GRAY_MASK_DISABLED)
+            run |= side < 0 ? run << 1U : run >> 1U;
+#endif
     } else if (side > 0) {
         unsigned rest = line_mask ^ run;
         while (rest) {
@@ -134,6 +158,6 @@ bool gray_select_fork_position(uint16_t line_mask, int side, float *position_out
             rest ^= run;
         }
     }
-    *position_out = run_position(run);
+    *position_out = gray_run_position(run);
     return true;
 }
