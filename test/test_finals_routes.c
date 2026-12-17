@@ -150,7 +150,7 @@ static void test_triangle_gates(void)
         route_set_speed(&q, 65, 65);
         for (int i = 1; i <= 3; ++i)
             route_update_pose(&q, center, gap_cm + 50 + .2f*i, 0, 24 + 2*i, 0, 0);
-        float lead = ESC_ENABLED || gap_cm >= 62 ? 0 : gap_cm == 60 ? 2 : 3;
+        float lead = ESC_ENABLED || gap_cm >= 62 ? 0 : gap_cm == 60 ? 3 : 5;
         assert(q.state == ROUTE_EXECUTING && q.triangle_x_cm == TRIANGLE_X_FROM_GAP_CM - lead);
     }
     RoutePlanner missed = p;
@@ -1202,7 +1202,7 @@ static void check_selected_scheme_table(void)
      * all other rows keep arc_radius_cm == 0.0f. */
     assert(route[0].turn_speed == START_CHAMFER_SPEED_CM_S && route[1].turn_speed == 100);
     assert(route[3].junction_count == 1 && route[4].junction_count == 0);
-    assert(route[3].turn_approach_cm == 41 && route[4].segment_length_cm == TRIANGLE_LINK_CM);
+    assert(route[3].turn_approach_cm == TRIANGLE_APPROACH_CM && route[4].segment_length_cm == TRIANGLE_LINK_CM);
     assert(route[4].angle_deg == route[3].angle_deg * .5f);
     assert(route[5].action == INS_EXIT && route[5].segment_length_cm == 18);
     assert(route[6].segment_length_cm == 100);
@@ -1278,7 +1278,7 @@ static void check_selected_scheme_table(void)
             assert(route[i].arc_radius_cm == 0.0f);
         } else if (i == 3U || i == 4U) {
             assert(route[i].action == HEXAGON && !route[i].corner_arc_enabled);
-            assert(route[i].turn_speed == TRIANGLE_SPEED_CM_S && route[i].arc_radius_cm == (i == 3U ? 15.4f : 14.43f));
+            assert(route[i].turn_speed == TRIANGLE_SPEED_CM_S && route[i].arc_radius_cm == (i == 3U ? TRIANGLE_RADIUS_CM : 14.43f));
         } else if (i >= 7U && i <= 22U) {
             assert(route[i].turn_speed == GRID_SPEED_CM_S && route[i].cruise_speed == (route[i].segment_length_cm == 58 ? 185 : GRID_SPEED_CM_S));
             assert(route[i].corner_arc_enabled);

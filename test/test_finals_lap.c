@@ -151,7 +151,7 @@ typedef struct {
     bool early_corner, shifted_corner, slow_eight_yaw;
     int obstruction; /* [25] 门禁至授权期间的传感器遮挡场景，0 为原图。 */
     double width, offset, yaw;
-    double gap_shift, phase, return_offset;
+    double gap_shift, phase, return_offset, exit_slip;
     double scale, lag, bias, mismatch;
 } Trial;
 
@@ -228,6 +228,11 @@ static void simulate(Trial trial, Scores *scores)
             b.y = 88;
             shifted = true;
         }
+        /* 只偏移物理车轴，模拟末弧已在长直线外侧而惯导仍报内侧。 */
+        if (trial.exit_slip && !shifted && p->index == 31 && p->state == ROUTE_CLEARING) {
+            b.y += trial.exit_slip;
+            shifted = true;
+        }
         mask = read_tape(b.x, b.y, b.h, trial.width);
         /* DAP 多次缺 S9。持续遮挡及附加左偏为压力假设，不是真值。 */
         if (trial.drift && p->index >= 24 && p->index <= 28 && !p->return_axis_valid)
@@ -294,6 +299,8 @@ static void simulate(Trial trial, Scores *scores)
                 assert(shadow.left_target_cm_s == f.left_target_cm_s && shadow.right_target_cm_s == f.right_target_cm_s);
                 assert(shadow.command.left == f.command.left && shadow.command.right == f.command.right);
             } else {
+                if (trial.exit_slip)
+                    assert(shifted && p->return_sweeping && p->return_scan_mask && p->return_line_visible);
                 assert(i == 32 && !p->return_axis_valid && ins_steps == 15 && p->ins_trigger_by_distance &&
                        p->ins_trigger_progress_cm >= EIGHT_RETURN_MIN_CM &&
                        p->ins_trigger_progress_cm < EIGHT_RETURN_CM &&
@@ -542,6 +549,23 @@ static void check_eight_return_capture(void)
     assert(p.state == ROUTE_FOLLOW && route_is_stop_sprint(&p));
 }
 
+/* 单路中心线必须独立走满 1 cm，中断及非中心单路不能拼接。 */
+static void check_triangle_center_entry(void)
+{
+    RoutePlanner p;
+    route_init(&p, route, route_count, NULL, NULL);
+    route_start(&p, 0, 0);
+    p.index = 3;
+    p.origin_cm = 63;
+    route_set_speed(&p, 65, 65);
+    for (unsigned i = 0; i <= 20; ++i) {
+        uint16_t mask = i == 9 ? 0x0400 : 0x0100;
+        route_update_pose(&p, gray_classify(mask, false, 0), 113 + .1f*i, 0, 2*i+2, 0, 0);
+        if (i < 20 || !GRAY_IGNORE_S9) assert(p.state == ROUTE_FOLLOW);
+    }
+    if (GRAY_IGNORE_S9) assert(p.state == ROUTE_EXECUTING && !p.triangle_x_corrected);
+}
+
 /* 第 5 步到达实车的约 30 cm 失线边界。关停开关后仍要先捕线再重锚。 */
 static void check_triangle_exit_loss_switch(void)
 {
@@ -595,6 +619,7 @@ int main(int argc, char **argv)
         for (int i = 29; i <= 31; ++i)
             assert(route[i].cruise_speed == 150 && route[i].turn_speed == 150);
         check_eight_return_capture();
+        check_triangle_center_entry();
         check_triangle_exit_loss_switch();
     }
     bool stress = argc > 1 && !strcmp(argv[1], "stress");
@@ -626,12 +651,13 @@ int main(int argc, char **argv)
             for (int width = 0; width < 3; width++)
                 for (int offset = -n; offset <= n; offset++)
                     for (int yaw = -n; yaw <= n; yaw++)
-                        for (int j = 0; j <= (eight_exit ? 4 : full && model >= FRICTION ? 2 : 0); j++) {
+                        for (int j = 0; j <= (eight_exit ? (LINE_LOSS_STOP_ACTIVE ? 4 : 7) : full && model >= FRICTION ? 2 : 0); j++) {
                             Trial t = {.model = model,
                                        .last_gap = last_gap, .last_arm = last_arm,
                                        .glare = glare,
                                        .slow_eight_yaw = eight_exit,
-                                       .return_offset = eight_exit ? (j - 3) * 3 : 0,
+                                       .return_offset = eight_exit && j <= 4 ? (j - 3) * 3 : 0,
+                                       .exit_slip = eight_exit && j > 4 ? (j - 1) * 3 : 0,
                                        .drift = drift,
                                        .early_corner = early,
                                        .shifted_corner = shifted_corner,
