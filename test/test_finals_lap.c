@@ -267,7 +267,7 @@ static void simulate(Trial trial, Scores *scores)
                 checking_return = true;
             }
             const uint16_t stripes[] = {0, 0xFFFF, 0x0180, 0x0030, 0x0C00};
-            bool capture_window = ESC_ENABLED && ROUTE_SCHEME_IS_B && p->index == 31 &&
+            bool capture_window = ESC_ENABLED && p->index == 31 &&
                                   p->state == ROUTE_CLEARING &&
                                   f.odometry.distance_cm - p->clear_cm >= EIGHT_RETURN_STEER_MIN_CM - 1.0f;
             GrayObservation alt = capture_window ? o : gray_classify(stripes[(t / 20) % 5], true, 0);
@@ -287,7 +287,7 @@ static void simulate(Trial trial, Scores *scores)
             assert(shadow.route.index == p->index && shadow.route.state == p->state);
             if (i >= 28 && i <= 31) {
                 assert(p->return_axis_valid);
-                if (ESC_ENABLED && ROUTE_SCHEME_IS_B && i == 31 && p->state == ROUTE_CLEARING &&
+                if (ESC_ENABLED && i == 31 && p->state == ROUTE_CLEARING &&
                     f.odometry.distance_cm - p->clear_cm >= EIGHT_ALIGN_CM)
                     assert(fabs(.5 * (f.left_target_cm_s + f.right_target_cm_s) - 150) < .01);
                 ins_steps |= 1U << (i - 28);
@@ -304,8 +304,8 @@ static void simulate(Trial trial, Scores *scores)
                        p->return_lead_cm >= 0 && p->return_lead_cm <= 7 &&
                        f.odometry.distance_cm - p->clear_cm >= EIGHT_ALIGN_CM &&
                        fabs(f.odometry.heading_rad - p->line_exit_heading_rad) <=
-                           (ESC_ENABLED && ROUTE_SCHEME_IS_B ? EIGHT_RETURN_CAPTURE_ANGLE_RAD : POST_TURN_ALIGNED_HEADING_RAD) &&
-                       (!(ESC_ENABLED && ROUTE_SCHEME_IS_B) || route_centered(&o)) &&
+                           (ESC_ENABLED ? EIGHT_RETURN_CAPTURE_ANGLE_RAD : POST_TURN_ALIGNED_HEADING_RAD) &&
+                       (!ESC_ENABLED || route_centered(&o)) &&
                        shadow.route.ins_trigger_progress_cm == p->ins_trigger_progress_cm);
                 checking_return = false;
             }
@@ -341,7 +341,7 @@ static void simulate(Trial trial, Scores *scores)
                 order_ok = 0;
             tt[i] = t - 10;
             if (i == 32) {
-                double exit_yaw_limit = ESC_ENABLED && ROUTE_SCHEME_IS_B ? .14 : .12;
+                double exit_yaw_limit = ESC_ENABLED ? .14 : .12;
                 if (ins_steps != 15 || fabs(remainder(b.h - PI, 2 * PI)) > exit_yaw_limit)
                     order_ok = 0;
                 exit_err = fabs(b.y - finish_y);
@@ -451,17 +451,17 @@ static void check_eight_return_capture(void)
     p.index = 31;
     p.state = ROUTE_CLEARING;
     p.return_axis_valid = p.ins_trigger_by_distance = p.post_turn_slow = true;
-    p.return_dy = -1;
+    p.return_dy = M;
     p.return_d = 0;
     p.line_exit_heading_rad = 0;
     route_set_speed(&p, 150, 150);
 
-    const float line_y = -EIGHT_RETURN_AXIS_CM;
+    const float line_y = M * EIGHT_RETURN_AXIS_CM;
     const GrayObservation blank = gray_classify(0, true, 0);
     const GrayObservation full_bar = gray_classify(GRAY_MASK_ACTIVE, true, 0);
     const GrayObservation center = gray_classify(0x0180, true, 0);
     RoutePlanner biased = p;
-    float inside_estimate_y = line_y + 9.0f;
+    float inside_estimate_y = line_y - M * 9.0f;
     float before_handoff = EIGHT_RETURN_STEER_MIN_CM + .1f;
     route_update_pose(&biased, center, before_handoff, 0, CONTROL_PERIOD_MS, 0, inside_estimate_y);
     assert(biased.return_line_visible && !biased.exit_count && biased.index == 31);
@@ -477,29 +477,29 @@ static void check_eight_return_capture(void)
         /* 短接线的居中掩码，以及走到长直线附近时的空白或全排。 */
         bool short_link = frame <= 52;
         GrayObservation obs = short_link ? center : (frame % 2 ? blank : full_bar);
-        route_update_pose(&p, obs, distance, 0, now, 0, line_y + (short_link ? 15 : 0));
+        route_update_pose(&p, obs, distance, 0, now, 0, line_y - M * (short_link ? 15 : 0));
         assert(p.index == 31 && p.state == ROUTE_CLEARING && !p.return_line_visible && p.exit_count == 0);
     }
 
     /* 现场 0x001F 只证明扫到 S0..S4。用估计横偏和合成连续帧覆盖续接。 */
-    const GrayObservation edge = gray_classify(0x001f, true, 0);
-    float edge_y = line_y + 4.8159f;
+    const GrayObservation edge = gray_classify(M > 0 ? 0xf800 : 0x001f, true, 0);
+    float edge_y = line_y - M * 4.8159f;
     RoutePlanner recaptured = p;
     recaptured.last_sample_ms = now;
-    route_update_pose(&recaptured, edge, 31.2f, -.20f, now + 2U, 0, edge_y);
+    route_update_pose(&recaptured, edge, 31.2f, M * .20f, now + 2U, 0, edge_y);
     assert(recaptured.return_line_visible && !recaptured.exit_candidate_pending);
     RoutePlanner isolated = recaptured;
-    route_update_pose(&isolated, blank, 32.1f, -.20f, now + 4U, 0, edge_y);
+    route_update_pose(&isolated, blank, 32.1f, M * .20f, now + 4U, 0, edge_y);
     assert(isolated.state == (LINE_LOSS_STOP_ACTIVE ? ROUTE_FAILED : ROUTE_CLEARING));
-    route_update_pose(&recaptured, edge, 31.5f, -.20f, now + 4U, 0, edge_y);
-    route_update_pose(&recaptured, blank, 32.1f, -.20f, now + 6U, 0, edge_y);
+    route_update_pose(&recaptured, edge, 31.5f, M * .20f, now + 4U, 0, edge_y);
+    route_update_pose(&recaptured, blank, 32.1f, M * .20f, now + 6U, 0, edge_y);
     assert(recaptured.state == ROUTE_CLEARING && recaptured.return_line_visible &&
            recaptured.previous_line_position == edge.position && !recaptured.exit_count);
     RoutePlanner expired = recaptured;
-    route_update_pose(&expired, blank, 39.6f, -.20f, now + 8U, 0, edge_y);
+    route_update_pose(&expired, blank, 39.6f, M * .20f, now + 8U, 0, edge_y);
     assert(expired.state == (LINE_LOSS_STOP_ACTIVE ? ROUTE_FAILED : ROUTE_CLEARING) && expired.index == 31);
     for (unsigned frame = 1; frame <= LINE_CONFIRM_SAMPLES; ++frame)
-        route_update_pose(&recaptured, center, 32.1f + .3f * frame, -.08f,
+        route_update_pose(&recaptured, center, 32.1f + .3f * frame, M * .08f,
                           now + (frame + 3U) * 2U, 0, edge_y);
     assert(recaptured.index == 32 && recaptured.state == ROUTE_FOLLOW);
 
@@ -591,7 +591,7 @@ int main(int argc, char **argv)
     full |= field;
     bool eight_exit = argc > 1 && !strcmp(argv[1], "eight_exit");
     if (eight_exit) {
-        if (!ESC_ENABLED || !ROUTE_SCHEME_IS_B) return 0;
+        if (!ESC_ENABLED) return 0;
         for (int i = 29; i <= 31; ++i)
             assert(route[i].cruise_speed == 150 && route[i].turn_speed == 150);
         check_eight_return_capture();

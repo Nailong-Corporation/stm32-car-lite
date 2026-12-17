@@ -1559,8 +1559,8 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             float exit_heading=f->route.entry_heading+target;
             float rem_err=(exit_heading-f->odometry.heading_rad)*dir;
             bool settle_enabled = eight || R <= CORNER_ARC_RADIUS_CM + 4.0f;
-            bool eight_b_esc = ESC_ENABLED && ROUTE_SCHEME_IS_B && eight && f->route.return_axis_valid;
-            float settle_rad = eight ? (eight_b_esc ? EIGHT_B_ESC_SETTLE_RAD : 0.33f)
+            bool eight_esc = ESC_ENABLED && eight && f->route.return_axis_valid;
+            float settle_rad = eight ? (eight_esc ? EIGHT_ESC_SETTLE_RAD : 0.33f)
                                      : route_corner_arc_settle_rad_r(target, axle, R);
             float look = rem_err;
             if (eight) {
@@ -1574,7 +1574,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             float err=fast_wrap_rad(x->target_heading-f->odometry.heading_rad);
             if(in_settle && dir*err>0.0f) err*=blend;
             float damping = in_settle ? CORNER_ARC_SETTLE_DAMPING :
-                triangle ? 5.0f : eight_b_esc ? EIGHT_B_ESC_YAW_DAMPING : HEXAGON_ARC_YAW_DAMPING;
+                triangle ? 5.0f : eight_esc ? EIGHT_ESC_YAW_DAMPING : HEXAGON_ARC_YAW_DAMPING;
             diff=(ff+(triangle ? 20.0f : eight ? 60.0f : HEXAGON_ARC_HEADING_KP)*err-
                   damping*(f->yaw_rate_rad_s-omega_ref))/yaw_scale;
             if(settle_enabled && rem_err>0.0f && dir*f->yaw_rate_rad_s<0.8f) {
@@ -1585,7 +1585,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                 /* 限制两轮半差的变化率，避免瞬间施加全曲率造成横滑。 */
                 float last=f->route.arc_diff_slew_cm_s;
                 float slew = triangle ? TRIANGLE_DIFF_SLEW_CM_S2 :
-                    eight_b_esc ? EIGHT_B_ESC_DIFF_SLEW_CM_S2 : EIGHT_DIFF_SLEW_CM_S2;
+                    eight_esc ? EIGHT_ESC_DIFF_SLEW_CM_S2 : EIGHT_DIFF_SLEW_CM_S2;
                 float delta = slew * dt;
                 diff=fmaxf(last-delta,fminf(last+delta,diff));
                 f->route.arc_diff_slew_cm_s=diff;
@@ -1597,11 +1597,11 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                 ? f->route.line_exit_heading_rad : x->target_heading;
             float err=fast_wrap_rad(ref_h-f->odometry.heading_rad);
             bool approach=triangle && step->junction_count && x->state==HEXAGON_ENTERING;
-            if (ESC_ENABLED && ROUTE_SCHEME_IS_B && f->route.state==ROUTE_CLEARING &&
-                f->route.return_axis_valid && f->route.ins_trigger_by_distance) {
+            float inward = route_eight_return_inward(&f->route);
+            if (inward != 0.0f) {
                 float cross = f->route.return_cross_cm;
                 float trim = f->route.return_line_visible ? 0.085f * f->route.previous_line_position :
-                    -0.085f * (cross + EIGHT_RETURN_SEEK_INSET_CM);
+                    inward * 0.085f * (cross + EIGHT_RETURN_SEEK_INSET_CM);
                 diff = 85.0f * (err + limit_symmetric(trim, 0.34f)) - 6.0f * f->yaw_rate_rad_s;
             } else {
                 diff=(approach ? 58.0f : HEADING_KP_CM_S_PER_RAD)*err-

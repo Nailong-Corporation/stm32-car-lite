@@ -2622,7 +2622,9 @@ static void test_fig8_three_ins_arcs(void)
         x += v * dt * cosf(h);
         y += v * dt * sinf(h);
         route_set_speed(&p, v, v);
-        route_update_pose(&p, gray_classify(i%2 ? 0x03c0 : 0xffff, true, 0), d, h, now, x, y);
+        /* 离弧 12 cm 前交替横杠和短线，之后持续提供居中回程线。 */
+        bool aligned = end_arc && d - end_arc >= EIGHT_ALIGN_CM;
+        route_update_pose(&p, gray_classify(aligned || i%2 ? 0x03c0 : 0xffff, true, 0), d, h, now, x, y);
         if (p.state == ROUTE_CLEARING && !end_arc) end_arc = d;
         if (end_arc && d - end_arc < EIGHT_ALIGN_CM) {
             assert(p.index == 2U && p.return_axis_valid);
@@ -2631,7 +2633,7 @@ static void test_fig8_three_ins_arcs(void)
                 route_update_pose(&late, gray_classify(0x03c0, true, 0), end_arc + EIGHT_ALIGN_CM + .1f,
                                   PI_F - .15f, now + 200, x, y);
                 assert(late.state == ROUTE_CLEARING && late.index == 2 && late.return_axis_valid);
-                route_update_pose(&late, gray_classify(0x03c0, true, 0), end_arc + JUNCTION_CLEAR_MAX_CM + 1,
+                route_update_pose(&late, gray_classify(0, true, 0), end_arc + EIGHT_RETURN_CAPTURE_MAX_CM + 1,
                                   PI_F - .15f, now + 400, x, y);
                 assert(late.state == ROUTE_FAILED && !route_recover_navigation(&late, d, h, now + 402));
                 tested_heading = true;

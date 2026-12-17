@@ -58,14 +58,14 @@
 #define ROUTE_TRACK_A                 0
 #define ROUTE_TRACK_B                 1
 #ifndef ROUTE_TRACK_SIDE
-#define ROUTE_TRACK_SIDE              ROUTE_TRACK_B
+#define ROUTE_TRACK_SIDE              ROUTE_TRACK_A
 #endif
 #if ROUTE_TRACK_SIDE != ROUTE_TRACK_A && ROUTE_TRACK_SIDE != ROUTE_TRACK_B
 #error "ROUTE_TRACK_SIDE must be ROUTE_TRACK_A(0) or ROUTE_TRACK_B(1)"
 #endif
 
 #ifndef ROUTE_GRID_MODE
-#define ROUTE_GRID_MODE               468
+#define ROUTE_GRID_MODE               349
 #endif
 #if ROUTE_GRID_MODE != 138 && ROUTE_GRID_MODE != 349 && ROUTE_GRID_MODE != 248 && ROUTE_GRID_MODE != 468
 #error "ROUTE_GRID_MODE must be 138, 349, 248, or 468"
@@ -1085,10 +1085,10 @@
 #define EIGHT_ACCEL_CM_S2           (ESC_ENABLED ? 660.0f : 340.0f)
 #define EIGHT_DIFF_SLEW_CM_S2       480.0f
 #define EIGHT_YAW_SCALE             0.92f
-/* B 赛道启扇，以陀螺反馈补偿偏航迟滞，保持原轴速。 */
-#define EIGHT_B_ESC_YAW_DAMPING      12.0f
-#define EIGHT_B_ESC_DIFF_SLEW_CM_S2  900.0f
-#define EIGHT_B_ESC_SETTLE_RAD       0.22f
+/* A/B 启扇共用，以陀螺反馈补偿偏航迟滞，保持原轴速。 */
+#define EIGHT_ESC_YAW_DAMPING      12.0f
+#define EIGHT_ESC_DIFF_SLEW_CM_S2  900.0f
+#define EIGHT_ESC_SETTLE_RAD       0.22f
 #define EIGHT_RETURN_AXIS_CM         168.884f /* 两环高度加 15 cm 短接线 */
 #define EIGHT_RETURN_CAPTURE_MAX_CM 32.0f
 #define EIGHT_RETURN_VISIBLE_MAX_CM 56.0f
@@ -1101,7 +1101,8 @@
 #define EIGHT_RETURN_LINE_HOLD_CM    8.0f
 #define EIGHT_RETURN_LINE_HOLD_MS    80U
 #define EIGHT_RETURN_SEEK_INSET_CM   6.0f /* 无线时向八字内侧扫回探头 */
-#define EIGHT_RETURN_CAPTURE_ANGLE_RAD 0.12f
+/* 屏蔽 S9 时居中质心可能偏移，交接前多留航向余量。 */
+#define EIGHT_RETURN_CAPTURE_ANGLE_RAD (GRAY_IGNORE_S9 ? 0.10f : 0.12f)
 /* 弧间制动滑过切点时禁止迟起弧。 */
 #define INS_NODE_OVERRUN_CM 10.0f
 /* 八字出口纯惯导投影触发的最短段距。 */

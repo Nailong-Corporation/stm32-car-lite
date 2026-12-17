@@ -289,6 +289,14 @@ float route_planning_entry_speed_limit(const RoutePlanner *planner);
 float route_cruise_speed(const RoutePlanner *planner);
 /* Target maneuver's measured entry cap, also used before the target junction. */
 float route_entry_speed_limit(const RoutePlanner *planner);
+/* 回程轴横偏向外为正。末弧转向即车体系内侧方向，未进入捕线窗时返回 0。 */
+static inline float route_eight_return_inward(const RoutePlanner *p)
+{
+    if (!ESC_ENABLED || p->state != ROUTE_CLEARING || !p->return_axis_valid ||
+        !p->ins_trigger_by_distance) return 0.0f;
+    return p->steps[p->index].angle_deg > 0 ? 1.0f : -1.0f;
+}
+
 extern const RouteStep route[];
 extern const size_t route_count;
 void route_init(RoutePlanner *planner, const RouteStep *steps, size_t count,

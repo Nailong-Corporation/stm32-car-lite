@@ -2241,7 +2241,8 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
     }
 
     /* ROUTE_CLEARING */
-    bool return_capture = ESC_ENABLED && ROUTE_SCHEME_IS_B && p->return_axis_valid && p->ins_trigger_by_distance;
+    float inward = route_eight_return_inward(p);
+    bool return_capture = inward != 0.0f;
     float travel = d - p->clear_cm;
     float clear_limit = JUNCTION_CLEAR_MAX_CM;
     bool return_line_observed = false;
@@ -2257,10 +2258,12 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             o.white_count <= JUNCTION_STRAIGHT_EXIT_MAX_WIDTH && !route_has_branch(&o)) {
             float heading_err = h - p->line_exit_heading_rad;
             /* 估计探头所见白线落在入口法向的哪个位置。此处小角近似。 */
-            float line_cross = p->return_cross_cm + GRAY_FORWARD_OFFSET_CM * heading_err +
-                               (GRAY_SENSOR_HALF_SPAN_CM / 7.0f) * o.position;
+            float sensor_offset = GRAY_FORWARD_OFFSET_CM * heading_err +
+                                  (GRAY_SENSOR_HALF_SPAN_CM / 7.0f) * o.position;
+            float line_cross = p->return_cross_cm - inward * sensor_offset;
+            uint16_t inside_mask = inward > 0 ? GRAY_RIGHT_OUTER_MASK : GRAY_LEFT_OUTER_MASK;
             bool late_edge = travel >= EIGHT_RETURN_EDGE_MIN_CM &&
-                !(o.line_mask & ~GRAY_LEFT_OUTER_MASK) && fabsf(p->return_cross_cm) <= 7.0f;
+                !(o.line_mask & ~inside_mask) && fabsf(p->return_cross_cm) <= 7.0f;
             float inside_limit = late_edge ? EIGHT_RETURN_EDGE_INSIDE_CM : EIGHT_RETURN_LINE_INSIDE_CM;
             return_line_observed = fabsf(heading_err) <= EIGHT_RETURN_LOOK_ANGLE_RAD &&
                 line_cross >= -inside_limit && line_cross <= EIGHT_RETURN_LINE_OUTSIDE_CM;
@@ -2339,7 +2342,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         route_update_pose(p, o, d, h, now, axle_x_cm, axle_y_cm);
         return;
     }
-    /* 启扇 B 回正时按轴线横偏收敛，确认接回长直线才允许冲刺。 */
+    /* 启扇时 A/B 回正时按轴线横偏收敛，确认接回长直线才允许冲刺。 */
     if (p->return_axis_valid) {
         if (p->ins_trigger_by_distance) {
             float heading_err = fabsf(h - p->line_exit_heading_rad);
