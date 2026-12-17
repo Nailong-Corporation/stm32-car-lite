@@ -58,7 +58,7 @@
 #define ROUTE_TRACK_A                 0
 #define ROUTE_TRACK_B                 1
 #ifndef ROUTE_TRACK_SIDE
-#define ROUTE_TRACK_SIDE              ROUTE_TRACK_A
+#define ROUTE_TRACK_SIDE              ROUTE_TRACK_B
 #endif
 #if ROUTE_TRACK_SIDE != ROUTE_TRACK_A && ROUTE_TRACK_SIDE != ROUTE_TRACK_B
 #error "ROUTE_TRACK_SIDE must be ROUTE_TRACK_A(0) or ROUTE_TRACK_B(1)"
@@ -1039,11 +1039,14 @@
 /* 首个 45° 枢轴，第二个倒角仍按表内 100 cm/s。 */
 #define START_CHAMFER_SPEED_CM_S (ESC_ENABLED ? 75 : 65)
 /* 三角形直道预接管。仅用于比赛路径的两段小半径惯导弧。 */
+#define TRIANGLE_APPROACH_CM (ESC_ENABLED ? 43.5f : 41.5f)
+#define TRIANGLE_RADIUS_CM (ESC_ENABLED ? 14.9f : 15.2f)
+#define TRIANGLE_HEADING_KP (ESC_ENABLED ? 26.0f : 20.0f)
 #define TRIANGLE_X_FROM_GAP_CM 144.4f
 #define GAP_CROSS_SPEED_CM_S (ESC_ENABLED ? 240 : 200)
-#define TRIANGLE_SPEED_CM_S (ESC_ENABLED ? 83 : 70)
-#define TRIANGLE_DIFF_SLEW_CM_S2 (ESC_ENABLED ? 250.0f : 190.0f)
-#define TRIANGLE_LINK_CM (ESC_ENABLED ? 21.5f : 24.0f)
+#define TRIANGLE_SPEED_CM_S (ESC_ENABLED ? 90 : 71)
+#define TRIANGLE_DIFF_SLEW_CM_S2 (ESC_ENABLED ? 460.0f : 220.0f)
+#define TRIANGLE_LINK_CM (ESC_ENABLED ? 22.5f : 24.0f)
 
 /* 直线与圆弧独立限速。短段的峰值取决于实测轮速、弯前包络和牵引力。 */
 #define CHAMFER_EXIT_APPROACH_CM    (ESC_ENABLED ? 3.5f : 2.5f)
@@ -1100,6 +1103,10 @@
 #define EIGHT_RETURN_EDGE_INSIDE_CM  16.0f
 #define EIGHT_RETURN_LINE_HOLD_CM    8.0f
 #define EIGHT_RETURN_LINE_HOLD_MS    80U
+#define EIGHT_RETURN_SWEEP_START_CM  14.0f
+#define EIGHT_RETURN_SWEEP_INSIDE_CM 22.0f
+#define EIGHT_RETURN_SWEEP_ALIGN_CM 100.0f
+#define EIGHT_RETURN_TRIM_RAD        0.34f
 #define EIGHT_RETURN_SEEK_INSET_CM   6.0f /* 无线时向八字内侧扫回探头 */
 /* 屏蔽 S9 时居中质心可能偏移，交接前多留航向余量。 */
 #define EIGHT_RETURN_CAPTURE_ANGLE_RAD (GRAY_IGNORE_S9 ? 0.10f : 0.12f)

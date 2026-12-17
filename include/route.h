@@ -255,7 +255,7 @@ typedef struct {
     float survey_x, survey_y, survey_d, survey_h;
     uint8_t survey_state;
     /* 八字入口横轴的单位向量、投影原点与回程进度，均不跨圈累计。 */
-    bool return_axis_valid, return_line_visible;
+    bool return_axis_valid, return_line_visible, return_sweeping;
     uint16_t return_scan_mask; /* 末弧回线窗口内滤波目标线掩码按位或 */
     float return_dx, return_dy, return_d, return_pos;
     float return_cross_cm; /* 末弧到角后，车轴超出回程直线的法向距离 */

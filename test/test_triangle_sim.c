@@ -119,6 +119,7 @@ static uint16_t sample(double x, double y, double h, double width, Scenario scen
     return mask;
 }
 
+static unsigned peak_triangle_ms;
 static double peak_diagonal, peak_tangent, peak_exit;
 
 static void simulate(double model, double width, double y, Scenario scene, double h)
@@ -351,7 +352,11 @@ static void simulate(double model, double width, double y, Scenario scene, doubl
         }
         if (!grid && p->index == 6 && !isfinite(exit_error)) {
             exit_error = fabs(y*MIRROR - 27.4);
-            assert(entry_ms && first_arc_ms > entry_ms && t - first_arc_ms < 2300 && arcs == 3);
+            assert(entry_ms && first_arc_ms > entry_ms && arcs == 3);
+            /* 首弧开始至出口重新捕线，包含穿 X 和末弧后直行。 */
+            unsigned elapsed = t - first_arc_ms;
+            if (elapsed > peak_triangle_ms) peak_triangle_ms = elapsed;
+            assert(elapsed < (ESC_ENABLED ? 1800U : 2200U));
             assert(t - entry_ms < 3500);
             assert(!hide_triangle || !p->triangle_x_corrected);
             if (diagonal > 4.0 || fabs(tangent) > 4.0 || exit_error >= 3)
@@ -436,8 +441,8 @@ int main(void)
             for (int width = 0; width < 2; ++width)
                 for (int hide = 0; hide < 2; ++hide)
                     simulate(seed, 2.0 + .5*width, offset, hide ? TRIANGLE_HIDDEN : TRIANGLE_VISIBLE, 0);
-    printf("PASS triangle friction scheme %d, 132 runs, peak tangent/diagonal/exit %.2f/%.2f/%.2f cm\n",
-           ROUTE_SCHEME_SELECT, peak_tangent, peak_diagonal, peak_exit);
+    printf("PASS triangle friction scheme %d, 132 runs, max %u ms, peak tangent/diagonal/exit %.2f/%.2f/%.2f cm\n",
+           ROUTE_SCHEME_SELECT, peak_triangle_ms, peak_tangent, peak_diagonal, peak_exit);
     for (int seed = 0; seed <= 10; ++seed)
         for (int offset = -1; offset <= 1; ++offset)
             for (int width = 0; width < 2; ++width)
@@ -499,7 +504,7 @@ void test_triangle_simulation(void)
         for (int offset = -1; offset <= 1; ++offset)
             simulate(ODOMETRY_HEADING_SCALE, 2 + .5*width, offset, SIDE_DASH_DRIFT, 0);
     printf("PASS side dashes scheme %d, 63 runs, steps 24..28\n", ROUTE_SCHEME_SELECT);
-    printf("PASS triangle INS scheme %d, 26 runs, peak tangent/diagonal/exit %.2f/%.2f/%.2f cm\n",
-           ROUTE_SCHEME_SELECT, peak_tangent, peak_diagonal, peak_exit);
+    printf("PASS triangle INS scheme %d, 26 runs, max %u ms, peak tangent/diagonal/exit %.2f/%.2f/%.2f cm\n",
+           ROUTE_SCHEME_SELECT, peak_triangle_ms, peak_tangent, peak_diagonal, peak_exit);
 }
 #endif

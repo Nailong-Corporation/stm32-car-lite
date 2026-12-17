@@ -1575,7 +1575,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             if(in_settle && dir*err>0.0f) err*=blend;
             float damping = in_settle ? CORNER_ARC_SETTLE_DAMPING :
                 triangle ? 5.0f : eight_esc ? EIGHT_ESC_YAW_DAMPING : HEXAGON_ARC_YAW_DAMPING;
-            diff=(ff+(triangle ? 20.0f : eight ? 60.0f : HEXAGON_ARC_HEADING_KP)*err-
+            diff=(ff+(triangle ? TRIANGLE_HEADING_KP : eight ? 60.0f : HEXAGON_ARC_HEADING_KP)*err-
                   damping*(f->yaw_rate_rad_s-omega_ref))/yaw_scale;
             if(settle_enabled && rem_err>0.0f && dir*f->yaw_rate_rad_s<0.8f) {
                 float min_diff=fminf(CORNER_ARC_SETTLE_MIN_DIFF_CM_S, 0.4f*axle);
@@ -1601,8 +1601,9 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             if (inward != 0.0f) {
                 float cross = f->route.return_cross_cm;
                 float trim = f->route.return_line_visible ? 0.085f * f->route.previous_line_position :
+                    f->route.return_sweeping ? inward * EIGHT_RETURN_TRIM_RAD :
                     inward * 0.085f * (cross + EIGHT_RETURN_SEEK_INSET_CM);
-                diff = 85.0f * (err + limit_symmetric(trim, 0.34f)) - 6.0f * f->yaw_rate_rad_s;
+                diff = 85.0f * (err + limit_symmetric(trim, EIGHT_RETURN_TRIM_RAD)) - 6.0f * f->yaw_rate_rad_s;
             } else {
                 diff=(approach ? 58.0f : HEADING_KP_CM_S_PER_RAD)*err-
                      JUNCTION_YAW_DAMPING*f->yaw_rate_rad_s;

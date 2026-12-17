@@ -527,7 +527,7 @@ void route_start(RoutePlanner *p, float d, uint32_t now)
     p->ins_trigger_by_distance = false;
     memset(p->ins_mask_by_cm, 0, sizeof p->ins_mask_by_cm);
     p->dash_ins_armed = false;
-    p->return_axis_valid = p->return_line_visible = false;
+    p->return_axis_valid = p->return_line_visible = p->return_sweeping = false;
     p->return_scan_mask = 0;
     p->return_dx = p->return_dy = p->return_pos = p->return_lead_cm = p->return_cross_cm = 0.0f;
     p->triangle_x_cm = 0;
@@ -1543,12 +1543,21 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
                 fail(p, ROUTE_FAILURE_WINDOW);
                 return;
             }
+            float confirm_cm = JUNCTION_CONFIRM_DISTANCE_CM;
             bool lane = route_narrow(&o) && o.white_count >= 2U &&
                         o.white_count <= (GRAY_CHANNEL_COUNT == 16U ? 5U : 3U) &&
                         fabsf(o.position) <= 3.5f;
 #if GRAY_CHANNEL_COUNT == 16U
             /* 单路漏白形成紧邻中心的 3/4 窄带，只可用于直线接管。 */
             lane |= triangle_split_lane(&o);
+#if GRAY_IGNORE_S9
+            /* 屏蔽 S9 后，跨 S8/S9 的中心线可能仅剩 S8。单路独立计距。 */
+            if (o.line_mask == (1U << 8)) {
+                lane = route_narrow(&o);
+                confirm_cm = 1.0f;
+                if (p->triangle_lane_mask != o.line_mask) p->candidate_count = 0;
+            }
+#endif
 #endif
             if (!route_target_ready(p, d, true) || !adjacent || !lane) {
                 p->candidate_count = 0;
@@ -1559,7 +1568,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             if (!p->candidate_count) p->approach_center_cm = d;
             if (p->candidate_count < LINE_CONFIRM_SAMPLES) ++p->candidate_count;
             if (p->candidate_count < LINE_CONFIRM_SAMPLES ||
-                d - p->approach_center_cm < JUNCTION_CONFIRM_DISTANCE_CM) return;
+                d - p->approach_center_cm < confirm_cm) return;
             /* U 入口到 X 共 60+88.4 cm，探头约提前 4 cm 扫到斜边。
              * 上一步的 entry_cm 保留了缺口入口里程，避免晚捕线推迟起弧。 */
             if (p->origin_cm - p->entry_cm < p->steps[p->index - 1U].turn_approach_cm ||
@@ -1570,9 +1579,9 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             p->triangle_x_cm = p->entry_cm + TRIANGLE_X_FROM_GAP_CM;
 #if GRAY_CHANNEL_COUNT == 16U && !ESC_ENABLED
             /* 关扇制动滑行会使轮计短于实际位移。用 U 后捕线点约束 X 的
-             * 最晚估计（60 cm 缺口加 2 cm 捕线余量），最多提前 3 cm。 */
+             * 最晚估计（60 cm 缺口加 2 cm 捕线余量），按差值的 1.5 倍提前，最多 5 cm。 */
             float shortfall = 62.0f - (p->origin_cm - p->entry_cm);
-            if (shortfall > 0) p->triangle_x_cm -= fminf(shortfall, 3.0f);
+            if (shortfall > 0) p->triangle_x_cm -= fminf(1.5f * shortfall, 5.0f);
 #endif
             p->triangle_x_corrected = false;
             p->entry_cm = d;
@@ -2083,7 +2092,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             p->bar_hold_state = ROUTE_BAR_HOLD_NONE;
             p->ins_trigger_by_distance = false;
             p->return_axis_valid = true;
-            p->return_line_visible = false;
+            p->return_line_visible = p->return_sweeping = false;
             p->return_scan_mask = 0;
             p->return_dx = -sx * sign;
             p->return_dy = cx * sign;
@@ -2254,6 +2263,9 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         p->return_cross_cm = p->return_dx * axle_x_cm + p->return_dy * axle_y_cm -
                              p->return_d - EIGHT_RETURN_AXIS_CM;
         if (travel >= EIGHT_RETURN_STEER_MIN_CM) p->return_scan_mask |= o.line_mask;
+        /* 探头始终空白时，惯导横偏可能已反号。越过短接线后继续向内扫。 */
+        if (travel >= EIGHT_RETURN_SWEEP_START_CM && !p->return_scan_mask && o.kind == GRAY_NONE)
+            p->return_sweeping = true;
         if (travel >= EIGHT_RETURN_STEER_MIN_CM && route_narrow(&o) &&
             o.white_count <= JUNCTION_STRAIGHT_EXIT_MAX_WIDTH && !route_has_branch(&o)) {
             float heading_err = h - p->line_exit_heading_rad;
@@ -2265,6 +2277,8 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             bool late_edge = travel >= EIGHT_RETURN_EDGE_MIN_CM &&
                 !(o.line_mask & ~inside_mask) && fabsf(p->return_cross_cm) <= 7.0f;
             float inside_limit = late_edge ? EIGHT_RETURN_EDGE_INSIDE_CM : EIGHT_RETURN_LINE_INSIDE_CM;
+            if (p->return_sweeping && travel >= EIGHT_RETURN_EDGE_MIN_CM)
+                inside_limit = EIGHT_RETURN_SWEEP_INSIDE_CM;
             return_line_observed = fabsf(heading_err) <= EIGHT_RETURN_LOOK_ANGLE_RAD &&
                 line_cross >= -inside_limit && line_cross <= EIGHT_RETURN_LINE_OUTSIDE_CM;
         }
@@ -2280,6 +2294,8 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             (uint32_t)(now - p->exit_candidate_ms) <= EIGHT_RETURN_LINE_HOLD_MS);
         clear_limit = !LINE_LOSS_STOP_ACTIVE || p->return_line_visible
             ? EIGHT_RETURN_VISIBLE_MAX_CM : EIGHT_RETURN_CAPTURE_MAX_CM;
+        if (p->return_sweeping && p->return_line_visible && p->exit_candidate_pending)
+            clear_limit = EIGHT_RETURN_SWEEP_ALIGN_CM;
     }
     if ((uint32_t)(now - p->phase_ms) >= JUNCTION_CLEAR_TIMEOUT_MS || travel > clear_limit) {
         if (return_capture && !LINE_LOSS_STOP_ACTIVE) {

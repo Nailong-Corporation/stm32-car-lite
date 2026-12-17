@@ -27,7 +27,7 @@
  *     第2步采用 ROUTE_STRAIGHT_GAP(22.0f, GAP_CROSS_SPEED_CM_S, GAP_CROSS_SPEED_CM_S, 50.0f)，在 step_L_top 即锁定 20 ms 历史航向与局部 2D 锚点，
  *     以 500 Hz 航向+横偏闭环高速直冲跨过 60 cm 无白线区（丢线不减速），越过 step_R_top 折角后连续 3 帧捕回窄线即归零重锚下一段；
  *   - U 出口捕线后计距，50 cm 后确认直线并锁航向。X 只校正切点里程，漏检也能过弯。
- *     预计探头扫到 X 后行驶 41 cm 起弧，首弧半径 15.4 cm，末弧 14.43 cm。理想内切圆两切点相距
+ *     预计探头扫到 X 后行驶 TRIANGLE_APPROACH_CM 起弧，首弧半径 TRIANGLE_RADIUS_CM，末弧 14.43 cm。理想内切圆两切点相距
  *     27.4/sin(60°) ≈ 31.64 cm，扣除两弧收尾和轮速响应占用的距离，弧间直行指令见 TRIANGLE_LINK_CM。
  *     末弧后保持航向至少 18 cm，捕线后重算九宫格门禁。
  *   - 45° 3×3 菱形九宫格（40 cm/格）：单处直穿合并为 80 cm 直段（门禁 58 cm, c=185, t=55），
@@ -49,7 +49,7 @@ const RouteStep route[] = {
     ROUTE_CUSTOM_TURN( 45.00f, 240, START_CHAMFER_SPEED_CM_S,   45.0f, false,  0.5f), /*  0: start_mid -> chamf_bot (+45°枢轴) */
     ROUTE_CUSTOM_TURN( 20.00f, 200, 100.0f,   45.0f, false, CHAMFER_EXIT_APPROACH_CM), /*  1: chamf_bot -> chamf_top (+45°枢轴) */
     ROUTE_STRAIGHT_GAP(22.0f, GAP_CROSS_SPEED_CM_S, GAP_CROSS_SPEED_CM_S, 50.0f),                 /*  2: chamf_top -> step_L_top -> step_R_top (直冲跨过60cm U型缺口, 保持位姿丢线不减速) */
-    ROUTE_LINE_ARC(73.0f, 240, TRIANGLE_SPEED_CM_S, -240.0f, 41.0f, 15.4f), /* 3: X -> R -> Apex */
+    ROUTE_LINE_ARC(73.0f, 240, TRIANGLE_SPEED_CM_S, -240.0f, TRIANGLE_APPROACH_CM, TRIANGLE_RADIUS_CM), /* 3: X -> R -> Apex */
     ROUTE_HEXAGON_R(TRIANGLE_LINK_CM, TRIANGLE_SPEED_CM_S, TRIANGLE_SPEED_CM_S, -120.0f,  0.0f, 14.43f), /* 4: 穿 X -> B */
     ROUTE_INS_EXIT(18.0f, TRIANGLE_SPEED_CM_S),                                 /* 5: 直线捕线 */
     ROUTE_CUSTOM_TURN(100.00f, 240, GRID_ENTRY_SPEED_CM_S,  -45.0f, true,   0.0f), /*  6: 捕线点 -> D_L 入九宫格138 (L45圆弧) */
@@ -78,7 +78,7 @@ const RouteStep route[] = {
     ROUTE_CUSTOM_TURN( 45.00f, 240, START_CHAMFER_SPEED_CM_S,   45.0f, false,  0.5f), /*  0: start_mid -> chamf_bot (+45°枢轴) */
     ROUTE_CUSTOM_TURN( 20.00f, 200, 100.0f,   45.0f, false, CHAMFER_EXIT_APPROACH_CM), /*  1: chamf_bot -> chamf_top (+45°枢轴) */
     ROUTE_STRAIGHT_GAP(22.0f, GAP_CROSS_SPEED_CM_S, GAP_CROSS_SPEED_CM_S, 50.0f),                 /*  2: chamf_top -> step_L_top -> step_R_top (直冲跨过60cm U型缺口, 保持位姿丢线不减速) */
-    ROUTE_LINE_ARC(73.0f, 240, TRIANGLE_SPEED_CM_S, -240.0f, 41.0f, 15.4f), /* 3: X -> R -> Apex */
+    ROUTE_LINE_ARC(73.0f, 240, TRIANGLE_SPEED_CM_S, -240.0f, TRIANGLE_APPROACH_CM, TRIANGLE_RADIUS_CM), /* 3: X -> R -> Apex */
     ROUTE_HEXAGON_R(TRIANGLE_LINK_CM, TRIANGLE_SPEED_CM_S, TRIANGLE_SPEED_CM_S, -120.0f,  0.0f, 14.43f), /* 4: 穿 X -> B */
     ROUTE_INS_EXIT(18.0f, TRIANGLE_SPEED_CM_S),                                 /* 5: 直线捕线 */
     ROUTE_CUSTOM_TURN(100.00f, 240, GRID_ENTRY_SPEED_CM_S,   45.0f, true,   0.0f), /*  6: 捕线点 -> D_L 入九宫格349 (R45圆弧) */
@@ -107,7 +107,7 @@ const RouteStep route[] = {
     ROUTE_CUSTOM_TURN( 45.00f, 240, START_CHAMFER_SPEED_CM_S,   45.0f, false,  0.5f), /*  0: start_mid -> chamf_bot (+45°枢轴) */
     ROUTE_CUSTOM_TURN( 20.00f, 200, 100.0f,   45.0f, false, CHAMFER_EXIT_APPROACH_CM), /*  1: chamf_bot -> chamf_top (+45°枢轴) */
     ROUTE_STRAIGHT_GAP(22.0f, GAP_CROSS_SPEED_CM_S, GAP_CROSS_SPEED_CM_S, 50.0f),                 /*  2: chamf_top -> step_L_top -> step_R_top (直冲跨过60cm U型缺口, 保持位姿丢线不减速) */
-    ROUTE_LINE_ARC(73.0f, 240, TRIANGLE_SPEED_CM_S, -240.0f, 41.0f, 15.4f), /* 3: X -> R -> Apex */
+    ROUTE_LINE_ARC(73.0f, 240, TRIANGLE_SPEED_CM_S, -240.0f, TRIANGLE_APPROACH_CM, TRIANGLE_RADIUS_CM), /* 3: X -> R -> Apex */
     ROUTE_HEXAGON_R(TRIANGLE_LINK_CM, TRIANGLE_SPEED_CM_S, TRIANGLE_SPEED_CM_S, -120.0f,  0.0f, 14.43f), /* 4: 穿 X -> B */
     ROUTE_INS_EXIT(18.0f, TRIANGLE_SPEED_CM_S),                                 /* 5: 直线捕线 */
     ROUTE_CUSTOM_TURN(100.00f, 240, GRID_ENTRY_SPEED_CM_S,   45.0f, true,   0.0f), /*  6: 捕线点 -> D_L 入九宫格248 (R45圆弧) */
@@ -136,7 +136,7 @@ const RouteStep route[] = {
     ROUTE_CUSTOM_TURN( 45.00f, 240, START_CHAMFER_SPEED_CM_S,  -45.0f, false,  0.5f), /*  0: start_mid -> chamf_bot (-45°枢轴) */
     ROUTE_CUSTOM_TURN( 20.00f, 200, 100.0f,  -45.0f, false, CHAMFER_EXIT_APPROACH_CM), /*  1: chamf_bot -> chamf_top (-45°枢轴) */
     ROUTE_STRAIGHT_GAP(22.0f, GAP_CROSS_SPEED_CM_S, GAP_CROSS_SPEED_CM_S, 50.0f),                 /*  2: chamf_top -> step_L_top -> step_R_top (直冲跨过60cm U型缺口, 保持位姿丢线不减速) */
-    ROUTE_LINE_ARC(73.0f, 240, TRIANGLE_SPEED_CM_S,  240.0f, 41.0f, 15.4f), /* 3: X -> R -> Apex */
+    ROUTE_LINE_ARC(73.0f, 240, TRIANGLE_SPEED_CM_S,  240.0f, TRIANGLE_APPROACH_CM, TRIANGLE_RADIUS_CM), /* 3: X -> R -> Apex */
     ROUTE_HEXAGON_R(TRIANGLE_LINK_CM, TRIANGLE_SPEED_CM_S, TRIANGLE_SPEED_CM_S,  120.0f,  0.0f, 14.43f), /* 4: 穿 X -> B */
     ROUTE_INS_EXIT(18.0f, TRIANGLE_SPEED_CM_S),                                 /* 5: 直线捕线 */
     ROUTE_CUSTOM_TURN(100.00f, 240, GRID_ENTRY_SPEED_CM_S,   45.0f, true,   0.0f), /*  6: 捕线点 -> D_L 入九宫格138 (R45圆弧) */
@@ -165,7 +165,7 @@ const RouteStep route[] = {
     ROUTE_CUSTOM_TURN( 45.00f, 240, START_CHAMFER_SPEED_CM_S,  -45.0f, false,  0.5f), /*  0: start_mid -> chamf_bot (-45°枢轴) */
     ROUTE_CUSTOM_TURN( 20.00f, 200, 100.0f,  -45.0f, false, CHAMFER_EXIT_APPROACH_CM), /*  1: chamf_bot -> chamf_top (-45°枢轴) */
     ROUTE_STRAIGHT_GAP(22.0f, GAP_CROSS_SPEED_CM_S, GAP_CROSS_SPEED_CM_S, 50.0f),                 /*  2: chamf_top -> step_L_top -> step_R_top (直冲跨过60cm U型缺口, 保持位姿丢线不减速) */
-    ROUTE_LINE_ARC(73.0f, 240, TRIANGLE_SPEED_CM_S,  240.0f, 41.0f, 15.4f), /* 3: X -> R -> Apex */
+    ROUTE_LINE_ARC(73.0f, 240, TRIANGLE_SPEED_CM_S,  240.0f, TRIANGLE_APPROACH_CM, TRIANGLE_RADIUS_CM), /* 3: X -> R -> Apex */
     ROUTE_HEXAGON_R(TRIANGLE_LINK_CM, TRIANGLE_SPEED_CM_S, TRIANGLE_SPEED_CM_S,  120.0f,  0.0f, 14.43f), /* 4: 穿 X -> B */
     ROUTE_INS_EXIT(18.0f, TRIANGLE_SPEED_CM_S),                                 /* 5: 直线捕线 */
     ROUTE_CUSTOM_TURN(100.00f, 240, GRID_ENTRY_SPEED_CM_S,  -45.0f, true,   0.0f), /*  6: 捕线点 -> D_L 入九宫格349 (L45圆弧) */
@@ -194,7 +194,7 @@ const RouteStep route[] = {
     ROUTE_CUSTOM_TURN( 45.00f, 240, START_CHAMFER_SPEED_CM_S,  -45.0f, false,  0.5f), /*  0: start_mid -> chamf_bot (-45°枢轴) */
     ROUTE_CUSTOM_TURN( 20.00f, 200, 100.0f,  -45.0f, false, CHAMFER_EXIT_APPROACH_CM), /*  1: chamf_bot -> chamf_top (-45°枢轴) */
     ROUTE_STRAIGHT_GAP(22.0f, GAP_CROSS_SPEED_CM_S, GAP_CROSS_SPEED_CM_S, 50.0f),                 /*  2: chamf_top -> step_L_top -> step_R_top (直冲跨过60cm U型缺口, 保持位姿丢线不减速) */
-    ROUTE_LINE_ARC(73.0f, 240, TRIANGLE_SPEED_CM_S,  240.0f, 41.0f, 15.4f), /* 3: X -> R -> Apex */
+    ROUTE_LINE_ARC(73.0f, 240, TRIANGLE_SPEED_CM_S,  240.0f, TRIANGLE_APPROACH_CM, TRIANGLE_RADIUS_CM), /* 3: X -> R -> Apex */
     ROUTE_HEXAGON_R(TRIANGLE_LINK_CM, TRIANGLE_SPEED_CM_S, TRIANGLE_SPEED_CM_S,  120.0f,  0.0f, 14.43f), /* 4: 穿 X -> B */
     ROUTE_INS_EXIT(18.0f, TRIANGLE_SPEED_CM_S),                                 /* 5: 直线捕线 */
     ROUTE_CUSTOM_TURN(100.00f, 240, GRID_ENTRY_SPEED_CM_S,  -45.0f, true,   0.0f), /*  6: 捕线点 -> D_L 入九宫格248 (L45圆弧) */
@@ -223,7 +223,7 @@ const RouteStep route[] = {
     ROUTE_CUSTOM_TURN( 45.00f, 240, START_CHAMFER_SPEED_CM_S,   45.0f, false,  0.5f), /*  0: start_mid -> chamf_bot (+45°枢轴) */
     ROUTE_CUSTOM_TURN( 20.00f, 200, 100.0f,   45.0f, false, CHAMFER_EXIT_APPROACH_CM), /*  1: chamf_bot -> chamf_top (+45°枢轴) */
     ROUTE_STRAIGHT_GAP(22.0f, GAP_CROSS_SPEED_CM_S, GAP_CROSS_SPEED_CM_S, 50.0f),                 /*  2: chamf_top -> step_L_top -> step_R_top (直冲跨过60cm U型缺口, 保持位姿丢线不减速) */
-    ROUTE_LINE_ARC(73.0f, 240, TRIANGLE_SPEED_CM_S, -240.0f, 41.0f, 15.4f), /* 3: X -> R -> Apex */
+    ROUTE_LINE_ARC(73.0f, 240, TRIANGLE_SPEED_CM_S, -240.0f, TRIANGLE_APPROACH_CM, TRIANGLE_RADIUS_CM), /* 3: X -> R -> Apex */
     ROUTE_HEXAGON_R(TRIANGLE_LINK_CM, TRIANGLE_SPEED_CM_S, TRIANGLE_SPEED_CM_S, -120.0f,  0.0f, 14.43f), /* 4: 穿 X -> B */
     ROUTE_INS_EXIT(18.0f, TRIANGLE_SPEED_CM_S),                                 /* 5: 直线捕线 */
     ROUTE_CUSTOM_TURN(100.00f, 240, GRID_ENTRY_SPEED_CM_S,  -45.0f, true,   0.0f), /*  6: 捕线点 -> D_L 入九宫格468 (L45圆弧) */
@@ -252,7 +252,7 @@ const RouteStep route[] = {
     ROUTE_CUSTOM_TURN( 45.00f, 240, START_CHAMFER_SPEED_CM_S,  -45.0f, false,  0.5f), /*  0: start_mid -> chamf_bot (-45°枢轴) */
     ROUTE_CUSTOM_TURN( 20.00f, 200, 100.0f,  -45.0f, false, CHAMFER_EXIT_APPROACH_CM), /*  1: chamf_bot -> chamf_top (-45°枢轴) */
     ROUTE_STRAIGHT_GAP(22.0f, GAP_CROSS_SPEED_CM_S, GAP_CROSS_SPEED_CM_S, 50.0f),                 /*  2: chamf_top -> step_L_top -> step_R_top (直冲跨过60cm U型缺口, 保持位姿丢线不减速) */
-    ROUTE_LINE_ARC(73.0f, 240, TRIANGLE_SPEED_CM_S,  240.0f, 41.0f, 15.4f), /* 3: X -> R -> Apex */
+    ROUTE_LINE_ARC(73.0f, 240, TRIANGLE_SPEED_CM_S,  240.0f, TRIANGLE_APPROACH_CM, TRIANGLE_RADIUS_CM), /* 3: X -> R -> Apex */
     ROUTE_HEXAGON_R(TRIANGLE_LINK_CM, TRIANGLE_SPEED_CM_S, TRIANGLE_SPEED_CM_S,  120.0f,  0.0f, 14.43f), /* 4: 穿 X -> B */
     ROUTE_INS_EXIT(18.0f, TRIANGLE_SPEED_CM_S),                                 /* 5: 直线捕线 */
     ROUTE_CUSTOM_TURN(100.00f, 240, GRID_ENTRY_SPEED_CM_S,   45.0f, true,   0.0f), /*  6: 捕线点 -> D_L 入九宫格468 (R45圆弧) */
