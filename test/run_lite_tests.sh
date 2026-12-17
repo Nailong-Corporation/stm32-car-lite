@@ -42,7 +42,7 @@ out="/tmp/test_lite_refactor_nolog"
 echo "=== BLACKBOX_LOG_ENABLED=0 ==="
 "$out"
 
-for cfg in "400U 0 1" "50U 1 1" "400U 0 0"; do
+for cfg in "400U 0 1" "50U 0 1" "50U 1 1" "400U 0 0"; do
     set -- $cfg
     out="/tmp/test_esc_hal_${1}_${2}_${3}"
     "$CC" -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined \

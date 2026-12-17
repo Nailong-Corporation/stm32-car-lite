@@ -251,6 +251,24 @@ void line_follow_init(LineFollow *f, OdometryCalibration calibration,
  */
 void line_follow_stop(LineFollow *f, LineStopReason reason)
 {
+#if !AUTO_STOP_ENABLED
+    if (reason != LINE_STOP_REQUEST &&
+        !(reason == LINE_STOP_ENCODER && f->speed.fault == SPEED_FAULT_STALL)) {
+        if (f->state != LINE_IDLE && f->state != LINE_STOPPED) {
+            if (f->bypassed_stop_reason == LINE_STOP_NONE) {
+                f->bypassed_stop_reason = reason;
+                f->hold_heading_rad = f->odometry.heading_rad;
+                f->route.stop_pending = false;
+                f->start_line_seeking = false;
+                f->state = LINE_GAP_HOLD;
+            }
+            /* 无效周期撤输出，下一次有效采样恢复速度环和堵转检测。 */
+            f->command = (MotorCommand){0};
+        }
+        return;
+    }
+#endif
+    f->bypassed_stop_reason = LINE_STOP_NONE;
 #if BLACKBOX_LOG_ENABLED
     if (!f->stop_snapshot.valid) {
         f->stop_snapshot = (LineStopSnapshot){
@@ -569,6 +587,13 @@ static void open_loop_update(LineFollow *f, GrayObservation obs, uint32_t now_ms
         f->braking_active=false;
         pid_reset(&f->pid);
     }
+#if !AUTO_STOP_ENABLED
+    if (f->bypassed_stop_reason != LINE_STOP_NONE) {
+        f->state = narrow ? LINE_TRACKING : LINE_GAP_HOLD;
+        pwm_output(f, OPEN_LOOP_HOLD_PWM, narrow ? 2.0f * obs.position : 0.0f, dt);
+        return;
+    }
+#endif
     if (f->start_line_seeking) {
         if (narrow && stable) {
             f->start_line_seeking = false;
@@ -578,7 +603,7 @@ static void open_loop_update(LineFollow *f, GrayObservation obs, uint32_t now_ms
             f->abnormal = false;
             pid_reset(&f->pid);
         } else {
-            if ((LOST_LINE_STOP_ENABLED || PRESET_ROUTE_ENABLED) &&
+            if (LINE_LOSS_STOP_ACTIVE &&
                 (uint32_t)(now_ms - f->start_seek_ms) >= START_LINE_SEEK_TIMEOUT_MS) {
                 line_follow_stop(f, LINE_STOP_LOST);
                 return;
@@ -590,7 +615,7 @@ static void open_loop_update(LineFollow *f, GrayObservation obs, uint32_t now_ms
             return;
         }
     }
-    if ((LOST_LINE_STOP_ENABLED || PRESET_ROUTE_ENABLED) && f->abnormal &&
+    if (LINE_LOSS_STOP_ACTIVE && f->abnormal &&
         (uint32_t)(now_ms - f->last_reliable_ms) >= INTERFERENCE_TIMEOUT_MS) {
         line_follow_stop(f, LINE_STOP_LOST);
         return;
@@ -720,7 +745,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
     } else {
         f->gray_fault_streak = 0U;
     }
-    if (gray_bus_fault_expired && f->state != LINE_IDLE && f->state != LINE_STOPPED) {
+    if (AUTO_STOP_ENABLED && gray_bus_fault_expired && f->state != LINE_IDLE && f->state != LINE_STOPPED) {
         line_follow_stop(f, LINE_STOP_FAULT);
         return;
     }
@@ -783,6 +808,24 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         if (start_request) f->start_result = LINE_START_REJECTED_FAULT;
         return;
     }
+#if !AUTO_STOP_ENABLED
+    if (f->bypassed_stop_reason != LINE_STOP_NONE) {
+        bool narrow = route_narrow(&obs);
+        float error = narrow ? obs.position * 0.04f :
+            wrap_angle_rad(f->hold_heading_rad - f->odometry.heading_rad);
+        if (narrow) f->hold_heading_rad = f->odometry.heading_rad;
+        float correction = limit_symmetric(HEADING_KP_CM_S_PER_RAD * error, 6.0f);
+        f->left_target_cm_s = 24.0f + correction;
+        f->right_target_cm_s = 24.0f - correction;
+        update_wheel_mix(f);
+        f->state = narrow ? LINE_TRACKING : LINE_GAP_HOLD;
+        if (!speed_control_update(&f->speed, f->left_target_cm_s, f->right_target_cm_s,
+                                  f->odometry.left_speed_cm_s, f->odometry.right_speed_cm_s,
+                                  dt, &f->command))
+            line_follow_stop(f, LINE_STOP_ENCODER);
+        return;
+    }
+#endif
     if (f->start_line_seeking) {
         /* 捕线前不计正式里程与位姿坐标，仅累计安全边界距离；轮速与航向继续正常更新。 */
         f->start_seek_distance_cm += fabsf(f->odometry.distance_cm);
@@ -938,7 +981,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             route_start(&f->route, f->odometry.distance_cm, now_ms);
 #endif
         } else {
-            if ((LOST_LINE_STOP_ENABLED || PRESET_ROUTE_ENABLED) &&
+            if (LINE_LOSS_STOP_ACTIVE &&
                 ((uint32_t)(now_ms - f->start_seek_ms) >= START_LINE_SEEK_TIMEOUT_MS ||
                  f->start_seek_distance_cm >= START_LINE_SEEK_MAX_CM)) {
                 line_follow_stop(f, LINE_STOP_LOST);
@@ -1003,11 +1046,11 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         uint32_t row_ms=(uint32_t)((lost_cm/10.0f)*1000.0f);
         if(row_ms>lost_ms) lost_ms=row_ms;
     }
-    bool gray_loss_expired=(LOST_LINE_STOP_ENABLED || PRESET_ROUTE_ENABLED) && f->abnormal &&
+    bool gray_loss_expired=LINE_LOSS_STOP_ACTIVE && f->abnormal &&
         ((uint32_t)(now_ms-f->last_reliable_ms)>=lost_ms ||
          fabsf(f->odometry.distance_cm-f->abnormal_origin_cm)>=lost_cm);
 #if !PRESET_ROUTE_ENABLED
-    bool pure_corner_overturned = (LOST_LINE_STOP_ENABLED || PRESET_ROUTE_ENABLED) &&
+    bool pure_corner_overturned = LINE_LOSS_STOP_ACTIVE &&
         f->pure_corner_searching &&
         fabsf(f->odometry.heading_rad - f->pure_corner_start_heading_rad) >=
             PURE_CORNER_SEARCH_MAX_TURN_RAD;
@@ -1388,7 +1431,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
     split_lane = split_lane_tracking(f, &obs, fork_bias || keep_dir, &tracking_position);
 #else
     /* 8 路兼容模式仍用分叉选边。 */
-    if (!fork_bias && f->route.state == ROUTE_FOLLOW && obs.line_mask != GRAY_MASK_ALL)
+    if (!fork_bias && f->route.state == ROUTE_FOLLOW && obs.line_mask != GRAY_MASK_ACTIVE)
         fork_bias = route_side_dash_keep_dir(&f->route);
 #endif
     float fork_pos = 0.0f;
@@ -1510,7 +1553,9 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             float exit_heading=f->route.entry_heading+target;
             float rem_err=(exit_heading-f->odometry.heading_rad)*dir;
             bool settle_enabled = eight || R <= CORNER_ARC_RADIUS_CM + 4.0f;
-            float settle_rad = eight ? 0.33f : route_corner_arc_settle_rad_r(target, axle, R);
+            bool eight_b_esc = ESC_ENABLED && ROUTE_SCHEME_IS_B && eight && f->route.return_axis_valid;
+            float settle_rad = eight ? (eight_b_esc ? EIGHT_B_ESC_SETTLE_RAD : 0.33f)
+                                     : route_corner_arc_settle_rad_r(target, axle, R);
             float look = rem_err;
             if (eight) {
                 yaw_scale = EIGHT_YAW_SCALE;
@@ -1522,7 +1567,8 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             float omega_ref=dir*(axle/R)*blend;
             float err=fast_wrap_rad(x->target_heading-f->odometry.heading_rad);
             if(in_settle && dir*err>0.0f) err*=blend;
-            float damping=in_settle ? CORNER_ARC_SETTLE_DAMPING : (triangle ? 5.0f : HEXAGON_ARC_YAW_DAMPING);
+            float damping = in_settle ? CORNER_ARC_SETTLE_DAMPING :
+                triangle ? 5.0f : eight_b_esc ? EIGHT_B_ESC_YAW_DAMPING : HEXAGON_ARC_YAW_DAMPING;
             diff=(ff+(triangle ? 20.0f : eight ? 60.0f : HEXAGON_ARC_HEADING_KP)*err-
                   damping*(f->yaw_rate_rad_s-omega_ref))/yaw_scale;
             if(settle_enabled && rem_err>0.0f && dir*f->yaw_rate_rad_s<0.8f) {
@@ -1532,7 +1578,9 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             if (triangle || eight) {
                 /* 限制两轮半差的变化率，避免瞬间施加全曲率造成横滑。 */
                 float last=f->route.arc_diff_slew_cm_s;
-                float delta=(triangle ? TRIANGLE_DIFF_SLEW_CM_S2 : EIGHT_DIFF_SLEW_CM_S2)*dt;
+                float slew = triangle ? TRIANGLE_DIFF_SLEW_CM_S2 :
+                    eight_b_esc ? EIGHT_B_ESC_DIFF_SLEW_CM_S2 : EIGHT_DIFF_SLEW_CM_S2;
+                float delta = slew * dt;
                 diff=fmaxf(last-delta,fminf(last+delta,diff));
                 f->route.arc_diff_slew_cm_s=diff;
             }
@@ -1543,8 +1591,16 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                 ? f->route.line_exit_heading_rad : x->target_heading;
             float err=fast_wrap_rad(ref_h-f->odometry.heading_rad);
             bool approach=triangle && step->junction_count && x->state==HEXAGON_ENTERING;
-            diff=(approach ? 58.0f : HEADING_KP_CM_S_PER_RAD)*err-
-                 JUNCTION_YAW_DAMPING*f->yaw_rate_rad_s;
+            if (ESC_ENABLED && ROUTE_SCHEME_IS_B && f->route.state==ROUTE_CLEARING &&
+                f->route.return_axis_valid && f->route.ins_trigger_by_distance) {
+                float cross = f->route.return_cross_cm;
+                float trim = f->route.return_line_visible ? 0.075f * f->route.previous_line_position :
+                    -0.085f * (cross + EIGHT_RETURN_SEEK_INSET_CM);
+                diff = 85.0f * (err + limit_symmetric(trim, 0.34f)) - 6.0f * f->yaw_rate_rad_s;
+            } else {
+                diff=(approach ? 58.0f : HEADING_KP_CM_S_PER_RAD)*err-
+                     JUNCTION_YAW_DAMPING*f->yaw_rate_rad_s;
+            }
             diff=limit_symmetric(diff, 0.5f*axle);
         }
         axle_targets(f, axle, diff, dt);
@@ -1885,7 +1941,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         bool dash_bridge = keep_dir && f->route.state == ROUTE_FOLLOW &&
             f->state == LINE_TRACKING && f->heading_history_count &&
             (narrow || (obs.region_count == 1U && obs.white_count > GRAY_CENTER_CLEAR_MAX_WIDTH &&
-                        obs.line_mask != GRAY_MASK_ALL && (obs.line_mask & GRAY_CENTER_MASK))) &&
+                        obs.line_mask != GRAY_MASK_ACTIVE && (obs.line_mask & GRAY_CENTER_MASK))) &&
             (uint32_t)(now_ms - f->last_reliable_ms) <= DASH_BRIDGE_MS &&
             fabsf(f->odometry.distance_cm - f->abnormal_origin_cm) <= DASH_BRIDGE_CM;
         f->state = dash_bridge ? LINE_TRACKING : LINE_GAP_HOLD;

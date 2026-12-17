@@ -422,7 +422,7 @@ int main(void)
                 imu_valid && follow.heading_source == HEADING_IMU;
 #if MPU6050_ENABLED && MPU6050_PITCH_STOP_ENABLED
             /* Tilt is a latched safety stop even in IDLE, start delay, or precharge. */
-            if (imu.pitch_guard.tripped) {
+            if (AUTO_STOP_ENABLED && imu.pitch_guard.tripped) {
                 line_follow_stop(&follow, LINE_STOP_TILT);
                 start_delay_cancel(&start_delay);
                 esc_precharge_armed = false;
@@ -477,7 +477,7 @@ int main(void)
                 if (f_us > g_diagnostics.phase_follow_peak_us) g_diagnostics.phase_follow_peak_us = f_us;
                 if (t_us > g_diagnostics.phase_tail_peak_us) g_diagnostics.phase_tail_peak_us = t_us;
             }
-            if (timing_guard_update(&timing_guard, duration_us, driving)) {
+            if (timing_guard_update(&timing_guard, duration_us, driving) && AUTO_STOP_ENABLED) {
                 line_follow_stop(&follow, LINE_STOP_FAULT);
                 motor_stop();
                 esc_stop();
@@ -499,6 +499,7 @@ int main(void)
             g_diagnostics.position = observation.position;
             g_diagnostics.state = follow.state;
             g_diagnostics.stop_reason = follow.stop_reason;
+            g_diagnostics.bypassed_stop_reason = follow.bypassed_stop_reason;
             g_diagnostics.start_result = follow.start_result;
             g_diagnostics.valid_line_samples = follow.valid_count;
             g_diagnostics.left_command = follow.command.left;

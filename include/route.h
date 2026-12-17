@@ -254,8 +254,10 @@ typedef struct {
     float survey_x, survey_y, survey_d, survey_h;
     uint8_t survey_state;
     /* 八字入口横轴的单位向量、投影原点与回程进度，均不跨圈累计。 */
-    bool return_axis_valid;
+    bool return_axis_valid, return_line_visible;
+    uint16_t return_scan_mask; /* 末弧回线窗口内滤波目标线掩码按位或 */
     float return_dx, return_dy, return_d, return_pos;
+    float return_cross_cm; /* 末弧到角后，车轴超出回程直线的法向距离 */
     float return_lead_cm; /* 下环实测外扩量折算的末弧提前量 */
     float triangle_x_cm; /* 预计探头扫到 X 分支时的累计里程，允许一次小范围校正。 */
     bool triangle_x_corrected;

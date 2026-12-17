@@ -81,12 +81,12 @@ static void test_esc_ramp_and_interlock(void)
     assert(esc_throttle_to_pulse_us(1.5f, 1500U, 2000U) == 2000U);
     assert(esc_throttle_to_pulse_us(0.5f, 1500U, 1500U) == 1500U);
     assert(nearf(ESC_MAX_THROTTLE, 0.80f, 1e-4f));
-    assert(nearf(ESC_BRAKE_THROTTLE, ESC_CRUISE_THROTTLE, 1e-4f));
-    assert(nearf(ESC_CORNER_THROTTLE, 0.40f, 1e-4f));
+    assert(nearf(ESC_BRAKE_THROTTLE, 0.30f, 1e-4f));
+    assert(nearf(ESC_CORNER_THROTTLE, 0.30f, 1e-4f));
     assert(esc_throttle_to_pulse_us(ESC_PRECHARGE_THROTTLE, 1000U, 2000U) == 1200U);
-    assert(esc_throttle_to_pulse_us(ESC_CRUISE_THROTTLE, 1000U, 2000U) == 1300U);
+    assert(esc_throttle_to_pulse_us(ESC_CRUISE_THROTTLE, 1000U, 2000U) == 1200U);
     assert(esc_throttle_to_pulse_us(ESC_BRAKE_THROTTLE, 1000U, 2000U) == 1300U);
-    assert(esc_throttle_to_pulse_us(ESC_CORNER_THROTTLE, 1000U, 2000U) == 1400U);
+    assert(esc_throttle_to_pulse_us(ESC_CORNER_THROTTLE, 1000U, 2000U) == 1300U);
     printf("  [PASS] ESC precharge, dynamic throttle ramp, BLHeli_S pulse mapping, and emergency cutoff\n");
 }
 
@@ -259,8 +259,8 @@ static void test_stop_sprint_esc_cutoff_and_no_brake_arc(void)
     float cm_per_cnt = 3.14159265f * LEFT_WHEEL_DIAMETER_CM / LEFT_COUNTS_PER_WHEEL_REV;
     float l_cm = 0.0f, r_cm = 0.0f;
     uint8_t raw_center = GRAY_INVERT_ENABLED ? (uint8_t)~0x18U : 0x18U;
-    /* 启动进入 step 0（长度 60 cm）：起步距节点 60 > 48 cm -> ESC_CRUISE_THROTTLE(0.30)，
-     * 推进到 d >= 15 cm（距节点 <= 45 <= 48 cm）-> 自动拉升至 ESC_CORNER_THROTTLE(0.40) */
+    /* 启动进入 step 0（长度 60 cm）：起步距节点 60 > 48 cm -> ESC_CRUISE_THROTTLE(0.20)，
+     * 推进到 d >= 15 cm（距节点 <= 45 <= 48 cm）-> 自动拉升至 ESC_CORNER_THROTTLE(0.30) */
     for (int i = 0; i < 12; ++i) {
         uint32_t now = (uint32_t)(i * 2);
         GrayObservation obs = gray_sensor_update(&gs, raw_center, false, 0.0f);
@@ -270,7 +270,7 @@ static void test_stop_sprint_esc_cutoff_and_no_brake_arc(void)
     }
     assert(f.state == LINE_TRACKING && f.route.index == 0U);
     assert(nearf(line_follow_recommended_esc_throttle(&f), ESC_CRUISE_THROTTLE, 1e-4f));
-    /* 推进里程至 15 cm（剩余 45 cm <= ESC_NEAR_NODE_LOOKAHEAD_CM=48）-> 提前升至 ESC_CORNER_THROTTLE (0.40 / 1400 us) */
+    /* 推进里程至 15 cm（剩余 45 cm <= ESC_NEAR_NODE_LOOKAHEAD_CM=48）-> 提前升至 ESC_CORNER_THROTTLE (0.30 / 1300 us) */
     f.odometry.distance_cm = 15.0f;
     assert(nearf(line_follow_recommended_esc_throttle(&f), ESC_CORNER_THROTTLE, 1e-4f));
     assert(line_follow_recommended_esc_throttle(&f) > ESC_CRUISE_THROTTLE);
@@ -525,10 +525,10 @@ static void test_45deg_pivot_tight_settle_band(void)
                                           24U, 0.002f, false, HEADING_SAMPLE_OK, 0.685f);
         assert(f.route.state == ROUTE_EXECUTING);
         assert(f.right_target_cm_s > 5.0f && f.right_target_cm_s < speeds[si]);
-        /* 过弯推荐负压为 ESC_CORNER_THROTTLE (0.40 / 1400 us) */
+        /* 过弯推荐负压为 ESC_CORNER_THROTTLE (0.30 / 1300 us) */
         assert(nearf(line_follow_recommended_esc_throttle(&f), ESC_CORNER_THROTTLE, 1e-4f));
     }
-    printf("  [PASS] 45-deg compact pivot tight settle band & 1400us corner ESC\n");
+    printf("  [PASS] 45-deg compact pivot tight settle band & 1300us corner ESC\n");
 }
 
 static float dist_pt_seg_2d(float px, float py, float ax, float ay, float bx, float by)

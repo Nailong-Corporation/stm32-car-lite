@@ -19,7 +19,7 @@ sh "$project_dir/test/run_imu_sample_stability_tests.sh"
 
 # 3. Generic navigation & motion tests (component-free)
 sh "$project_dir/test/run_finals_routes_tests.sh"
-sh "$project_dir/test/run_finals_lap_tests.sh" smoke
+sh "$project_dir/test/run_finals_lap_tests.sh" smoke eight_exit
 sh "$project_dir/test/run_deepseek_issues_tests.sh"
 sh "$project_dir/test/run_fork_and_curve_tests.sh"
 sh "$project_dir/test/run_corner_arc_tests.sh"
@@ -201,14 +201,17 @@ for invert in 1 0; do
 done
 
 # 7. Loss-stop & floor-seam matrix
-for loss_stop in 1 0; do
+for stops in "1 1" "1 0" "0 1"; do
+    set -- $stops
+    auto_stop=$1
+    loss_stop=$2
     for mode in "0 0" "1 0" "1 1"; do
         set -- $mode
         "${CC:-cc}" -DMPU6050_ENABLED=0 -DODOMETRY_HEADING_SCALE=1.0f -std=c11 -Wall -Wextra \
             -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=0 \
             -DCONTROL_MAX_INTERVAL_MS=15U \
             -fsanitize=address,undefined -fno-omit-frame-pointer \
-            -I"$project_dir/include" -DGRAY_CHANNEL_COUNT=8U -DFLOOR_SEAM_FILTER_ENABLED=0 -DLOST_LINE_STOP_ENABLED="$loss_stop" \
+            -I"$project_dir/include" -DGRAY_CHANNEL_COUNT=8U -DFLOOR_SEAM_FILTER_ENABLED=0 -DAUTO_STOP_ENABLED="$auto_stop" -DLOST_LINE_STOP_ENABLED="$loss_stop" \
             -DENCODER_CONTROL_ENABLED="$1" -DPRESET_ROUTE_ENABLED="$2" \
             "$project_dir/test/test_loss_stop.c" "$project_dir/src/gray_sensor.c" \
             "$project_dir/src/pid.c" "$project_dir/src/steer_control.c" "$project_dir/src/odometry.c" \

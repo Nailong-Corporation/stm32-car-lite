@@ -32,11 +32,11 @@ int main(void)
 #endif
     for (unsigned i=0;i<360 && f.state!=LINE_STOPPED;++i)
         tick(&f,&c,&now,i%2 ? 0 : 0xff,false);
-#if LOST_LINE_STOP_ENABLED || PRESET_ROUTE_ENABLED
+#if LINE_LOSS_STOP_ACTIVE
     assert(f.state==LINE_STOPPED && f.stop_reason==LINE_STOP_LOST);
     assert(f.stop_snapshot.valid);
 #else
-    /* 超过 400 ms、8 cm；NONE/AMBIGUOUS 切换不会影响开关语义。 */
+    /* 超过 400 ms；编码器模式也超过 15 cm；NONE/AMBIGUOUS 切换不会影响开关语义。 */
     assert(f.state==LINE_GAP_HOLD && f.command.enabled);
     assert(isfinite(f.correction));
 #if !ENCODER_CONTROL_ENABLED
@@ -44,9 +44,41 @@ int main(void)
 #endif
     for(unsigned i=0;i<LINE_CONFIRM_SAMPLES;++i) tick(&f,&c,&now,0x18,false);
     assert(f.state==LINE_TRACKING && f.command.enabled);
-    /* 时序故障仍停车并锁定快照。 */
+    /* 自动停车关闭时，路径故障、完赛和俯仰请求均由低速接管。 */
+#if !AUTO_STOP_ENABLED
+    const LineStopReason events[] = {LINE_STOP_ROUTE, LINE_STOP_ROUTE_COMPLETE, LINE_STOP_TILT,
+                                    LINE_STOP_ENCODER, LINE_STOP_IMU, LINE_STOP_CALIBRATION};
+    for (unsigned i = 0; i < sizeof events / sizeof events[0]; ++i) {
+        LineFollow trial = f;
+        EncoderCounts trial_counts = c;
+        uint32_t trial_now = now;
+        line_follow_stop(&trial, events[i]);
+        assert(trial.bypassed_stop_reason == events[i] && trial.state != LINE_STOPPED);
+        tick(&trial, &trial_counts, &trial_now, 0x18, false);
+        assert(trial.command.enabled && trial.state == LINE_TRACKING && trial.stop_reason == LINE_STOP_NONE);
+    }
+#endif
     line_follow_update(&f,gray_classify(0x18,true,0),c,now+20,.020f,false);
+#if AUTO_STOP_ENABLED
     assert(f.state==LINE_STOPPED && f.stop_reason==LINE_STOP_FAULT);
+#else
+    assert(f.state != LINE_STOPPED && f.bypassed_stop_reason == LINE_STOP_FAULT);
+    now += 20U;
+    tick(&f, &c, &now, 0x18, false);
+    assert(f.command.enabled && f.state == LINE_TRACKING);
+    LineFollow manual = f;
+    line_follow_stop(&manual, LINE_STOP_REQUEST);
+    assert(manual.state == LINE_STOPPED && !manual.command.enabled);
+#if ENCODER_CONTROL_ENABLED
+    MotorCommand motor;
+    assert(speed_control_update(&f.speed, 24, 24, -7, -7, .005f, &motor) && motor.enabled);
+    for (unsigned i = 0; i < 180 && f.state != LINE_STOPPED; ++i) {
+        now += 5U;
+        line_follow_update(&f, gray_classify(0x18, true, 0), c, now, .005f, false);
+    }
+    assert(f.state == LINE_STOPPED && f.stop_reason == LINE_STOP_ENCODER && !f.command.enabled);
+#endif
+#endif
 #endif
     puts("PASS: loss stop switch, blind-start gate, prolonged loss and recovery/fault");
     return 0;

@@ -10,16 +10,23 @@
 #error "GRAY_INVERT_ENABLED must be 0 or 1"
 #endif
 
-/* 丢线/宽线/多区域保持超限后是否自动停车，修改后重新编译。
- * 1：保留最后稳定线起 400 ms / 编码器异常后 15 cm (INTERFERENCE_MAX_DISTANCE_CM) 的停车；
- * 0：继续低速保持并等待连续有效线恢复；不关闭路径/反馈/时序/按键停车。
- * 关闭后可能持续离开赛道，调试时须具备人工停车条件。 */
+/* 关闭运行期自动停车后，有效反馈下继续巡线或进入低速接管。
+ * 堵转仍锁存，人工 STOP 仍可停车。上电与硬件无法运行时继续撤输出。 */
+#ifndef AUTO_STOP_ENABLED
+#define AUTO_STOP_ENABLED 1
+#endif
+#if AUTO_STOP_ENABLED != 0 && AUTO_STOP_ENABLED != 1
+#error "AUTO_STOP_ENABLED must be 0 or 1"
+#endif
+
+/* 自动停车开启时，可单独关闭普通失线、路径出口失线和恢复超限。 */
 #ifndef LOST_LINE_STOP_ENABLED
-#define LOST_LINE_STOP_ENABLED     1
+#define LOST_LINE_STOP_ENABLED 1
 #endif
 #if LOST_LINE_STOP_ENABLED != 0 && LOST_LINE_STOP_ENABLED != 1
 #error "LOST_LINE_STOP_ENABLED must be 0 or 1"
 #endif
+#define LINE_LOSS_STOP_ACTIVE (AUTO_STOP_ENABLED && LOST_LINE_STOP_ENABLED)
 
 /* 地板练习：细瓷砖缝常只覆盖一路，启用后在多数滤波后剔除独立单路区域。
  * 1：目标胶带需连续至少两路；0：正式比赛恢复原始 1 路边缘线响应。

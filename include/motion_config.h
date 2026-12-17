@@ -58,14 +58,14 @@
 #define ROUTE_TRACK_A                 0
 #define ROUTE_TRACK_B                 1
 #ifndef ROUTE_TRACK_SIDE
-#define ROUTE_TRACK_SIDE              ROUTE_TRACK_A
+#define ROUTE_TRACK_SIDE              ROUTE_TRACK_B
 #endif
 #if ROUTE_TRACK_SIDE != ROUTE_TRACK_A && ROUTE_TRACK_SIDE != ROUTE_TRACK_B
 #error "ROUTE_TRACK_SIDE must be ROUTE_TRACK_A(0) or ROUTE_TRACK_B(1)"
 #endif
 
 #ifndef ROUTE_GRID_MODE
-#define ROUTE_GRID_MODE               349
+#define ROUTE_GRID_MODE               468
 #endif
 #if ROUTE_GRID_MODE != 138 && ROUTE_GRID_MODE != 349 && ROUTE_GRID_MODE != 248 && ROUTE_GRID_MODE != 468
 #error "ROUTE_GRID_MODE must be 138, 349, 248, or 468"
@@ -232,7 +232,7 @@
  * 待机/停车/IMU 校准恒为 0；START 后先按 ESC_PRECHARGE_THROTTLE 预建立负压再放车轮起步；
  * 行驶中随直道 / 弯前重刹 / 圆弧过弯动态调节负压，兼顾抓地力与电池压降。 */
 #ifndef ESC_ENABLED
-#define ESC_ENABLED                   0
+#define ESC_ENABLED                   1
 #endif
 #if ESC_ENABLED != 0 && ESC_ENABLED != 1
 #error "ESC_ENABLED must be 0 or 1"
@@ -247,13 +247,13 @@
 #define ESC_PRECHARGE_TIME_S          3.0f
 #endif
 #ifndef ESC_CRUISE_THROTTLE
-#define ESC_CRUISE_THROTTLE           0.30f /* 1300 us，比赛路径直道 */
+#define ESC_CRUISE_THROTTLE           0.20f /* 1200 us，比赛路径直道 */
 #endif
 #ifndef ESC_BRAKE_THROTTLE
 #define ESC_BRAKE_THROTTLE            0.30f /* 1300 us，入口制动 */
 #endif
 #ifndef ESC_CORNER_THROTTLE
-#define ESC_CORNER_THROTTLE           0.40f /* 1400 us，转弯和临近角点 */
+#define ESC_CORNER_THROTTLE           0.30f /* 1300 us，转弯和临近角点 */
 #endif
 #ifndef ESC_PRECHARGE_SLEW_PER_S
 #define ESC_PRECHARGE_SLEW_PER_S      0.10f
@@ -525,13 +525,13 @@
 #define PURE_CORNER_SEARCH_RADIUS_CM  9.5f    /* 纯巡线急弯转弯搜索半径（cm，保内轮正转扫线）。 */
 #endif
 #ifndef PURE_CORNER_SEARCH_MAX_CM
-#define PURE_CORNER_SEARCH_MAX_CM     40.0f   /* 纯巡线急弯搜索最大弧长（cm），超限仍按 LINE_STOP_LOST 停车。 */
+#define PURE_CORNER_SEARCH_MAX_CM     40.0f   /* 纯巡线急弯搜索最大弧长（cm），启用丢线停车时超限触发 LINE_STOP_LOST。 */
 #endif
 #ifndef PURE_CORNER_SEARCH_TIMEOUT_MS
-#define PURE_CORNER_SEARCH_TIMEOUT_MS 1200U   /* 纯巡线急弯搜索最大时长（ms），超限按 LINE_STOP_LOST 停车。 */
+#define PURE_CORNER_SEARCH_TIMEOUT_MS 1200U   /* 纯巡线急弯搜索最大时长（ms），启用丢线停车时超限触发 LINE_STOP_LOST。 */
 #endif
 #ifndef PURE_CORNER_SEARCH_MAX_TURN_RAD
-#define PURE_CORNER_SEARCH_MAX_TURN_RAD 3.3f  /* 纯巡线急弯最大转角界限（支持 120°~135° 锐角折弯），超限仍按 LINE_STOP_LOST 停车。 */
+#define PURE_CORNER_SEARCH_MAX_TURN_RAD 3.3f  /* 纯巡线急弯最大转角界限（支持 120°~135° 锐角折弯），启用丢线停车时超限触发 LINE_STOP_LOST。 */
 #endif
 #ifndef PURE_CORNER_TIGHTEN_START_RAD
 #define PURE_CORNER_TIGHTEN_START_RAD 1.0f    /* 锐角折弯搜索：转角超过此值后半径线性收紧至枢轴半径。 */
@@ -1085,6 +1085,23 @@
 #define EIGHT_ACCEL_CM_S2           (ESC_ENABLED ? 660.0f : 340.0f)
 #define EIGHT_DIFF_SLEW_CM_S2       480.0f
 #define EIGHT_YAW_SCALE             0.92f
+/* B 赛道启扇，以陀螺反馈补偿偏航迟滞，保持原轴速。 */
+#define EIGHT_B_ESC_YAW_DAMPING      12.0f
+#define EIGHT_B_ESC_DIFF_SLEW_CM_S2  900.0f
+#define EIGHT_B_ESC_SETTLE_RAD       0.22f
+#define EIGHT_RETURN_AXIS_CM         168.884f /* 两环高度加 15 cm 短接线 */
+#define EIGHT_RETURN_CAPTURE_MAX_CM 32.0f
+#define EIGHT_RETURN_VISIBLE_MAX_CM 56.0f
+#define EIGHT_RETURN_STEER_MIN_CM    6.0f
+#define EIGHT_RETURN_LINE_INSIDE_CM  11.0f /* 估计的白线位置，留出与 15 cm 短边的间隔 */
+#define EIGHT_RETURN_LINE_OUTSIDE_CM 8.0f
+#define EIGHT_RETURN_LOOK_ANGLE_RAD  0.40f
+#define EIGHT_RETURN_EDGE_MIN_CM     20.0f
+#define EIGHT_RETURN_EDGE_INSIDE_CM  16.0f
+#define EIGHT_RETURN_LINE_HOLD_CM    8.0f
+#define EIGHT_RETURN_LINE_HOLD_MS    80U
+#define EIGHT_RETURN_SEEK_INSET_CM   6.0f /* 无线时向八字内侧扫回探头 */
+#define EIGHT_RETURN_CAPTURE_ANGLE_RAD 0.12f
 /* 弧间制动滑过切点时禁止迟起弧。 */
 #define INS_NODE_OVERRUN_CM 10.0f
 /* 八字出口纯惯导投影触发的最短段距。 */

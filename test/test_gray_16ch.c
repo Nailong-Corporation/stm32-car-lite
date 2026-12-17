@@ -215,6 +215,7 @@ static bool nearf(float a, float b, float tol)
     return isfinite(a) && isfinite(b) && fabsf(a - b) <= tol;
 }
 
+#if !GRAY_IGNORE_S9
 static uint16_t mirror16(uint16_t m)
 {
     uint16_t out = 0U;
@@ -318,6 +319,33 @@ static void test_sensor_16ch(void)
            GRAY_INVERT_ENABLED, FLOOR_SEAM_FILTER_ENABLED);
 }
 
+#else
+static void test_sensor_16ch(void)
+{
+    GraySensor gs;
+    gray_sensor_init(&gs);
+    for (unsigned i = 0U; i < 8U; ++i) {
+        uint16_t raw = raw_for_line(i & 1U ? 0x0780U : 0x0580U);
+        GrayObservation o = gray_sensor_update(&gs, raw, false, 0.0f);
+        assert(o.kind == GRAY_VALID && o.region_count == 1U && o.white_count == 3U);
+        assert(o.line_mask == 0x0580U && o.selected_mask == o.line_mask);
+        assert(o.raw_mask == raw && nearf(o.position, 7.0f / 9.0f, 0.001f));
+    }
+    gray_sensor_init(&gs);
+    GrayObservation none = gray_sensor_update(&gs, raw_for_line(0x0200U), false, 0.0f);
+    assert(none.kind == GRAY_NONE && none.prefilter_mask == 0U);
+    GrayObservation split = gray_classify(0x0880U, false, 0.0f);
+    assert(split.kind == GRAY_AMBIGUOUS && split.region_count == 2U);
+    GrayObservation bar = gray_classify(0xFFFFU, false, 0.0f);
+    assert(bar.kind == GRAY_AMBIGUOUS && bar.region_count == 1U);
+    assert(bar.white_count == 15U && bar.line_mask == GRAY_MASK_ACTIVE);
+    float position = 0.0f;
+    assert(gray_select_fork_position(0x07C0U, 1, &position));
+    assert(nearf(position, 1.4f, 0.001f));
+    puts("  [PASS] disabled S9 is ignored across polarity, filtering, classification and fork steering");
+}
+#endif
+
 static void test_closed_loop_16ch(void)
 {
     OdometryCalibration cal = {
@@ -357,7 +385,8 @@ static void test_closed_loop_16ch(void)
         } else if (step >= 450 && step < 470) {
             line = (step & 1) ? 0xFFFFU : 0x5555U; /* cross / zebra interference */
         }
-        GrayObservation obs = gray_sensor_update(&gs, raw_for_line(line),
+        GrayObservation obs = gray_sensor_update(&gs, raw_for_line(
+            (uint16_t)(line ^ ((step & 1) ? GRAY_MASK_DISABLED : 0U))),
             line_follow_have_recent_position(&f, now_ms), f.reliable_position);
         line_follow_update_heading_sample(&f, obs, ec, now_ms, dt, step == 2,
                                           HEADING_SAMPLE_OK, h);
@@ -475,7 +504,8 @@ static void test_box_launch_16ch(void)
         uint16_t line = 0x0000U;
         if (d_avg >= 12.0f && d_avg < 16.0f) line = 0xFFFFU;
         else if (d_avg >= 16.0f) line = 0x0180U;
-        GrayObservation obs = gray_sensor_update(&gs, raw_for_line(line),
+        uint16_t noisy_line = (uint16_t)(line ^ ((step & 1) ? GRAY_MASK_DISABLED : 0U));
+        GrayObservation obs = gray_sensor_update(&gs, raw_for_line(noisy_line),
             line_follow_have_recent_position(&f, now_ms), f.reliable_position);
         line_follow_update_heading_sample(&f, obs, ec, now_ms, dt, step == 2,
                                           HEADING_SAMPLE_OK, h);
@@ -495,14 +525,17 @@ static void test_box_launch_16ch(void)
             } else {
                 assert(f.state == LINE_GAP_HOLD);
                 assert(f.odometry.distance_cm == 0.0f);
-                if (line == 0xFFFFU && obs.line_mask == 0xFFFFU) saw_full_white_seek = true;
+                if (line == 0xFFFFU && obs.line_mask == GRAY_MASK_ACTIVE) saw_full_white_seek = true;
 #if PRESET_ROUTE_ENABLED
                 assert(f.route.bar_hold_state == ROUTE_BAR_HOLD_NONE);
                 assert(f.route.junctions_seen == 0);
 #endif
             }
         }
-        if (captured && d_avg >= capture_travel_cm + 10.0f) break;
+        if (captured) {
+            assert(f.state == LINE_TRACKING);
+            if (d_avg >= capture_travel_cm + 10.0f) break;
+        }
     }
     assert(saw_full_white_seek && captured);
     assert(fabsf(h) < 0.05f);
@@ -511,7 +544,7 @@ static void test_box_launch_16ch(void)
            GRAY_INVERT_ENABLED);
 }
 
-#if PRESET_ROUTE_ENABLED
+#if PRESET_ROUTE_ENABLED && !GRAY_IGNORE_S9
 static void test_grid_junction_resilience_16ch(void)
 {
     /* 1) 16 路门禁已开时，反光拆成 3 区但总白路 >= 8 路且含中心 4 路与外侧分支，
@@ -569,13 +602,55 @@ static void test_grid_junction_resilience_16ch(void)
 }
 #endif
 
+#if PRESET_ROUTE_ENABLED && GRAY_IGNORE_S9
+static void test_triangle_exit_with_s9_disabled(void)
+{
+    const RouteStep steps[] = {
+        ROUTE_HEXAGON_R(21.5f, 83, 83, 120, 0, 14.43f),
+        ROUTE_INS_EXIT(18.0f, 83),
+        ROUTE_STOP(60.0f, 80, 50.0f),
+    };
+    const GrayObservation s8 = gray_classify(0x0100U, true, 0.0f);
+    const GrayObservation s10 = gray_classify(0x0400U, true, 0.0f);
+    const GrayObservation blank = gray_classify(0U, true, 0.0f);
+    const GrayObservation other = gray_classify(0x0080U, true, 0.0f);
+    RoutePlanner p;
+    route_init(&p, steps, 3U, NULL, NULL);
+    assert(p.valid);
+    route_start(&p, 0.0f, 0U);
+    p.index = 1U;
+
+    route_update_pose(&p, s8, 17.9f, 0.0f, 2U, 17.9f, 0.0f);
+    assert(p.exit_count == 0);
+    route_update_pose(&p, s8, 18.1f, 0.13f, 4U, 18.1f, 0.0f);
+    assert(p.exit_count == 0);
+    route_update_pose(&p, s8, 18.3f, 0.0f, 6U, 18.3f, 0.0f);
+    route_update_pose(&p, s10, 18.5f, 0.0f, 8U, 18.5f, 0.0f);
+    assert(p.exit_count == 1);
+    route_update_pose(&p, other, 18.7f, 0.0f, 10U, 18.7f, 0.0f);
+    assert(p.exit_count == 0);
+
+    RoutePlanner lost = p;
+    route_update_pose(&lost, blank, 30.0f, 0.0f, 12U, 30.0f, 0.0f);
+    assert(lost.state == ROUTE_FAILED && lost.failure == ROUTE_FAILURE_EXIT_LOST);
+    for (unsigned i = 0; i < LINE_CONFIRM_SAMPLES; ++i) {
+        float d = 19.0f + 0.2f * i;
+        assert(p.state == ROUTE_FOLLOW && p.index == 1U);
+        route_update_pose(&p, s10, d, 0.0f, 12U + 2U * i, d, 0.0f);
+    }
+    assert(p.state == ROUTE_CLEARING && p.line_exit_confirmed);
+}
+#endif
+
 int main(void)
 {
     test_sensor_16ch();
     test_closed_loop_16ch();
     test_box_launch_16ch();
-#if PRESET_ROUTE_ENABLED
+#if PRESET_ROUTE_ENABLED && !GRAY_IGNORE_S9
     test_grid_junction_resilience_16ch();
+#elif PRESET_ROUTE_ENABLED && GRAY_IGNORE_S9
+    test_triangle_exit_with_s9_disabled();
 #endif
     return 0;
 }

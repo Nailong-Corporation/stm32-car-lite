@@ -38,7 +38,7 @@ static void line(double x, double y, double u, double v, int dash)
 static void solid(double x, double y, double u, double v) { line(x, y, u, v, 0); }
 /* 赛道实线尺寸保持不变。虚线端点来自 A/B 照片的角点投影估计，单位 cm。
  * 三边分别独立铺设，末条虚线越过折角。注意第一段与后两段的虚线在车身异侧。 */
-static void layout(double gap_shift, double phase)
+static void layout(double gap_shift, double phase, double finish_y)
 {
     nt = 0;
     double sx = 225 + 27.4 / sqrt(3) - 178.4 - 15 / sqrt(2);
@@ -101,9 +101,9 @@ static void layout(double gap_shift, double phase)
         if (j > 0)
             solid(U0X, y, CX + 25, y);
     }
-    solid(CX + 25, FY - 15, CX + 25, FY);
-    solid(CX + 25, FY, FX, FY);
-    solid(FX, FY - 5, FX, FY + 5);
+    solid(CX + 25, FY - 15, CX + 25, finish_y);
+    solid(CX + 25, finish_y, FX, finish_y);
+    solid(FX, finish_y - 5, FX, finish_y + 5);
 }
 static uint16_t read_tape(double x, double y, double h, double width)
 {
@@ -148,10 +148,10 @@ enum { SCALED, ROLLING, FRICTION, FIELD };
 typedef struct {
     int model, seed;
     bool drift, glare, last_gap, last_arm;
-    bool early_corner, shifted_corner;
+    bool early_corner, shifted_corner, slow_eight_yaw;
     int obstruction; /* [25] 门禁至授权期间的传感器遮挡场景，0 为原图。 */
     double width, offset, yaw;
-    double gap_shift, phase;
+    double gap_shift, phase, return_offset;
     double scale, lag, bias, mismatch;
 } Trial;
 
@@ -169,7 +169,8 @@ static double grid_distance(int point, double x, double y)
 static void simulate(Trial trial, Scores *scores)
 {
     int model = trial.model, seed = trial.seed;
-    layout(trial.gap_shift, trial.phase);
+    double finish_y = FY + trial.return_offset;
+    layout(trial.gap_shift, trial.phase, finish_y);
     const double cruise = ESC_ENABLED ? ESC_CRUISE_THROTTLE : 0;
     EscRamp fan = {.active = true, .precharge_done = true, .throttle = cruise};
     Body b = {.x = 51.8128 + trial.offset, .y = 158.2066 + 23, .h = -PI / 2 + trial.yaw};
@@ -266,7 +267,10 @@ static void simulate(Trial trial, Scores *scores)
                 checking_return = true;
             }
             const uint16_t stripes[] = {0, 0xFFFF, 0x0180, 0x0030, 0x0C00};
-            GrayObservation alt = gray_classify(stripes[(t / 20) % 5], true, 0);
+            bool capture_window = ESC_ENABLED && ROUTE_SCHEME_IS_B && p->index == 31 &&
+                                  p->state == ROUTE_CLEARING &&
+                                  f.odometry.distance_cm - p->clear_cm >= EIGHT_RETURN_STEER_MIN_CM - 1.0f;
+            GrayObservation alt = capture_window ? o : gray_classify(stripes[(t / 20) % 5], true, 0);
             line_follow_set_imu_yaw_rate(&shadow, true, gyro * M);
             line_follow_update_heading_sample(&shadow, alt, counts, t, DT, false, HEADING_SAMPLE_OK, imu * M);
         }
@@ -283,6 +287,9 @@ static void simulate(Trial trial, Scores *scores)
             assert(shadow.route.index == p->index && shadow.route.state == p->state);
             if (i >= 28 && i <= 31) {
                 assert(p->return_axis_valid);
+                if (ESC_ENABLED && ROUTE_SCHEME_IS_B && i == 31 && p->state == ROUTE_CLEARING &&
+                    f.odometry.distance_cm - p->clear_cm >= EIGHT_ALIGN_CM)
+                    assert(fabs(.5 * (f.left_target_cm_s + f.right_target_cm_s) - 150) < .01);
                 ins_steps |= 1U << (i - 28);
                 assert(shadow.left_target_cm_s == f.left_target_cm_s && shadow.right_target_cm_s == f.right_target_cm_s);
                 assert(shadow.command.left == f.command.left && shadow.command.right == f.command.right);
@@ -296,7 +303,9 @@ static void simulate(Trial trial, Scores *scores)
                             (p->return_pos >= EIGHT_LINK_MIN_PROJ_CM ? EIGHT_LINK_LEAD_GAIN : EIGHT_LINK_BASE_GAIN) * p->return_lead_cm)) &&
                        p->return_lead_cm >= 0 && p->return_lead_cm <= 7 &&
                        f.odometry.distance_cm - p->clear_cm >= EIGHT_ALIGN_CM &&
-                       fabs(f.odometry.heading_rad - p->line_exit_heading_rad) <= POST_TURN_ALIGNED_HEADING_RAD &&
+                       fabs(f.odometry.heading_rad - p->line_exit_heading_rad) <=
+                           (ESC_ENABLED && ROUTE_SCHEME_IS_B ? EIGHT_RETURN_CAPTURE_ANGLE_RAD : POST_TURN_ALIGNED_HEADING_RAD) &&
+                       (!(ESC_ENABLED && ROUTE_SCHEME_IS_B) || route_centered(&o)) &&
                        shadow.route.ins_trigger_progress_cm == p->ins_trigger_progress_cm);
                 checking_return = false;
             }
@@ -332,9 +341,10 @@ static void simulate(Trial trial, Scores *scores)
                 order_ok = 0;
             tt[i] = t - 10;
             if (i == 32) {
-                if (ins_steps != 15 || fabs(remainder(b.h - PI, 2 * PI)) > .12)
+                double exit_yaw_limit = ESC_ENABLED && ROUTE_SCHEME_IS_B ? .14 : .12;
+                if (ins_steps != 15 || fabs(remainder(b.h - PI, 2 * PI)) > exit_yaw_limit)
                     order_ok = 0;
-                exit_err = fabs(b.y - FY);
+                exit_err = fabs(b.y - finish_y);
             }
             prev = i;
         }
@@ -357,7 +367,8 @@ static void simulate(Trial trial, Scores *scores)
             branch = fmin(branch, hypot(b.x - U0X, b.y - 65));
         if (i == 30 || i == 29)
             cross = fmin(cross, hypot(b.x - CX, b.y - CY));
-        if (f.state == LINE_STOPPED || p->state == ROUTE_RECOVERING || p->failure)
+        if (f.state == LINE_STOPPED || p->state == ROUTE_RECOVERING || p->failure ||
+            (!AUTO_STOP_ENABLED && p->state == ROUTE_FINISHED))
             break;
         bool drive = f.command.enabled && (f.command.left != 0 || f.command.right != 0);
         double throttle = esc_ramp_update(&fan, ESC_ENABLED, line_follow_recommended_esc_throttle(&f),
@@ -376,7 +387,10 @@ static void simulate(Trial trial, Scores *scores)
                             seed);
         } else {
             double speed = .5 * (l + r) / DT;
-            double roll = M * (l - r) / (DT * WHEEL_TRACK_CM) * (model == 1 ? 1 : ODOMETRY_HEADING_SCALE);
+            double roll = M * (l - r) / (DT * WHEEL_TRACK_CM) * (model == ROLLING ? 1 : ODOMETRY_HEADING_SCALE);
+            /* 假设八字三弧偏航响应只有正常的七成，另加 40 ms 滞后。 */
+            if (trial.slow_eight_yaw && i >= 29 && i <= 31)
+                roll = omega + (roll * .70 - omega) * DT / (DT + .040);
             omega = roll;
             b.x += speed * DT * cos(b.h + omega * .5 * DT);
             b.y += speed * DT * sin(b.h + omega * .5 * DT);
@@ -395,18 +409,21 @@ static void simulate(Trial trial, Scores *scores)
     for (int i = 0; i < 4; i++)
         jog_error = fmax(jog_error, jog[i]);
     scores->count++;
+    bool completed = AUTO_STOP_ENABLED ? f.stop_reason == LINE_STOP_ROUTE_COMPLETE :
+        f.route.state == ROUTE_FINISHED && f.bypassed_stop_reason == LINE_STOP_ROUTE_COMPLETE &&
+        f.state != LINE_STOPPED;
     if ((trial.early_corner && !shifted) || !ins_seen || (trial.obstruction && obscured < 3) || !order_ok ||
-        f.stop_reason != LINE_STOP_ROUTE_COMPLETE || prev != 32 || f.route.failure ||
+        !completed || prev != 32 || f.route.failure ||
         f.route.navigation_recoveries || grid_error > 11 || jog_error > 10 || branch > 14 || cross > 10 ||
-        exit_err > 6 || fabs(b.y - FY) > 5 || fabs(b.x - FX - 11) > 4) {
+        exit_err > (trial.slow_eight_yaw ? 3.5 : 6) || fabs(b.y - finish_y) > 5 || fabs(b.x - FX - 11) > 4) {
         if (scores->failures++ < 5)
             fprintf(stderr,
                     "FAIL scheme=%d fan=%d model=%d seed=%d scene=%d ins=%d width=%g offset=%g yaw=%g gap=%g "
-                    "phase=%g gain=%g lag=%g bias=%g drive=%g step=%d stop=%d failure=%d ms=%d xy=%.1f,%.1f "
+                    "phase=%g gain=%g lag=%g bias=%g drive=%g return_offset=%g step=%d stop=%d failure=%d ms=%d xy=%.1f,%.1f "
                     "mask=%04x grid=%.1f jog=%.1f fork=%.1f center=%.1f exit=%.1f\n",
                     ROUTE_SCHEME_SELECT, ESC_ENABLED, model, seed, trial.obstruction, ins_seen, trial.width,
                     trial.offset, trial.yaw, trial.gap_shift, trial.phase, trial.scale, trial.lag, trial.bias,
-                    trial.mismatch, prev, f.stop_reason, f.route.failure, t - 10, b.x, b.y, mask, grid_error,
+                    trial.mismatch, trial.return_offset, prev, f.stop_reason, f.route.failure, t - 10, b.x, b.y, mask, grid_error,
                     jog_error, branch, cross, exit_err);
         return;
     }
@@ -426,6 +443,132 @@ static void simulate(Trial trial, Scores *scores)
     scores->max_exit = fmax(scores->max_exit, exit_err);
 }
 
+/* DAP：出弯 12 cm 时开始正常巡线，但缺少回程白线。 */
+static void check_eight_return_capture(void)
+{
+    RoutePlanner p;
+    route_init(&p, route, route_count, NULL, NULL);
+    route_start(&p, 0, 0);
+    p.index = 31;
+    p.state = ROUTE_CLEARING;
+    p.return_axis_valid = p.ins_trigger_by_distance = p.post_turn_slow = true;
+    p.return_dy = -1;
+    p.return_d = 0;
+    p.line_exit_heading_rad = 0;
+    route_set_speed(&p, 150, 150);
+
+    const float line_y = -EIGHT_RETURN_AXIS_CM;
+    const GrayObservation blank = gray_classify(0, true, 0);
+    const GrayObservation full_bar = gray_classify(GRAY_MASK_ACTIVE, true, 0);
+    const GrayObservation center = gray_classify(0x0180, true, 0);
+    RoutePlanner biased = p;
+    float inside_estimate_y = line_y + 9.0f;
+    float before_handoff = EIGHT_RETURN_STEER_MIN_CM + .1f;
+    route_update_pose(&biased, center, before_handoff, 0, CONTROL_PERIOD_MS, 0, inside_estimate_y);
+    assert(biased.return_line_visible && !biased.exit_count && biased.index == 31);
+    for (unsigned frame = 1; frame <= LINE_CONFIRM_SAMPLES; ++frame)
+        route_update_pose(&biased, center, EIGHT_ALIGN_CM + .3f * frame, 0,
+                          (frame + 1U) * CONTROL_PERIOD_MS, 0, inside_estimate_y);
+    assert(biased.index == 32 && biased.return_scan_mask == center.line_mask);
+
+    uint32_t now = 0;
+    for (unsigned frame = 1; frame <= 80; ++frame) {
+        now += CONTROL_PERIOD_MS;
+        float distance = .3f * frame;
+        /* 短接线的居中掩码，以及走到长直线附近时的空白或全排。 */
+        bool short_link = frame <= 52;
+        GrayObservation obs = short_link ? center : (frame % 2 ? blank : full_bar);
+        route_update_pose(&p, obs, distance, 0, now, 0, line_y + (short_link ? 15 : 0));
+        assert(p.index == 31 && p.state == ROUTE_CLEARING && !p.return_line_visible && p.exit_count == 0);
+    }
+
+    /* 现场 0x001F 只证明扫到 S0..S4。用估计横偏和合成连续帧覆盖续接。 */
+    const GrayObservation edge = gray_classify(0x001f, true, 0);
+    float edge_y = line_y + 4.8159f;
+    RoutePlanner recaptured = p;
+    recaptured.last_sample_ms = now;
+    route_update_pose(&recaptured, edge, 31.2f, -.20f, now + 2U, 0, edge_y);
+    assert(recaptured.return_line_visible && !recaptured.exit_candidate_pending);
+    RoutePlanner isolated = recaptured;
+    route_update_pose(&isolated, blank, 32.1f, -.20f, now + 4U, 0, edge_y);
+    assert(isolated.state == (LINE_LOSS_STOP_ACTIVE ? ROUTE_FAILED : ROUTE_CLEARING));
+    route_update_pose(&recaptured, edge, 31.5f, -.20f, now + 4U, 0, edge_y);
+    route_update_pose(&recaptured, blank, 32.1f, -.20f, now + 6U, 0, edge_y);
+    assert(recaptured.state == ROUTE_CLEARING && recaptured.return_line_visible &&
+           recaptured.previous_line_position == edge.position && !recaptured.exit_count);
+    RoutePlanner expired = recaptured;
+    route_update_pose(&expired, blank, 39.6f, -.20f, now + 8U, 0, edge_y);
+    assert(expired.state == (LINE_LOSS_STOP_ACTIVE ? ROUTE_FAILED : ROUTE_CLEARING) && expired.index == 31);
+    for (unsigned frame = 1; frame <= LINE_CONFIRM_SAMPLES; ++frame)
+        route_update_pose(&recaptured, center, 32.1f + .3f * frame, -.08f,
+                          now + (frame + 3U) * 2U, 0, edge_y);
+    assert(recaptured.index == 32 && recaptured.state == ROUTE_FOLLOW);
+
+    RoutePlanner lost = p;
+    float beyond_blind_limit = EIGHT_RETURN_CAPTURE_MAX_CM + .1f;
+    route_update_pose(&lost, center, beyond_blind_limit, EIGHT_RETURN_CAPTURE_ANGLE_RAD + .02f,
+                      now + CONTROL_PERIOD_MS, 0, line_y);
+    assert(lost.index == 31 && lost.state == ROUTE_CLEARING && !lost.exit_count);
+    route_update_pose(&lost, blank, beyond_blind_limit + .3f, 0,
+                      now + 2 * CONTROL_PERIOD_MS, 0, line_y);
+    if (LINE_LOSS_STOP_ACTIVE) {
+        assert(lost.index == 31 && lost.state == ROUTE_FAILED && lost.failure == ROUTE_FAILURE_EXIT_LOST);
+        assert(!route_recover_navigation(&lost, beyond_blind_limit + .3f, 0, now + 6U));
+    } else {
+        assert(lost.index == 31 && lost.state == ROUTE_CLEARING);
+        RoutePlanner timed_out = lost;
+        float after_window = EIGHT_RETURN_VISIBLE_MAX_CM + .1f;
+        route_update_pose(&lost, blank, after_window, -.2f, now + 6U, 0, line_y);
+        route_update_pose(&timed_out, blank, beyond_blind_limit + .3f, -.2f,
+                          JUNCTION_CLEAR_TIMEOUT_MS + now, 0, line_y);
+        assert(lost.index == 32 && lost.state == ROUTE_FOLLOW && !lost.return_axis_valid);
+        assert(lost.failure == ROUTE_FAILURE_NONE && lost.origin_cm == p.clear_cm && lost.post_turn_slow);
+        assert(timed_out.index == 32 && timed_out.state == ROUTE_FOLLOW &&
+               timed_out.failure == ROUTE_FAILURE_NONE);
+    }
+
+    for (unsigned frame = 1; frame <= LINE_CONFIRM_SAMPLES; ++frame) {
+        now += CONTROL_PERIOD_MS;
+        route_update_pose(&p, center, 24 + .3f * frame, 0, now, 0, line_y);
+        assert(p.index == (frame < LINE_CONFIRM_SAMPLES ? 31 : 32));
+    }
+    assert(p.state == ROUTE_FOLLOW && route_is_stop_sprint(&p));
+}
+
+/* 第 5 步到达实车的约 30 cm 失线边界。关停开关后仍要先捕线再重锚。 */
+static void check_triangle_exit_loss_switch(void)
+{
+    RoutePlanner p;
+    route_init(&p, route, route_count, NULL, NULL);
+    route_start(&p, 0, 0);
+    p.index = 5;
+    p.line_exit_heading_rad = 0;
+    route_set_speed(&p, TRIANGLE_SPEED_CM_S, TRIANGLE_SPEED_CM_S);
+    const GrayObservation blank = gray_classify(0, false, 0);
+    const GrayObservation center = gray_classify(0x0180, false, 0);
+    RoutePlanner recovery = p;
+    recovery.state = ROUTE_RECOVERING;
+    route_update_pose(&recovery, blank, NAVIGATION_RECOVERY_CM + .1f, 0,
+                      NAVIGATION_RECOVERY_MS + 2U, 0, 0);
+    assert(recovery.state == (LINE_LOSS_STOP_ACTIVE ? ROUTE_FAILED : ROUTE_RECOVERING));
+    route_update_pose(&p, blank, POSE_BOUNDED_LOSS_CM + .1f, 0,
+                      POSE_BOUNDED_LOSS_MS + 2U, 0, 0);
+    if (LINE_LOSS_STOP_ACTIVE) {
+        assert(p.state == ROUTE_FAILED && p.failure == ROUTE_FAILURE_EXIT_LOST);
+        return;
+    }
+    assert(p.index == 5 && p.state == ROUTE_FOLLOW && p.failure == ROUTE_FAILURE_NONE);
+    float captured = POSE_BOUNDED_LOSS_CM + .1f;
+    for (unsigned frame = 1; frame <= LINE_CONFIRM_SAMPLES; ++frame) {
+        captured += .16f;
+        route_update_pose(&p, center, captured, 0, POSE_BOUNDED_LOSS_MS + 2U * (frame + 1U), 0, 0);
+        assert(p.index == 5);
+    }
+    assert(p.state == ROUTE_CLEARING);
+    route_update_pose(&p, center, captured + 2.1f, 0, POSE_BOUNDED_LOSS_MS + 30U, 0, 0);
+    assert(p.index == 6 && p.state == ROUTE_FOLLOW && p.origin_cm == captured);
+}
+
 int main(int argc, char **argv)
 {
     bool blind = argc > 1 && !strcmp(argv[1], "blind");
@@ -439,11 +582,21 @@ int main(int argc, char **argv)
     bool field = argc > 1 && !strcmp(argv[1], "field");
     if (field && ESC_ENABLED) return 2;
     full |= field;
+    bool eight_exit = argc > 1 && !strcmp(argv[1], "eight_exit");
+    if (eight_exit) {
+        if (!ESC_ENABLED || !ROUTE_SCHEME_IS_B) return 0;
+        for (int i = 29; i <= 31; ++i)
+            assert(route[i].cruise_speed == 150 && route[i].turn_speed == 150);
+        check_eight_return_capture();
+        check_triangle_exit_loss_switch();
+    }
     bool stress = argc > 1 && !strcmp(argv[1], "stress");
-    if (argc > 1 && !full && !stress && strcmp(argv[1], "smoke"))
+    if (argc > 1 && !full && !stress && !eight_exit && strcmp(argv[1], "smoke"))
         return 2;
     int failed = 0;
-    for (int model = field ? FIELD : stress ? FRICTION : SCALED; model <= (field || (drift && !ESC_ENABLED) ? FIELD : FRICTION); model++) {
+    int first_model = eight_exit ? ROLLING : field ? FIELD : stress ? FRICTION : SCALED;
+    int last_model = eight_exit ? ROLLING : field || (drift && !ESC_ENABLED) ? FIELD : FRICTION;
+    for (int model = first_model; model <= last_model; model++) {
         Scores a = {0};
         if (stress) {
             /* 组合误差与不同地面种子。仅改变物理模型和传感器数据。 */
@@ -462,21 +615,23 @@ int main(int argc, char **argv)
                 simulate(t, &a);
             }
         } else {
-            int n = full ? 1 : 0;
+            int n = full || eight_exit ? 1 : 0;
             for (int width = 0; width < 3; width++)
                 for (int offset = -n; offset <= n; offset++)
                     for (int yaw = -n; yaw <= n; yaw++)
-                        for (int j = 0; j <= (full && model >= FRICTION ? 2 : 0); j++) {
+                        for (int j = 0; j <= (eight_exit ? 4 : full && model >= FRICTION ? 2 : 0); j++) {
                             Trial t = {.model = model,
                                        .last_gap = last_gap, .last_arm = last_arm,
                                        .glare = glare,
+                                       .slow_eight_yaw = eight_exit,
+                                       .return_offset = eight_exit ? (j - 3) * 3 : 0,
                                        .drift = drift,
                                        .early_corner = early,
                                        .shifted_corner = shifted_corner,
-                                       .seed = full ? j : width,
+                                       .seed = full || eight_exit ? j : width,
                                        .width = 2 + .5 * width,
-                                       .offset = full ? offset : width - 1,
-                                       .yaw = full ? yaw * .03 : (1 - width) * .03,
+                                       .offset = n ? offset : width - 1,
+                                       .yaw = n ? yaw * .03 : (1 - width) * .03,
                                        .scale = 1};
                             if (blind) {
                                 for (t.obstruction = 1; t.obstruction <= 4; t.obstruction++)
