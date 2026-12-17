@@ -242,6 +242,76 @@ static void test_triangle_gates(void)
 
 void test_triangle_simulation(void);
 
+/* B468 在 G(3,1) 左转。相同的缺口横臂不能改变其他方案或相邻行的授权。 */
+static void test_grid_468_left_arm(void)
+{
+    RoutePlanner start;
+    route_init(&start, route, route_count, NULL, NULL);
+    route_start(&start, 0, 0);
+    route_set_speed(&start, 50, 50);
+    GrayObservation split = gray_classify(0x00CF, true, 0);
+    for (size_t i = 18; i <= 20; ++i) {
+        RoutePlanner p = start;
+        p.index = i;
+        if (ROUTE_SCHEME_SELECT == 8 && i == 19) continue;
+        for (unsigned k = 1; k <= 5; ++k)
+            route_update_pose(&p, split, 17 + .15f*k, 0, 2*k, 0, 0);
+        assert(p.index == i && p.state == ROUTE_FOLLOW && !p.junctions_seen);
+    }
+#if ROUTE_SCHEME_SELECT == 8
+    start.index = 19;
+    const uint16_t reject[] = {0, 0x0180, 0x001F, 0x003B, 0x01C7, 0xFF00};
+    for (size_t i = 0; i < sizeof reject / sizeof *reject; ++i) {
+        RoutePlanner p = start;
+        for (unsigned k = 1; k <= 5; ++k)
+            route_update_pose(&p, gray_classify(reject[i], true, 0), 17 + .15f*k, 0, 2*k, 0, 0);
+        assert(p.state == ROUTE_FOLLOW && !p.junctions_seen);
+    }
+    /* 前弯离口时先检查本格门禁。交接帧只记一次，下一帧仍需实测轮速合格。 */
+    RoutePlanner p = start;
+    p.index = 18;
+    p.state = ROUTE_CLEARING;
+    p.arc_just_exited = p.line_exit_confirmed = p.next_segment_origin_valid = true;
+    p.clear_cm = 100;
+    p.next_segment_origin_cm = 95.1f;
+    route_set_speed(&p, GRID_SPEED_CM_S + 1, GRID_SPEED_CM_S + 1);
+    route_update_pose(&p, split, 100, 0, 2, 0, 0);
+    assert(p.index == 18 && p.state == ROUTE_CLEARING);
+    route_update_pose(&p, split, 100.2f, 0, 4, 0, 0);
+    assert(p.index == 19 && p.state == ROUTE_CANDIDATE && p.candidate_count == 1);
+    route_update_pose(&p, split, 100.2f, 0, 6, 0, 0);
+    assert(!p.junctions_seen);
+    route_update_pose(&p, gray_classify(0x04FF, true, 0), 100.4f, 0, 8, 0, 0);
+    assert(p.state == ROUTE_BRAKING && p.junctions_seen == 1);
+    route_set_speed(&p, 50, 50);
+    route_update_pose(&p, split, 100.5f, 0, 10, 0, 0);
+    assert(p.state == ROUTE_EXECUTING && route_current_action(&p) == LEFT);
+
+    /* 单次扫满左外六路后缺一路。断帧或空白不能续证。 */
+    p = start;
+    route_update_pose(&p, gray_classify(0x003F, true, 0), 13, 0, 2, 0, 0);
+    assert(p.state == ROUTE_CANDIDATE && !p.junctions_seen);
+    GrayObservation fading = gray_classify(0x003B, true, 0);
+    RoutePlanner q = p;
+    route_update_pose(&q, fading, 13.2f, 0, 4 + CONTROL_MAX_INTERVAL_MS, 0, 0);
+    assert(q.state == ROUTE_FOLLOW && !q.junctions_seen);
+    q = p;
+    route_update_pose(&q, gray_classify(0, true, 0), 13.2f, 0, 4, 0, 0);
+    route_update_pose(&q, fading, 13.4f, 0, 6, 0, 0);
+    assert(q.state == ROUTE_FOLLOW && !q.junctions_seen);
+    route_update_pose(&p, fading, 13.2f, 0, 4, 0, 0);
+    assert(p.state == ROUTE_EXECUTING && p.junctions_seen == 1);
+
+    /* 无横臂时不按里程转弯，也不借用下一格的路口。 */
+    p = start;
+    route_update_pose(&p, gray_classify(0x0180, true, 0), 34, 0, 2, 0, 0);
+    assert(p.state == ROUTE_FOLLOW);
+    route_update_pose(&p, split, 34.1f, 0, 4, 0, 0);
+    assert(p.state == ROUTE_FAILED && p.failure == ROUTE_FAILURE_WINDOW && !p.junctions_seen);
+    assert(!route_recover_navigation(&p, 34.2f, 0, 6));
+#endif
+}
+
 /* 格内每一对相邻圆弧都用同一组门禁、方向和断帧反例。 */
 static void test_grid_handoffs(void)
 {
@@ -2657,6 +2727,7 @@ int main(void)
     test_triangle_gates();
     test_grid_first_cross();
     test_grid_handoffs();
+    test_grid_468_left_arm();
     test_grid_entry_y();
     test_triangle_simulation();
     test_grid_approach_split_lane();

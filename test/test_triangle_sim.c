@@ -41,13 +41,14 @@ static bool start_tape(double x, double y, double width)
 
 typedef enum {
     TRIANGLE_VISIBLE, TRIANGLE_HIDDEN, TRIANGLE_LEFT, TRIANGLE_RIGHT, START_BOX,
-    GRID_FULL, GRID_SLIP, GRID_SECOND_CROSS, GRID_SECOND_LATE, GRID_ENTRY, GRID_ENTRY_GAP, GRID_OVERLAP,
+    GRID_FULL, GRID_SLIP, GRID_468_SPLIT, GRID_SECOND_CROSS, GRID_SECOND_LATE, GRID_ENTRY, GRID_ENTRY_GAP, GRID_OVERLAP,
     SIDE_DASH, SIDE_DASH_LOSS, SIDE_DASH_LAG, SIDE_DASH_EARLY, SIDE_DASH_DRIFT
 } Scenario;
 
 static bool full_grid(Scenario scene)
 {
-    return scene == GRID_FULL || scene == GRID_SLIP || scene == GRID_SECOND_CROSS || scene == GRID_SECOND_LATE;
+    return scene == GRID_FULL || scene == GRID_SLIP || scene == GRID_468_SPLIT ||
+           scene == GRID_SECOND_CROSS || scene == GRID_SECOND_LATE;
 }
 
 static bool side_dash_scene(Scenario scene)
@@ -182,6 +183,9 @@ static void simulate(double model, double width, double y, Scenario scene, doubl
         }
         double actual_h = h + (scene == SIDE_DASH_DRIFT && injected ? MIRROR * .15 : 0);
         uint16_t mask = sample(x, y, actual_h, width, scene);
+        /* B468 的 G(3,1) 前遮住 S4、S5。过口 6 cm 后恢复，保留 7 号格顶角。 */
+        if (scene == GRID_468_SPLIT && p->index == 19 && (x - MIRROR*y)/sqrt(2) > 34)
+            mask &= ~0x0030U;
         /* 保留原赛道真角点，只在第二条虚线通用门禁刚开启时注入 2 cm 假分支。 */
         if (scene == SIDE_DASH_EARLY && p->index == 26) {
             float remaining = route[26].segment_length_cm - (f.odometry.distance_cm - p->origin_cm);
@@ -460,6 +464,10 @@ void test_triangle_simulation(void)
                 simulate(model ? 1 : ODOMETRY_HEADING_SCALE, 2 + .5*width, offset, GRID_FULL, 0);
                 simulate(model ? 1 : ODOMETRY_HEADING_SCALE, 2 + .5*width, offset, GRID_SLIP, 0);
             }
+#if ROUTE_SCHEME_SELECT == 8
+    simulate(ODOMETRY_HEADING_SCALE, 2, 0, GRID_468_SPLIT, 0);
+    printf("PASS B468 split left arm at G(3,1), steps 6..24\n");
+#endif
     printf("PASS grid scheme %d, 36 runs, steps 6..24\n", ROUTE_SCHEME_SELECT);
 #if ROUTE_SCHEME_SELECT == 1 || ROUTE_SCHEME_SELECT == 4
     simulate(ODOMETRY_HEADING_SCALE, 2, -MIRROR, GRID_SECOND_CROSS, 0);

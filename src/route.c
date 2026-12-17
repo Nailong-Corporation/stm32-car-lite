@@ -1174,6 +1174,17 @@ static uint8_t grid_branch(const RoutePlanner *p, size_t i)
     return s->action == LEFT ? 1U : s->action == RIGHT ? 2U : 0;
 }
 
+#if ROUTE_SCHEME_SELECT == 8
+/* B468 的 G(3,1) 左横臂可能断成两区。左半排至少六路且触及左端和中心，
+ * 不把远侧亮点计入宽度。离口交接与常规候选使用同一判据。 */
+static bool grid_468_split_left(size_t i, const GrayObservation *o)
+{
+    return i == 19U && o->region_count == 2U && (o->line_mask & 1U) &&
+           (o->line_mask & GRAY_CENTER_MASK) &&
+           popcount16(o->line_mask & GRAY_LEFT_HALF_MASK) >= GRAY_HISTORY_WIDE_MIN_BITS;
+}
+#endif
+
 #if defined(__GNUC__)
 __attribute__((noinline))
 #endif
@@ -1184,6 +1195,9 @@ static bool grid_handoff(const RoutePlanner *p, const GrayObservation *o, float 
     uint8_t sides = branch_sides(o->line_mask);
     if (!(sides & grid_branch(p, next))) return false;
     if (o->region_count != 1U &&
+#if ROUTE_SCHEME_SELECT == 8
+        !grid_468_split_left(next, o) &&
+#endif
         (o->white_count < 8U || !(o->line_mask & GRAY_CENTER_MASK) || sides != 3U)) return false;
     return d + ROUTE_GATE_LOOKAHEAD_CM - p->next_segment_origin_cm >= p->steps[next].segment_length_cm;
 }
@@ -1659,6 +1673,9 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             fabsf(o.position - p->previous_line_position) <= JUNCTION_SMOOTH_POSITION_STEP &&
             fabsf(o.position) > fabsf(p->previous_line_position))
             p->smooth_edge_sides |= o.position < 0.0f ? 1U : 2U;
+#if GRAY_CHANNEL_COUNT == 16U && ROUTE_SCHEME_SELECT == 8
+        uint16_t previous_mask = p->previous_line_mask;
+#endif
         p->previous_line_valid = adjacent && narrow && o.white_count <= JUNCTION_EDGE_MAX_WIDTH;
         p->previous_line_mask = o.line_mask;
         p->previous_line_position = o.position;
@@ -1841,6 +1858,24 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             }
         }
 #if GRAY_CHANNEL_COUNT == 16U
+#if ROUTE_SCHEME_SELECT == 8
+        if (p->index == 19U && p->pose_mode && grid_branch(p, p->index) == 1U) {
+            /* 本格漏口不能借用 40 cm 后的 7 号格顶角。 */
+            if (d - p->origin_cm > s->segment_length_cm + GRAY_SENSOR_HALF_SPAN_CM) {
+                fail(p, ROUTE_FAILURE_WINDOW);
+                return;
+            }
+            /* 偏心扫到完整左外六路后，下一帧中间掉一路仍可续证。
+             * 单独五路不能起候选，继续检查相邻采样、位移和实测轮速。 */
+            bool fading = p->state == ROUTE_CANDIDATE && previous_mask == GRAY_LEFT_OUTER_MASK &&
+                          o.region_count == 2U && o.white_count == 5U &&
+                          !(o.line_mask & ~GRAY_LEFT_OUTER_MASK);
+            if (gate_ready && (grid_468_split_left(p->index, &o) || fading)) {
+                kind = JUNCTION_EVIDENCE_CENTER_BRANCH;
+                sides = 1U;
+            }
+        }
+#endif
         /* 直线单路掉点不构成 U0。S9 漏采时真分叉会分成三区，
          * 探头到位且已见来线时，用独立转向侧斜臂恢复分叉证据。 */
         /* 47 cm 起按原表减速。实车在 47.35 cm 读到 0xFD07，
