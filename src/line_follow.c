@@ -1,3 +1,10 @@
+/* GCC 7.2 在 F103 上为巡线大状态机单独关闭尾合并和高成本优化。
+ * optimize 会重置优化选项，因此同时保留 platformio.ini 中的体积选项。 */
+#if defined(__arm__) && defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize ("Os","no-tree-tail-merge","no-expensive-optimizations", \
+                      "no-tree-sra","no-ipa-sra","no-reorder-blocks","no-tree-dominator-opts", \
+                      "no-tree-vrp","no-move-loop-invariants","no-caller-saves","no-guess-branch-probability","no-tree-fre")
+#endif
 #include "braking_planner.h"
 #include "fast_math.h"
 #include "line_follow.h"
@@ -31,7 +38,9 @@ static bool route_owns_gray_loss(const RoutePlanner *p)
     return p->state==ROUTE_BRAKING || p->state==ROUTE_RECOVERING ||
         p->state==ROUTE_EXECUTING || p->state==ROUTE_CLEARING ||
         ((p->state==ROUTE_FOLLOW || p->state==ROUTE_CANDIDATE) &&
-         (route_is_ins_straight_push(p) || route_is_ins_hexagon_arc(p) ||
+         /* 虚线三弯从离口重建原点到下一弯由路径窗口接管失线。 */
+         ((p->dash_ins_armed && p->pose_mode) ||
+          route_is_ins_straight_push(p) || route_is_ins_hexagon_arc(p) ||
           (p->index < p->count && p->steps[p->index].action == INS_EXIT)));
 }
 
@@ -330,6 +339,12 @@ bool line_follow_have_recent_position(const LineFollow *f, uint32_t now_ms)
     return f->have_reliable && (uint32_t)(now_ms - f->last_reliable_ms) < INTERFERENCE_TIMEOUT_MS;
 }
 
+/* 三处速度包络共用启动斜坡，避免重复展开软浮点除法。 */
+static float __attribute__((noinline)) startup_fraction(const LineFollow *f, float dt)
+{
+    return fminf(1.0f, (f->startup_elapsed_s + dt) / STARTUP_RAMP_TIME_S);
+}
+
 /* 根据实际 dt 规划下一周期基础值；启动包络不阻塞采样，降速及停止不等待。 */
 #if PRESET_ROUTE_ENABLED || !ENCODER_CONTROL_ENABLED
 #if defined(__GNUC__)
@@ -337,7 +352,7 @@ __attribute__((noinline))
 #endif
 static float next_base(const LineFollow *f, float base, float rise, float dt)
 {
-    float fraction = fminf(1.0f, (f->startup_elapsed_s + dt) / STARTUP_RAMP_TIME_S);
+    float fraction = startup_fraction(f, dt);
     return fminf(base * fraction, f->base + rise * dt);
 }
 #endif
@@ -393,7 +408,7 @@ static void update_wheel_mix(LineFollow *f)
 static float next_outer(const LineFollow *f, float outer, float dt)
 {
     float previous=fmaxf(f->left_target_cm_s,f->right_target_cm_s);
-    float fraction=fminf(1.0f,(f->startup_elapsed_s+dt)/STARTUP_RAMP_TIME_S);
+    float fraction=startup_fraction(f, dt);
     return fminf(WHEEL_TARGET_MAX_CM_S,fminf(outer*fraction,previous+target_rise(f)*dt));
 }
 static void outer_targets(LineFollow *f, float outer, float correction, float dt)
@@ -471,7 +486,7 @@ static void pivot_targets(LineFollow *f, float outer, float correction, float dt
 {
     float requested_base = 0.5f * outer;
     float prev_base = fmaxf(f->base, 0.5f * (f->left_target_cm_s + f->right_target_cm_s));
-    float fraction = fminf(1.0f, (f->startup_elapsed_s + dt) / STARTUP_RAMP_TIME_S);
+    float fraction = startup_fraction(f, dt);
     float b = (f->route.state == ROUTE_EXECUTING)
         ? fminf(0.5f * WHEEL_TARGET_MAX_CM_S,
                 fminf(requested_base * fraction, fabsf(correction)))
@@ -1198,6 +1213,15 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         /* 双区按图中实线所在侧选取。单区靠近虚线一侧时需用入口几何
          * 或最近位置排除跳线。原始观测仍供路口、离口和黑匣子使用。 */
         narrow = route_keep_lane(&obs, keep_dir);
+        /* 第二边的宽实线可与虚线只隔一路。仅使用分类器在守线侧
+         * 选定的独立连续带，不跨缺口补齐，也不改变路径层的节点证据。 */
+        if (!narrow && f->route.dash_ins_armed && f->route.state == ROUTE_FOLLOW &&
+            step->angle_deg * keep_dir > 0 && obs.kind == GRAY_VALID &&
+            (obs.selected_mask & GRAY_CENTER_MASK) && obs.position * keep_dir > 0) {
+            unsigned band = obs.selected_mask;
+            unsigned width = 32U - __builtin_clz(band) - __builtin_ctz(band);
+            narrow = width == 5U || width == 6U;
+        }
         if (narrow && obs.region_count == 1U && obs.position * keep_dir < -JUNCTION_CENTER_LIMIT) {
             if (dash_seeking && dash_travel <= DASH_EXIT_WINDOW_CM) {
                 float axis = f->route.line_exit_heading_rad;
@@ -1932,6 +1956,14 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                 f->hold_heading_rad = f->route.line_exit_heading_rad - keep_dir * DASH_EXIT_MAX_RAD;
                 cross_err_cm = 0;
             }
+        }
+        /* 独立中心点或入口直线中间漏一路。只给有限方向提示，
+         * 不续失线预算，不把它当成已确认实线或分叉。 */
+        unsigned middle = obs.line_mask & GRAY_CENTER_MASK;
+        if ((middle == 0x0100U || middle == 0x0080U) && f->route.state == ROUTE_FOLLOW &&
+            (keep_dir || (fabsf(step->angle_deg) == 150.0f && obs.region_count == 2U))) {
+            f->hold_heading_rad = f->route.line_exit_heading_rad + (middle == 0x0100U ? .10f : -.10f);
+            cross_err_cm = 0;
         }
 #endif
         float correction = 0.0f;

@@ -147,6 +147,7 @@ static const unsigned grid[][19] = {
 enum { SCALED, ROLLING, FRICTION, FIELD };
 typedef struct {
     int model, seed;
+    bool drift, glare, last_gap;
     bool early_corner;
     int obstruction; /* [25] 门禁至授权期间的传感器遮挡场景，0 为原图。 */
     double width, offset, yaw;
@@ -221,6 +222,21 @@ static void simulate(Trial trial, Scores *scores)
             shifted = true;
         }
         mask = read_tape(b.x, b.y, b.h, trial.width);
+        /* DAP 多次缺 S9。持续遮挡及附加左偏为压力假设，不是真值。 */
+        if (trial.drift && p->index >= 24 && p->index <= 28 && !p->return_axis_valid)
+            mask &= ~(M > 0 ? 0x0200 : 0x0040);
+        /* 视频中 U0 前有斜亮带。47.35 cm 的掩码来自 DAP，
+         * 持续宽度按 2～3 cm 压测，不假定现场持续时间。 */
+        if (trial.glare && p->index == 28) {
+            float progress = f.odometry.distance_cm - p->origin_cm;
+            if (progress >= 47 && progress < 47 + trial.width)
+                mask = M > 0 ? 0xFD07 : 0xE0BF;
+        }
+        /* 现场第 27 步从 114 cm 到确认一直为空。保留真实轮速和惯导。 */
+        if (trial.last_gap && p->index == 27 &&
+            (p->state == ROUTE_FOLLOW || p->state == ROUTE_CANDIDATE) &&
+            f.odometry.distance_cm - p->origin_cm >= 114.f)
+            mask = 0;
         /* 在滤波之前替换观测，不写路径状态。即使始终有笔直中心线也必须转弯。 */
         if (trial.obstruction && p->index == 25 &&
             (p->state == ROUTE_FOLLOW || p->state == ROUTE_CANDIDATE) &&
@@ -264,7 +280,10 @@ static void simulate(Trial trial, Scores *scores)
                 assert(i == 32 && !p->return_axis_valid && ins_steps == 15 && p->ins_trigger_by_distance &&
                        p->ins_trigger_progress_cm >= EIGHT_RETURN_MIN_CM &&
                        p->ins_trigger_progress_cm < EIGHT_RETURN_CM &&
-                       p->return_pos >= EIGHT_RETURN_PROJECTION_CM - p->return_lead_cm &&
+                       (p->return_pos >= EIGHT_RETURN_PROJECTION_CM - p->return_lead_cm ||
+                        (!ESC_ENABLED && p->ins_trigger_progress_cm >= EIGHT_LINK_MIN_CM &&
+                         p->ins_trigger_progress_cm >= EIGHT_RETURN_CM -
+                            (p->return_pos >= EIGHT_LINK_MIN_PROJ_CM ? EIGHT_LINK_LEAD_GAIN : EIGHT_LINK_BASE_GAIN) * p->return_lead_cm)) &&
                        p->return_lead_cm >= 0 && p->return_lead_cm <= 7 &&
                        f.odometry.distance_cm - p->clear_cm >= EIGHT_ALIGN_CM &&
                        fabs(f.odometry.heading_rad - p->line_exit_heading_rad) <= POST_TURN_ALIGNED_HEADING_RAD &&
@@ -286,14 +305,16 @@ static void simulate(Trial trial, Scores *scores)
         if (i >= 25 && i <= 27) {
             const float latest[] = {DASH_INS_TRIGGER_CM, DASH_INS_MIDDLE_CM, DASH_INS_LAST_CM};
             if (i == 27 && p->state == ROUTE_EXECUTING &&
-                f.turn_exit[i].confirm_progress_cm < DASH_INS_LAST_MIN_CM)
+                (f.turn_exit[i].confirm_progress_cm < DASH_INS_LAST_MIN_CM ||
+                 (trial.last_gap && f.turn_exit[i].confirm_progress_cm >= 118.f)))
                 order_ok = 0;
             if (!p->dash_ins_armed || (p->state == ROUTE_EXECUTING &&
                 (p->passing_junction || !route_uses_corner_arc(p) ||
                  f.turn_exit[i].confirm_progress_cm > latest[i-25] + DASH_INS_WINDOW_CM)))
                 order_ok = 0;
         }
-        if (i == 28 && p->dash_ins_armed)
+        if (i == 28 && (p->dash_ins_armed || (p->return_axis_valid && f.turn_exit[28].valid &&
+            f.turn_exit[28].confirm_progress_cm < 57.0f)))
             order_ok = 0;
         if (i != prev) {
             if (i != prev + 1)
@@ -352,6 +373,7 @@ static void simulate(Trial trial, Scores *scores)
         }
         gyro += (omega * trial.scale + trial.bias - gyro) * DT / (DT + trial.lag);
         imu += gyro * DT;
+        if (trial.drift && i >= 24 && i <= 27) imu -= .011 * DT;
         vl = nl;
         vr = nr;
     }
@@ -386,7 +408,7 @@ static void simulate(Trial trial, Scores *scores)
         scores->fastest = ms;
     if (ms > scores->slowest)
         scores->slowest = ms;
-    scores->fallback += f.route.ins_trigger_progress_cm >= EIGHT_RETURN_CM;
+    scores->fallback += f.route.return_pos < EIGHT_RETURN_PROJECTION_CM - f.route.return_lead_cm;
     scores->max_grid = fmax(scores->max_grid, grid_error);
     scores->max_jog = fmax(scores->max_jog, jog_error);
     scores->max_cross = fmax(scores->max_cross, cross);
@@ -396,8 +418,11 @@ static void simulate(Trial trial, Scores *scores)
 int main(int argc, char **argv)
 {
     bool blind = argc > 1 && !strcmp(argv[1], "blind");
+    bool drift = argc > 1 && !strcmp(argv[1], "drift");
     bool early = argc > 1 && !strcmp(argv[1], "early");
-    bool full = early || blind || (argc > 1 && !strcmp(argv[1], "full"));
+    bool glare = argc > 1 && !strcmp(argv[1], "glare");
+    bool last_gap = argc > 1 && !strcmp(argv[1], "last_gap");
+    bool full = last_gap || glare || drift || early || blind || (argc > 1 && !strcmp(argv[1], "full"));
     bool field = argc > 1 && !strcmp(argv[1], "field");
     if (field && ESC_ENABLED) return 2;
     full |= field;
@@ -405,7 +430,7 @@ int main(int argc, char **argv)
     if (argc > 1 && !full && !stress && strcmp(argv[1], "smoke"))
         return 2;
     int failed = 0;
-    for (int model = field ? FIELD : stress ? FRICTION : SCALED; model <= (field ? FIELD : FRICTION); model++) {
+    for (int model = field ? FIELD : stress ? FRICTION : SCALED; model <= (field || (drift && !ESC_ENABLED) ? FIELD : FRICTION); model++) {
         Scores a = {0};
         if (stress) {
             /* 组合误差与不同地面种子。仅改变物理模型和传感器数据。 */
@@ -430,6 +455,9 @@ int main(int argc, char **argv)
                     for (int yaw = -n; yaw <= n; yaw++)
                         for (int j = 0; j <= (full && model >= FRICTION ? 2 : 0); j++) {
                             Trial t = {.model = model,
+                                       .last_gap = last_gap,
+                                       .glare = glare,
+                                       .drift = drift,
                                        .early_corner = early,
                                        .seed = full ? j : width,
                                        .width = 2 + .5 * width,

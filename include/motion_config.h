@@ -1062,6 +1062,7 @@
 #define DASH_FIRST_SPEED_CM_S       (ESC_ENABLED ? 105 : 73)
 #define DASH_CORNER_SPEED_CM_S      (ESC_ENABLED ? 110 : 80)
 #define DASH_EXIT_SPEED_CM_S        (ESC_ENABLED ? 105 : 80)
+#define EIGHT_FORK_MIN_CM          57.0f
 #define EIGHT_SPEED_CM_S            (ESC_ENABLED ? 150 : 106)
 #define EIGHT_ENTRY_SPEED_CM_S      (ESC_ENABLED ? 95 : 75)
 #define EIGHT_UPPER_RADIUS_CM       (ESC_ENABLED ? 29.0f : 26.0f)
@@ -1069,6 +1070,11 @@
 #define EIGHT_LOWER_RADIUS_CM       (ESC_ENABLED ? 29.0f : 30.0f)
 #define EIGHT_RETURN_RADIUS_CM      30.0f
 #define EIGHT_RETURN_CM             36.0f
+/* 关扇实测外扩时同步收紧里程兜底，避免入口投影低估后继续直冲。 */
+#define EIGHT_LINK_BASE_GAIN        2.25f
+#define EIGHT_LINK_LEAD_GAIN        4.5f
+#define EIGHT_LINK_MIN_CM           14.3f
+#define EIGHT_LINK_MIN_PROJ_CM      140.0f
 #define EIGHT_RETURN_PROJECTION_CM  (ESC_ENABLED ? 150.75f : 152.5f)
 #define EIGHT_RETURN_LEAD_GAIN      (ESC_ENABLED ? 0.8f : 1.25f)
 #define EIGHT_ALIGN_CM              12.0f

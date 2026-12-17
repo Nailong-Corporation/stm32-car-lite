@@ -43,6 +43,7 @@ p follow.route.corner_arc_complete
 p follow.route.turn_capturing
 p follow.route.line_exit_confirmed
 p follow.route.arc_confirm_raw_heading_rad
+p follow.route.arc_confirm_heading_rad
 p follow.route.arc_base_heading_rad
 p follow.route.line_exit_heading_rad
 p follow.route.arc_progress_rad
@@ -54,7 +55,9 @@ p follow.route.arc_along_cm
 p follow.route.arc_across_cm
 p follow.route.survey_state
 p follow.route.survey_h
+p follow.route.return_d
 p follow.route.return_pos
+p follow.route.return_lead_cm
 p follow.route.ins_trigger_progress_cm
 p follow.route.ins_trigger_by_distance
 p follow.route.ins_trigger_mask
