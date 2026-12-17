@@ -65,7 +65,7 @@
 #endif
 
 #ifndef ROUTE_GRID_MODE
-#define ROUTE_GRID_MODE               138
+#define ROUTE_GRID_MODE               349
 #endif
 #if ROUTE_GRID_MODE != 138 && ROUTE_GRID_MODE != 349 && ROUTE_GRID_MODE != 248 && ROUTE_GRID_MODE != 468
 #error "ROUTE_GRID_MODE must be 138, 349, 248, or 468"
@@ -1053,9 +1053,13 @@
 #define JOG_ENTRY_SPEED_CM_S        (ESC_ENABLED ? 90 : 80)
 /* [24] → [25] 两角间距 80 cm，上一弯原点已扣半轮距。按 R14 切点触发，
  * 无横臂时留 1.6 cm 里程余量，开扇另提前 2 cm。与灰度前置距、枢轴接近距独立。 */
+#define DASH_FIRST_SEGMENT_CM       53.0f /* 提前规划减速，16 路扣前瞻后 30 cm 开窗 */
+#define DASH_FIRST_NORMAL_CM        40.0f /* 此前需近期中心线和四帧横臂 */
+#define DASH_FIRST_UNARMED_MAX_CM   69.0f /* 未建立原点时沿用原灰度找口上限 */
 #define DASH_INS_TRIGGER_CM         (80.0f - WHEEL_TRACK_CM * 0.5f - 14.0f + 1.6f - (ESC_ENABLED ? 2.0f : 0.0f))
 /* 末段探头到角的标称段距为 140 - 6 - 17 = 117 cm。灰度先确认，里程兜底。 */
 #define DASH_INS_MIDDLE_CM          66.0f
+#define DASH_LAST_ARM_CM            110.0f
 #define DASH_INS_LAST_MIN_CM        117.0f
 #define DASH_INS_LAST_CM            126.0f
 #define DASH_INS_WINDOW_CM          2.0f

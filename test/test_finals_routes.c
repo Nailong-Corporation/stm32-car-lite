@@ -579,6 +579,36 @@ static void test_dap_jog_and_return(void)
     route_update_pose(&p, gray_classify(0, true, 0), 41, 0, 14, 41, 0);
     assert(p.state == ROUTE_EXECUTING && route_uses_corner_arc(&p));
 
+    /* DAP 为每厘米 OR，并非逐帧真值。合成 349 在 28～30 cm
+     * 收窄后见横臂、138 在 36～39 cm 收窄后见横臂，两侧镜像。
+     * 之前已持续多厘米的同形并线，以及孤立两帧，均不能抢转。 */
+    for (unsigned k = 0; k < 3; ++k) {
+        route_start(&p, 0, 0);
+        p.index = 25;
+        p.dash_ins_armed = true;
+        route_set_speed(&p, 70, 70);
+        unsigned onset = k == 1 ? 40 : 31;
+        uint16_t center = ROUTE_SCHEME_IS_B ? 0x0780 : 0x01E0;
+        for (unsigned i = 0; i < 160; ++i) {
+            float d = 22 + .16f*i;
+            uint16_t mask = d >= onset - 3 && d < onset ? center : arm;
+            /* 138 实车的 0x00F7 可选出四路质心，不能因此把随后
+             * 33 cm 处的 0x01FF 当作真弯。 */
+            if (k == 1 && d >= 29 && d < 33) mask = ROUTE_SCHEME_IS_B ? 0xEF00 : 0x00F7;
+            if (k == 2 && d >= 31.32f) mask = 0;
+            route_update_pose(&p, gray_classify(mask, true, 0), d, 0, 2*i, d, 0);
+            if (d < onset) assert(!p.candidate_count && !p.junctions_seen);
+            if (p.state == ROUTE_EXECUTING) break;
+        }
+        if (k == 2) {
+            assert(p.state == ROUTE_FOLLOW && !p.junctions_seen);
+        } else {
+            assert(p.state == ROUTE_EXECUTING && route_uses_corner_arc(&p));
+            assert(p.last_confirmed_kind == JUNCTION_EVIDENCE_INS);
+            assert(p.arc_confirm_cm >= onset + (k ? .15f : .47f) && p.arc_confirm_cm < onset + .7f);
+        }
+    }
+
     /* 第 31 步 19～27 cm 从中心扫至右缘，之后空白。按实测终点投影
      * 161.92 cm 和 60° 斜边合成投影，检查直接回正，不叠加捕线接近距。 */
     float trigger = 0;
@@ -613,7 +643,7 @@ static void test_last_dash_dropout(void)
 {
     const uint16_t tail[] = {0x6D80, 0xFD80, 0xFDC0, 0xFD80};
     RoutePlanner p;
-    for (int mode = 0; mode < 5; ++mode) {
+    for (int mode = 0; mode < 8; ++mode) {
         route_init(&p, route, route_count, NULL, NULL);
         route_start(&p, 0, 0);
         p.index = 27;
@@ -622,6 +652,11 @@ static void test_last_dash_dropout(void)
         for (unsigned i = 1; i <= 60 && p.state != ROUTE_EXECUTING; ++i) {
             float d = 110 + .16f*i;
             uint16_t m = d < 114 ? tail[(unsigned)d - 110] : 0;
+            /* 349 横臂在 109～111 cm，112 cm 起无线。另测虚线并行和短毛刺。 */
+            if (mode == 5) m = d < 112 ? 0xFDC0 : 0;
+            if (mode == 6) m = d < 114 ? 0xF9C0 : 0;
+            if (mode == 7) m = i <= 3 ? 0xFDC0 : 0;
+            if (mode == 2 || mode == 4) m = 0;
             if (ROUTE_SCHEME_IS_B) {
                 uint16_t reversed = 0;
                 for (int j = 0; j < 16; ++j) reversed |= ((m >> j) & 1U) << (15-j);
@@ -632,11 +667,12 @@ static void test_last_dash_dropout(void)
             if (mode == 2 && !m) o.kind = GRAY_AMBIGUOUS; /* 总线失败 */
             float h = (ROUTE_SCHEME_IS_B ? -1 : 1) * (mode == 3 ? .45f : .027f);
             route_update_pose(&p, o, d, h, 2*i, d, 0);
-            if (d < 117) assert(!p.candidate_count && p.state == ROUTE_FOLLOW);
+            if (d < 117 && mode != 0 && mode != 5 && mode != 7) assert(!p.candidate_count && p.state == ROUTE_FOLLOW);
         }
-        if (!mode) {
+        if (!mode || mode >= 5) {
             assert(p.state == ROUTE_EXECUTING && p.last_confirmed_kind == JUNCTION_EVIDENCE_INS);
-            assert(p.arc_confirm_cm >= 117 && p.arc_confirm_cm < 117.5f);
+            float at = mode == 0 ? 111 : mode == 5 ? 110 : 117;
+            assert(p.arc_confirm_cm >= at && p.arc_confirm_cm < at + 1);
         } else {
             assert(p.state == ROUTE_FOLLOW && !p.junctions_seen);
         }
@@ -1019,7 +1055,7 @@ static void test_keep_ins_steering(void)
     while (f.state != LINE_STOPPED && f.odometry.distance_cm < 80) dash_frame(&f, 0x0180, 0);
     assert(f.state == LINE_STOPPED && f.stop_reason == LINE_STOP_ROUTE && !f.command.enabled);
     assert(f.route.failure == ROUTE_FAILURE_WINDOW && !f.route.navigation_recoveries);
-    assert(f.odometry.distance_cm < route[25].segment_length_cm + GRAY_SENSOR_HALF_SPAN_CM + .3f);
+    assert(f.odometry.distance_cm < DASH_FIRST_UNARMED_MAX_CM + .3f);
 
     /* 末弯的 10 路同侧宽带必须留在段末窗口内，且有新鲜的中心实线。 */
     f = seed;
@@ -1233,7 +1269,7 @@ static void check_selected_scheme_table(void)
     assert(route[24].turn_speed == JOG_ENTRY_SPEED_CM_S && route[28].turn_speed == EIGHT_ENTRY_SPEED_CM_S);
     assert(route[25].angle_deg == (ROUTE_SCHEME_IS_B ? -1 : 1));
     assert(route[25].angle_deg == -route[26].angle_deg && route[26].angle_deg == route[27].angle_deg);
-    assert(route[25].segment_length_cm == 63 && route[26].segment_length_cm == 76);
+    assert(route[25].segment_length_cm == 53 && route[26].segment_length_cm == 76);
     assert(route[27].segment_length_cm == 130 && route[31].segment_length_cm == EIGHT_RETURN_CM);
     for (size_t i = 0U; i < route_count; ++i) {
         if (i == 2U) {

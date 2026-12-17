@@ -147,8 +147,8 @@ static const unsigned grid[][19] = {
 enum { SCALED, ROLLING, FRICTION, FIELD };
 typedef struct {
     int model, seed;
-    bool drift, glare, last_gap;
-    bool early_corner;
+    bool drift, glare, last_gap, last_arm;
+    bool early_corner, shifted_corner;
     int obstruction; /* [25] 门禁至授权期间的传感器遮挡场景，0 为原图。 */
     double width, offset, yaw;
     double gap_shift, phase;
@@ -215,10 +215,16 @@ static void simulate(Trial trial, Scores *scores)
     uint16_t mask = 0;
     for (t = 12; t <= 60010; t += 2) {
         RoutePlanner *p = &f.route;
-        /* 模拟现场首弯在 40～42 cm 就扫到横臂。只挪仿真车轴，保留控制器里程。 */
+        /* 模拟首弯在 31 cm 或 40 cm 附近扫到横臂。只挪仿真车轴，保留控制器里程。 */
         if (trial.early_corner && !shifted && p->index == 25 &&
-            f.odometry.distance_cm - p->origin_cm >= 36.f) {
+            f.odometry.distance_cm - p->origin_cm >= (trial.shifted_corner ? 27.f : 36.f)) {
             b.y = 183;
+            shifted = true;
+        }
+        /* 假设末弯实车比里程领先，探头在 110 cm 左右经过横臂。 */
+        if (trial.last_arm && !shifted && p->index == 27 &&
+            f.odometry.distance_cm - p->origin_cm >= 104.f) {
+            b.y = 88;
             shifted = true;
         }
         mask = read_tape(b.x, b.y, b.h, trial.width);
@@ -231,6 +237,10 @@ static void simulate(Trial trial, Scores *scores)
             float progress = f.odometry.distance_cm - p->origin_cm;
             if (progress >= 47 && progress < 47 + trial.width)
                 mask = M > 0 ? 0xFD07 : 0xE0BF;
+        }
+        if (trial.last_arm && p->index == 27 && (p->state == ROUTE_FOLLOW || p->state == ROUTE_CANDIDATE)) {
+            float progress = f.odometry.distance_cm - p->origin_cm;
+            if (progress >= 109.f) mask = progress < 112.f ? (M > 0 ? 0xFDC0 : 0x03BF) : 0;
         }
         /* 现场第 27 步从 114 cm 到确认一直为空。保留真实轮速和惯导。 */
         if (trial.last_gap && p->index == 27 &&
@@ -294,8 +304,8 @@ static void simulate(Trial trial, Scores *scores)
         if (i == 25 && p->state == ROUTE_EXECUTING && !ins_seen) {
             const TurnExitDiagnostics *record = &f.turn_exit[25];
             ins_seen = p->last_confirmed_kind == JUNCTION_EVIDENCE_INS && record->inertial_entry &&
-                       record->confirm_progress_cm >= (trial.early_corner ? 40.f : 52.f) &&
-                       (!trial.early_corner || record->confirm_progress_cm < 44.f) &&
+                       record->confirm_progress_cm >= (trial.shifted_corner ? 30.f : trial.early_corner ? 40.f : 52.f) &&
+                       (!trial.early_corner || record->confirm_progress_cm < (trial.shifted_corner ? 35.f : 44.f)) &&
                        record->confirm_progress_cm <= DASH_INS_TRIGGER_CM + DASH_INS_WINDOW_CM &&
                        !p->passing_junction && route_uses_corner_arc(p);
         }
@@ -305,7 +315,8 @@ static void simulate(Trial trial, Scores *scores)
         if (i >= 25 && i <= 27) {
             const float latest[] = {DASH_INS_TRIGGER_CM, DASH_INS_MIDDLE_CM, DASH_INS_LAST_CM};
             if (i == 27 && p->state == ROUTE_EXECUTING &&
-                (f.turn_exit[i].confirm_progress_cm < DASH_INS_LAST_MIN_CM ||
+                (f.turn_exit[i].confirm_progress_cm < (trial.last_arm ? 110.f : DASH_INS_LAST_MIN_CM) ||
+                 (trial.last_arm && f.turn_exit[i].confirm_progress_cm >= 111.f) ||
                  (trial.last_gap && f.turn_exit[i].confirm_progress_cm >= 118.f)))
                 order_ok = 0;
             if (!p->dash_ins_armed || (p->state == ROUTE_EXECUTING &&
@@ -419,10 +430,12 @@ int main(int argc, char **argv)
 {
     bool blind = argc > 1 && !strcmp(argv[1], "blind");
     bool drift = argc > 1 && !strcmp(argv[1], "drift");
-    bool early = argc > 1 && !strcmp(argv[1], "early");
+    bool shifted_corner = argc > 1 && !strcmp(argv[1], "shifted");
+    bool early = shifted_corner || (argc > 1 && !strcmp(argv[1], "early"));
     bool glare = argc > 1 && !strcmp(argv[1], "glare");
     bool last_gap = argc > 1 && !strcmp(argv[1], "last_gap");
-    bool full = last_gap || glare || drift || early || blind || (argc > 1 && !strcmp(argv[1], "full"));
+    bool last_arm = argc > 1 && !strcmp(argv[1], "last_arm");
+    bool full = last_arm || last_gap || glare || drift || early || blind || (argc > 1 && !strcmp(argv[1], "full"));
     bool field = argc > 1 && !strcmp(argv[1], "field");
     if (field && ESC_ENABLED) return 2;
     full |= field;
@@ -455,10 +468,11 @@ int main(int argc, char **argv)
                     for (int yaw = -n; yaw <= n; yaw++)
                         for (int j = 0; j <= (full && model >= FRICTION ? 2 : 0); j++) {
                             Trial t = {.model = model,
-                                       .last_gap = last_gap,
+                                       .last_gap = last_gap, .last_arm = last_arm,
                                        .glare = glare,
                                        .drift = drift,
                                        .early_corner = early,
+                                       .shifted_corner = shifted_corner,
                                        .seed = full ? j : width,
                                        .width = 2 + .5 * width,
                                        .offset = full ? offset : width - 1,
