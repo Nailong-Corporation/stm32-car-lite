@@ -80,6 +80,26 @@ int main(void)
 #endif
 #endif
 #endif
+#if PRESET_ROUTE_ENABLED && !AUTO_STOP_ENABLED
+    /* 末圈冲刺独立停车。短缝、横杠和总线故障均不得累计成全丢线。 */
+    const RouteStep sprint[] = {ROUTE_STOP_SPRINT(680, 12)};
+    line_follow_init(&f,cal,sprint,1,NULL,NULL);
+    for (unsigned i=0;i<4;++i) tick(&f,&c,&now,0x18,i==3);
+    assert(f.state == LINE_TRACKING);
+    for (unsigned i=0;i<100;++i) tick(&f,&c,&now,0,false);
+    tick(&f,&c,&now,0xff,false);
+    line_follow_set_gray_health(&f,false);
+    for (unsigned i=0;i<200;++i) tick(&f,&c,&now,0,false);
+    assert(f.state != LINE_STOPPED && !f.route.sprint_loss_confirmed);
+    line_follow_set_gray_health(&f,true);
+    for (unsigned i=0;i<100;++i) tick(&f,&c,&now,0,false);
+    assert(f.state != LINE_STOPPED);
+    for (unsigned i=0;i<100 && f.state!=LINE_STOPPED;++i) tick(&f,&c,&now,0,false);
+    assert(f.state == LINE_STOPPED && f.stop_reason == LINE_STOP_LOST);
+    assert(!f.command.enabled && !f.route.stop_pending && f.route.state != ROUTE_FINISHED);
+    tick(&f,&c,&now,0x18,false);
+    assert(f.state == LINE_STOPPED);
+#endif
     puts("PASS: loss stop switch, blind-start gate, prolonged loss and recovery/fault");
     return 0;
 }

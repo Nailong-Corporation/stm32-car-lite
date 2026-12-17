@@ -409,9 +409,8 @@ static void simulate(Trial trial, Scores *scores)
     for (int i = 0; i < 4; i++)
         jog_error = fmax(jog_error, jog[i]);
     scores->count++;
-    bool completed = AUTO_STOP_ENABLED ? f.stop_reason == LINE_STOP_ROUTE_COMPLETE :
-        f.route.state == ROUTE_FINISHED && f.bypassed_stop_reason == LINE_STOP_ROUTE_COMPLETE &&
-        f.state != LINE_STOPPED;
+    bool completed = f.route.state == ROUTE_FINISHED && f.state == LINE_STOPPED &&
+        f.stop_reason == LINE_STOP_ROUTE_COMPLETE && !f.command.enabled;
     if ((trial.early_corner && !shifted) || !ins_seen || (trial.obstruction && obscured < 3) || !order_ok ||
         !completed || prev != 32 || f.route.failure ||
         f.route.navigation_recoveries || grid_error > 11 || jog_error > 10 || branch > 14 || cross > 10 ||
@@ -523,6 +522,14 @@ static void check_eight_return_capture(void)
                           JUNCTION_CLEAR_TIMEOUT_MS + now, 0, line_y);
         assert(lost.index == 32 && lost.state == ROUTE_FOLLOW && !lost.return_axis_valid);
         assert(lost.failure == ROUTE_FAILURE_NONE && lost.origin_cm == p.clear_cm && lost.post_turn_slow);
+        /* 第 31 步的无线不带入冲刺确认，进入第 32 步仍无线也要停车。 */
+        assert(!lost.sprint_loss_confirmed);
+        for (unsigned frame = 1; frame <= 12; ++frame) {
+            route_update_pose(&lost, blank, after_window + .5f * frame, 0,
+                              now + 6U + frame * CONTROL_PERIOD_MS, 0, line_y);
+            assert(lost.sprint_loss_confirmed == (frame >= 11));
+            assert(lost.state != ROUTE_FINISHED && !lost.stop_pending);
+        }
         assert(timed_out.index == 32 && timed_out.state == ROUTE_FOLLOW &&
                timed_out.failure == ROUTE_FAILURE_NONE);
     }

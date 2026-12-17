@@ -192,6 +192,7 @@ typedef struct {
     uint32_t repeat_count, completed_laps; /* 0 无限；完成末项路口确认后累计，START 清零。 */
     float approach_center_heading_rad;
     bool valid, stop_pending, callback_dispatched;
+    bool sprint_loss_confirmed; /* 末圈冲刺全丢线，门禁前不报完赛。 */
     float arc_confirm_x_cm, arc_confirm_y_cm;
     float arc_confirm_cm, arc_confirm_heading_rad, arc_confirm_raw_heading_rad;
     float arc_base_heading_rad; /* 圆弧基准切线航向（由确认航向/当前段方向对齐） */

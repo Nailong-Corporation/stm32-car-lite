@@ -201,7 +201,7 @@ for invert in 1 0; do
 done
 
 # 7. Loss-stop & floor-seam matrix
-for stops in "1 1" "1 0" "0 1"; do
+for stops in "1 1" "1 0" "0 1" "0 0"; do
     set -- $stops
     auto_stop=$1
     loss_stop=$2

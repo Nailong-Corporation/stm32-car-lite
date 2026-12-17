@@ -545,6 +545,7 @@ void route_start(RoutePlanner *p, float d, uint32_t now)
     p->origin_cm = p->final_segment_origin_cm = d;
     p->segment_ms = now;
     p->passing_junction = p->lap_boundary = false;
+    p->sprint_loss_confirmed = false;
     p->search_pending = p->stop_pending = p->callback_dispatched = false;
     p->final_segment_active = p->valid;
     p->navigation_warning = ROUTE_FAILURE_NONE;
@@ -1624,11 +1625,8 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             }
         }
         if (route_is_stop_sprint(p)) {
-            /* 终点全速冲线：不减速、不在终点 T 杠提前停车，过门禁且连续丢线后停车完成。 */
-            bool line_lost = o.kind == GRAY_NONE && route_target_ready(p, d, true) &&
-                             (p->capture_line_seen || p->have_approach_center ||
-                              (p->state == ROUTE_CANDIDATE && d >= p->entry_cm));
-            if (!line_lost || !adjacent) {
+            /* 仅末圈冲刺段允许全丢线停车。总线故障由上层标为歧义。 */
+            if (o.kind != GRAY_NONE || o.line_mask != 0U || !adjacent) {
                 p->candidate_count = 0;
                 p->state = ROUTE_FOLLOW;
                 return;
@@ -1639,8 +1637,12 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
                 p->candidate_count = 0;
             }
             if (p->candidate_count < LINE_CONFIRM_SAMPLES) ++p->candidate_count;
-            if (p->candidate_count >= LINE_CONFIRM_SAMPLES && d - p->entry_cm >= s->turn_approach_cm)
-                accept_target(p, d, h, now);
+            if (p->candidate_count >= LINE_CONFIRM_SAMPLES && d - p->entry_cm >= s->turn_approach_cm) {
+                p->sprint_loss_confirmed = true;
+                if ((p->capture_line_seen || p->have_approach_center) &&
+                    route_target_ready(p, p->entry_cm, true))
+                    accept_target(p, d, h, now);
+            }
             return;
         }
         if (adjacent && narrow && o.white_count <= JUNCTION_EDGE_MAX_WIDTH && !center &&

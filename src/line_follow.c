@@ -253,6 +253,8 @@ void line_follow_stop(LineFollow *f, LineStopReason reason)
 {
 #if !AUTO_STOP_ENABLED
     if (reason != LINE_STOP_REQUEST &&
+        !(f->route.sprint_loss_confirmed &&
+          (reason == LINE_STOP_LOST || reason == LINE_STOP_ROUTE_COMPLETE)) &&
         !(reason == LINE_STOP_ENCODER && f->speed.fault == SPEED_FAULT_STALL)) {
         if (f->state != LINE_IDLE && f->state != LINE_STOPPED) {
             if (f->bypassed_stop_reason == LINE_STOP_NONE) {
@@ -1093,6 +1095,10 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         route_update_pose(&f->route, nav_obs, f->odometry.distance_cm, f->odometry.heading_rad, now_ms,
                           axle_x, axle_y);
     }
+    if (f->route.sprint_loss_confirmed && f->route.state != ROUTE_FINISHED) {
+        line_follow_stop(f, LINE_STOP_LOST);
+        return;
+    }
     /* Let real same-frame node confirmation transfer the budget. Unconfirmed
      * candidates/FOLLOW still expire before normal line recovery can renew it. */
     if(gray_loss_expired && !route_owned_gray_loss && !route_owns_gray_loss(&f->route)) {
@@ -1594,7 +1600,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             if (ESC_ENABLED && ROUTE_SCHEME_IS_B && f->route.state==ROUTE_CLEARING &&
                 f->route.return_axis_valid && f->route.ins_trigger_by_distance) {
                 float cross = f->route.return_cross_cm;
-                float trim = f->route.return_line_visible ? 0.075f * f->route.previous_line_position :
+                float trim = f->route.return_line_visible ? 0.085f * f->route.previous_line_position :
                     -0.085f * (cross + EIGHT_RETURN_SEEK_INSET_CM);
                 diff = 85.0f * (err + limit_symmetric(trim, 0.34f)) - 6.0f * f->yaw_rate_rad_s;
             } else {
