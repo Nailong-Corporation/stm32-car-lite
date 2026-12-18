@@ -1582,12 +1582,13 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         float diff;
         if (turning) {
             float dir=target>=0.0f?1.0f:-1.0f;
-            float R=route_step_hexagon_radius_cm(step);
+            float R=route_hexagon_radius_cm(&f->route);
             float yaw_scale=(ODOMETRY_HEADING_SCALE>0.1f) ? ODOMETRY_HEADING_SCALE : 1.0f;
             float exit_heading=f->route.entry_heading+target;
             float rem_err=(exit_heading-f->odometry.heading_rad)*dir;
             bool settle_enabled = eight || R <= CORNER_ARC_RADIUS_CM + 4.0f;
             bool eight_esc = ESC_ENABLED && eight && f->route.return_axis_valid;
+            bool tight = eight_esc && f->route.ins_trigger_by_distance && R < EIGHT_RETURN_RADIUS_CM;
             /* 三角形提速后，通用角速度平方包络会在末弧大半程内收差速。 */
             float settle_rad = triangle ? TRIANGLE_SETTLE_RAD :
                                eight ? (eight_esc ? EIGHT_ESC_SETTLE_RAD : 0.33f)
@@ -1595,7 +1596,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             float look = rem_err;
             if (eight) {
                 yaw_scale = EIGHT_YAW_SCALE;
-                look -= 0.024f * fmaxf(0.0f, dir * f->yaw_rate_rad_s);
+                look -= (tight ? EIGHT_TIGHT_LOOK_S : 0.024f) * fmaxf(0.0f, dir * f->yaw_rate_rad_s);
             }
             bool in_settle = settle_enabled && look < settle_rad;
             float blend=!in_settle ? 1.0f : sqrtf(fmaxf(0.0f, look/settle_rad));
@@ -1615,7 +1616,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                 /* 限制两轮半差的变化率，避免瞬间施加全曲率造成横滑。 */
                 float last=f->route.arc_diff_slew_cm_s;
                 float slew = triangle ? TRIANGLE_DIFF_SLEW_CM_S2 :
-                    eight_esc ? EIGHT_ESC_DIFF_SLEW_CM_S2 : EIGHT_DIFF_SLEW_CM_S2;
+                    tight ? EIGHT_TIGHT_SLEW_CM_S2 : eight_esc ? EIGHT_ESC_DIFF_SLEW_CM_S2 : EIGHT_DIFF_SLEW_CM_S2;
                 float delta = slew * dt;
                 diff=fmaxf(last-delta,fminf(last+delta,diff));
                 f->route.arc_diff_slew_cm_s=diff;
@@ -1630,10 +1631,21 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             float inward = route_eight_return_inward(&f->route);
             if (inward != 0.0f) {
                 float cross = f->route.return_cross_cm;
-                float trim = f->route.return_line_visible ? 0.085f * f->route.previous_line_position :
-                    f->route.return_sweeping ? inward * EIGHT_RETURN_TRIM_RAD :
-                    inward * 0.055f * limit_symmetric(cross, INS_EXIT_HALF_TRACK_CM);
-                diff = 95.0f * (err + limit_symmetric(trim, EIGHT_RETURN_TRIM_RAD)) - 6.0f * f->yaw_rate_rad_s;
+                float kp = 95.0f;
+                float trim;
+                if (f->route.return_line_visible) {
+                    trim = 0.085f * f->route.previous_line_position;
+                } else if (f->route.return_inner_path && (f->route.return_sweeping || f->route.return_scan_mask)) {
+                    /* 先前连续扫到外侧窄带，按未补偿的长直线轴收敛。 */
+                    kp = 170.0f;
+                    trim = inward * 0.055f * limit_symmetric(cross - 2.0f * f->route.return_cut_cm, INS_EXIT_HALF_TRACK_CM);
+                } else if (f->route.return_sweeping) {
+                    if (f->route.return_cut_cm >= EIGHT_TIGHT_SEARCH_CM && !f->route.return_scan_mask) kp = 170.0f;
+                    trim = inward * EIGHT_RETURN_TRIM_RAD;
+                } else {
+                    trim = inward * 0.055f * limit_symmetric(cross, INS_EXIT_HALF_TRACK_CM);
+                }
+                diff = kp * (err + limit_symmetric(trim, EIGHT_RETURN_TRIM_RAD)) - 6.0f * f->yaw_rate_rad_s;
             } else {
                 diff=(approach ? 58.0f : HEADING_KP_CM_S_PER_RAD)*err-
                      JUNCTION_YAW_DAMPING*f->yaw_rate_rad_s;

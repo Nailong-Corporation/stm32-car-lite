@@ -51,9 +51,9 @@
  * 映射到统一方案号 ROUTE_SCHEME_SELECT：
  *   0 = 纯巡线模式占位表
  *   1 = 赛道A · 九宫格138           4 = 赛道B · 九宫格138
- *   2 = 赛道A · 九宫格349           5 = 赛道B · 九宫格349
+ *   2 = 赛道A · 九宫格349（默认）   5 = 赛道B · 九宫格349
  *   3 = 赛道A · 九宫格248           6 = 赛道B · 九宫格248
- *   7 = 赛道A · 九宫格468（默认）   8 = 赛道B · 九宫格468
+ *   7 = 赛道A · 九宫格468           8 = 赛道B · 九宫格468
  */
 #define ROUTE_TRACK_A                 0
 #define ROUTE_TRACK_B                 1
@@ -65,7 +65,7 @@
 #endif
 
 #ifndef ROUTE_GRID_MODE
-#define ROUTE_GRID_MODE               468
+#define ROUTE_GRID_MODE               349
 #endif
 #if ROUTE_GRID_MODE != 138 && ROUTE_GRID_MODE != 349 && ROUTE_GRID_MODE != 248 && ROUTE_GRID_MODE != 468
 #error "ROUTE_GRID_MODE must be 138, 349, 248, or 468"
@@ -1098,6 +1098,14 @@
 #define EIGHT_LINK_MIN_PROJ_CM      140.0f
 #define EIGHT_RETURN_PROJECTION_CM  (ESC_ENABLED ? 150.0f : 152.5f)
 #define EIGHT_RETURN_LEAD_GAIN      (ESC_ENABLED ? 0.8f : 1.25f)
+/* 启扇下环外扩且余下直线很短时，把末弧切点和半径一起往内收。 */
+#define EIGHT_TIGHT_LEAD_CM         4.5f
+#define EIGHT_TIGHT_LINK_PROJ_CM    18.0f
+#define EIGHT_TIGHT_MAX_CM          6.0f
+#define EIGHT_TIGHT_SEARCH_CM       3.0f
+#define EIGHT_TIGHT_ADVANCE_GAIN    1.30f
+#define EIGHT_TIGHT_SLEW_CM_S2      1500.0f
+#define EIGHT_TIGHT_LOOK_S          0.048f
 #define EIGHT_ALIGN_CM              12.0f
 #define EIGHT_ACCEL_CM_S2           (ESC_ENABLED ? 660.0f : 340.0f)
 #define EIGHT_DIFF_SLEW_CM_S2       480.0f
@@ -1127,6 +1135,9 @@
 #define INS_NODE_OVERRUN_CM 10.0f
 /* 八字出口纯惯导投影触发的最短段距。 */
 #define EIGHT_RETURN_MIN_CM 9.0f
+#ifndef ROUTE_FORK_ENABLED
+#define ROUTE_FORK_ENABLED 1
+#endif
 #define INS_RETURN_MIN_GATE_CM 19.0f /* 旧表 CUSTOM_TURN 直冲 */
 #define ROUTE_WAYPOINT_GATE_CM 12.0f /* 位姿横偏超过此值即改信灰度，且用于丢线窗口 arm */
 #define ROUTE_WAYPOINT_EXIT_CM 14.0f /* pose turn hand-off distance from the corner */

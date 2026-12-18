@@ -128,6 +128,57 @@ static void test_return_tangent(void)
     }
 }
 
+/* DAP 的末弧触发段距、投影和提前量。按 60° 切线回推下环到角位置，
+ * 用合成圆心重现外扩量。两侧均检查实际起弧半径、入口制动和目标航向。 */
+static void check_tight_return(float lead, float old_pos, float old_link, float expected)
+{
+    const float dir = route[31].angle_deg > 0 ? 1 : -1;
+    const float proj = old_pos - old_link * .8660254f;
+    const float radius = EIGHT_LOWER_RADIUS_CM + lead / EIGHT_RETURN_LEAD_GAIN;
+    const float h = dir * PI_F / 2;
+    GrayObservation gap = gray_classify(0, false, 0);
+    RoutePlanner p;
+    route_init(&p, route, route_count, NULL, NULL);
+    route_start(&p, 0, 0);
+    p.index = 30;
+    p.state = ROUTE_EXECUTING;
+    p.hexagon.state = HEXAGON_FOLLOWING;
+    p.hexagon.arc_progress_rad = PI_F / 2;
+    p.return_axis_valid = true;
+    p.return_dy = dir;
+    p.return_d = -proj;
+    RoutePlanner long_link = p;
+    long_link.return_d += 12;
+    route_update_pose(&long_link, gap, 50, h, 2, radius, 0);
+    assert(long_link.state == ROUTE_CLEARING && long_link.return_cut_cm == 0);
+    route_update_pose(&p, gap, 50, h, 2, radius, 0);
+    assert(p.state == ROUTE_CLEARING && fabsf(p.return_lead_cm - lead) < .001f);
+    assert(p.return_cut_cm == (ESC_ENABLED ? 6 : 0));
+    if (!ESC_ENABLED) return;
+    route_set_speed(&p, 170, 140);
+    for (unsigned i = 1; i <= 24 && p.state != ROUTE_BRAKING; ++i) {
+        float d = .2f * i;
+        route_update_pose(&p, gap, 50+d, h, 2+2*i, radius, dir*d*.8660254f);
+    }
+    assert(p.index == 31 && p.state == ROUTE_BRAKING && !p.hexagon.turning);
+    assert(fabsf(p.ins_trigger_progress_cm - expected) < .01f);
+    assert(p.return_pos >= 150-lead-7.8f && p.return_pos < 137);
+    route_set_speed(&p, 145, 140);
+    route_update_pose(&p, gap, 54.8f, h, 52, radius, dir*4.2f);
+    route_update_pose(&p, gap, 55, h, 54, radius, dir*4.3f);
+    assert(p.state == ROUTE_EXECUTING && p.hexagon.turning);
+    assert(fabsf(hypotf(p.hexagon.center_x_cm-radius, p.hexagon.center_y_cm-dir*4.3f)-18) < .01f);
+    assert(fabsf(route_turn_exit_heading_rad(&p) - h - dir*PI_F/3) < .001f);
+    route_start(&p, 0, 56);
+    assert(!p.return_cut_cm && !p.return_lead_cm);
+}
+
+static void test_tight_return(void)
+{
+    check_tight_return(6.51771259f, 143.601379f, 11.1958008f, 3.0f);
+    check_tight_return(5.63257170f, 139.971115f, 7.56115723f, 3.8f);
+}
+
 /* DAP 里程与掩码，补入 2 ms 合成帧，覆盖跨 U 到三角形的连续交棒。 */
 static void test_u_split_exit(void)
 {
@@ -2769,6 +2820,7 @@ int main(void)
     test_start_chamfer_handoff();
     test_triangle_offset_entry();
     test_return_tangent();
+    test_tight_return();
     test_u_split_exit();
     test_triangle_gates();
     test_grid_first_cross();

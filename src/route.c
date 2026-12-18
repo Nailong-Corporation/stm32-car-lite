@@ -177,6 +177,7 @@ bool route_narrow(const GrayObservation *o)
 }
 
 
+#if ROUTE_FORK_ENABLED
 bool route_action_is_fork(Action action)
 {
     return action == FORK_LEFT || action == FORK_RIGHT;
@@ -194,6 +195,8 @@ int route_fork_bias_dir(const RoutePlanner *p, float d)
         return a == FORK_LEFT ? -1 : 1;
     return 0;
 }
+
+#endif
 
 int route_side_dash_keep_dir(const RoutePlanner *p)
 {
@@ -493,7 +496,8 @@ void route_init(RoutePlanner *p, const RouteStep *steps, size_t count,
                     (fabsf(s->angle_deg) >= 60.0f &&
                      fabsf(s->angle_deg) <= HEXAGON_MAX_ANGLE_DEG && !s->corner_arc_enabled &&
                      (s->arc_radius_cm == 0.0f || s->arc_radius_cm > WHEEL_TRACK_CM * 0.5f))) &&
-                   (!route_action_is_fork(s->action) || !s->corner_arc_enabled) &&
+                   ((s->action != FORK_LEFT && s->action != FORK_RIGHT) ||
+                    (ROUTE_FORK_ENABLED && !s->corner_arc_enabled)) &&
                    (s->corner_arc_enabled != ROUTE_ARC_FROM_EXIT ||
                     (i > 0U && steps[i - 1U].corner_arc_enabled &&
                      (s->action == LEFT || s->action == RIGHT) && fabsf(s->angle_deg) == 1.0f &&
@@ -584,6 +588,17 @@ float route_step_hexagon_radius_cm(const RouteStep *s)
 {
     if (s && isfinite(s->arc_radius_cm) && s->arc_radius_cm > 0.0f) return s->arc_radius_cm;
     return HEXAGON_ARC_RADIUS_CM;
+}
+
+/* 60° 弧的法向位移为 R/2。切点、圆心、轮速前馈和到角检查共用同一半径。 */
+float route_hexagon_radius_cm(const RoutePlanner *p)
+{
+    /* route_init 已拒绝负值、非有限值和过小的非零半径。 */
+    float r = p->steps[p->index].arc_radius_cm;
+    if (r == 0) return HEXAGON_ARC_RADIUS_CM;
+    if (ESC_ENABLED && p->return_axis_valid && p->ins_trigger_by_distance && r == EIGHT_RETURN_RADIUS_CM)
+        r -= 2.0f * p->return_cut_cm;
+    return r;
 }
 
 bool route_is_ins_hexagon_arc(const RoutePlanner *p)
@@ -952,6 +967,12 @@ static float __attribute__((noinline)) return_projection_cm(const RoutePlanner *
     return p->return_dx * p->pose_axle_x_cm + p->return_dy * p->pose_axle_y_cm - p->return_d;
 }
 
+/* 按切点和半径各一份补偿修正横偏估计。额外的响应提前量不计入横偏。 */
+static float __attribute__((noinline)) return_cross_cm(const RoutePlanner *p)
+{
+    return return_projection_cm(p) - EIGHT_RETURN_AXIS_CM + 2.0f * p->return_cut_cm;
+}
+
 #if defined(__GNUC__)
 __attribute__((noinline))
 #endif
@@ -1003,9 +1024,10 @@ static void hexagon_update(RoutePlanner *p, const GrayObservation *o, float d, f
     }
     /* 紧凑连续弧不沿用大环岛的 400 cm 盲行余量。失去转角反馈时禁止在弧中重新搜口。 */
     float ref_cm = first_arc ? p->triangle_x_cm : p->turn_approach_origin_cm;
+    const float R = route_hexagon_radius_cm(p);
     if ((route_is_triangle_arc(p) || p->return_axis_valid) &&
         (d - ref_cm >= step->turn_approach_cm +
-             step->arc_radius_cm * target_rad + POSE_BOUNDED_LOSS_CM ||
+             R * target_rad + POSE_BOUNDED_LOSS_CM ||
          (uint32_t)(now - x->action_ms) >= JUNCTION_ACTION_TIMEOUT_MS)) {
         fail(p, ROUTE_FAILURE_WINDOW);
         return;
@@ -1043,7 +1065,6 @@ static void hexagon_update(RoutePlanner *p, const GrayObservation *o, float d, f
 #endif
             return;
         }
-        const float R = route_step_hexagon_radius_cm(step);
         float wh0 = hbase + p->start_heading_rad;
         float sy = 0.0f, cx = 1.0f;
         fast_sincosf(wh0, &sy, &cx);
@@ -1069,7 +1090,6 @@ static void hexagon_update(RoutePlanner *p, const GrayObservation *o, float d, f
         return;
     }
     if (x->state == HEXAGON_FOLLOWING) {
-        const float R = route_step_hexagon_radius_cm(step);
         float s_arc = fmaxf(0.0f, d - x->phase_cm);
         float phi = s_arc / R;
         float radial_trim = 0.0f;
@@ -1096,11 +1116,30 @@ static void hexagon_update(RoutePlanner *p, const GrayObservation *o, float d, f
         x->turning = true;
         float yaw_progress = (h - hbase) * (float)dir;
         if (p->return_axis_valid && p->ins_trigger_by_distance && p->pose_valid) {
+            /* 记录短接线附近从外侧扫到内侧的横带，或其后连续的外侧窄线。
+             * 只供离弧后选参考轴，弧内不改目标或授权。 */
+            if (ESC_ENABLED && p->return_cut_cm >= EIGHT_TIGHT_SEARCH_CM) {
+                unsigned outer = dir > 0 ? GRAY_LEFT_OUTER_MASK : GRAY_RIGHT_OUTER_MASK;
+                unsigned inner = dir > 0 ? GRAY_RIGHT_OUTER_MASK : GRAY_LEFT_OUTER_MASK;
+                bool early = s_arc < 10.0f;
+                bool band = adjacent && route_narrow(o) && (!early || o->white_count >= 2);
+                if (band && (early ? !(o->line_mask & inner) : !(o->line_mask & ~outer))) {
+                    if (x->branch_samples < LINE_CONFIRM_SAMPLES) ++x->branch_samples;
+                    if (x->branch_samples >= LINE_CONFIRM_SAMPLES) {
+                        if (early) p->return_stripe_seen = true;
+                        else p->return_inner_path = true;
+                    }
+                } else {
+                    x->branch_samples = 0;
+                    if (early && band && !(o->line_mask & ~inner))
+                        p->return_inner_path = p->return_stripe_seen;
+                }
+            }
             /* 末弧余角 θ 时沿回程法向还会走 R(1-cos θ)。预判切点外冲，
              * 在到角前收紧曲率，避免先越过长直线再反向补偿。 */
             float rem = target_rad - yaw_progress;
             if (rem < 0.6f) {
-                p->return_cross_cm = return_projection_cm(p) - EIGHT_RETURN_AXIS_CM;
+                p->return_cross_cm = return_cross_cm(p);
                 float over = p->return_cross_cm + 0.5f * R * rem * rem;
                 x->target_heading += dir * 0.04f * fminf(INS_EXIT_HALF_TRACK_CM, fmaxf(0, over));
             }
@@ -1111,8 +1150,16 @@ static void hexagon_update(RoutePlanner *p, const GrayObservation *o, float d, f
             x->turning = false;
             x->state = HEXAGON_DONE;
             /* 连续同向弧共用轮地响应。由前一弧到角时的外扩量补偿末弧切点。 */
-            if (p->return_axis_valid && fabsf(step->angle_deg) == 90.0f)
+            if (p->return_axis_valid && fabsf(step->angle_deg) == 90.0f) {
                 p->return_lead_cm = fminf(7.0f, fmaxf(0, x->radius_err_cm * EIGHT_RETURN_LEAD_GAIN));
+#if ESC_ENABLED
+                /* 仅当下环外扩且已经接近末弧切点时介入，防止正常过弯切到短接线。 */
+                float remaining = EIGHT_RETURN_PROJECTION_CM - p->return_lead_cm - return_projection_cm(p);
+                float extra = 6.0f * (p->return_lead_cm - EIGHT_TIGHT_LEAD_CM);
+                p->return_cut_cm = fmaxf(0, fminf(EIGHT_TIGHT_MAX_CM,
+                    fminf(extra, EIGHT_TIGHT_LINK_PROJ_CM - remaining)));
+#endif
+            }
             p->line_exit_confirmed = true;
             p->line_exit_heading_rad = hbase + (float)dir * target_rad;
             p->arc_just_exited = true;
@@ -1541,8 +1588,9 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
                     limit = fmaxf(EIGHT_LINK_MIN_CM, limit - gain * p->return_lead_cm);
                 }
 #endif
-                if (progress < limit && (!p->return_axis_valid || progress < EIGHT_RETURN_MIN_CM ||
-                    p->return_pos < EIGHT_RETURN_PROJECTION_CM - p->return_lead_cm)) return;
+                if (progress < limit && (!p->return_axis_valid || progress < EIGHT_RETURN_MIN_CM - p->return_cut_cm ||
+                    p->return_pos < EIGHT_RETURN_PROJECTION_CM - p->return_lead_cm -
+                                    EIGHT_TIGHT_ADVANCE_GAIN * p->return_cut_cm)) return;
                 p->ins_trigger_progress_cm = progress;
                 p->ins_trigger_mask = o.line_mask;
                 p->ins_trigger_by_distance = true;
@@ -2142,6 +2190,8 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             float sign = s->angle_deg > 0 ? 1.0f : -1.0f;
             p->bar_hold_state = ROUTE_BAR_HOLD_NONE;
             p->ins_trigger_by_distance = false;
+            p->return_cut_cm = 0;
+            p->return_stripe_seen = p->return_inner_path = false;
             p->return_axis_valid = true;
             p->return_line_visible = p->return_sweeping = false;
             p->return_scan_mask = 0;
@@ -2311,8 +2361,12 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             fail(p, ROUTE_FAILURE_INVALID);
             return;
         }
-        p->return_cross_cm = return_projection_cm(p) - EIGHT_RETURN_AXIS_CM;
+        p->return_cross_cm = return_cross_cm(p);
         if (travel >= EIGHT_RETURN_STEER_MIN_CM) p->return_scan_mask |= o.line_mask;
+        /* 短边末端可能擦到内侧。走过保持距离后内侧仍有线，撤销内切假设。
+         * 无论是否内切，实际捕线从 1 cm 起始终优先。 */
+        if (travel >= EIGHT_RETURN_LINE_HOLD_CM && (o.line_mask & (inward > 0 ? GRAY_RIGHT_OUTER_MASK : GRAY_LEFT_OUTER_MASK)))
+            p->return_inner_path = false;
         /* 未形成连续窄线且探头全空时才向内找线，避免孤立边点阻断恢复。 */
         if (travel >= EIGHT_RETURN_SWEEP_START_CM && !p->exit_candidate_pending && o.kind == GRAY_NONE)
             p->return_sweeping = true;
@@ -2330,7 +2384,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             if (p->return_sweeping && travel >= EIGHT_RETURN_EDGE_MIN_CM)
                 inside_limit = EIGHT_RETURN_SWEEP_INSIDE_CM;
             return_line_observed = fabsf(heading_err) <= EIGHT_RETURN_LOOK_ANGLE_RAD &&
-                line_cross >= -inside_limit && line_cross <= EIGHT_RETURN_LINE_OUTSIDE_CM;
+                line_cross >= -inside_limit && line_cross <= EIGHT_RETURN_LINE_OUTSIDE_CM + p->return_cut_cm;
         }
         if (return_line_observed && adjacent && (o.line_mask & p->previous_line_mask)) {
             p->exit_candidate_pending = true;
@@ -2344,7 +2398,9 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             (uint32_t)(now - p->exit_candidate_ms) <= EIGHT_RETURN_LINE_HOLD_MS);
         clear_limit = !LINE_LOSS_STOP_ACTIVE || p->return_line_visible
             ? EIGHT_RETURN_VISIBLE_MAX_CM : EIGHT_RETURN_CAPTURE_MAX_CM;
-        if (p->return_sweeping && p->return_line_visible && p->exit_candidate_pending)
+        /* 按收弧量决定有线回正窗口，避免排除内切后在居中前突然缩短窗口。 */
+        if ((p->return_sweeping || p->return_cut_cm >= EIGHT_TIGHT_SEARCH_CM) &&
+            p->return_line_visible && p->exit_candidate_pending)
             clear_limit = EIGHT_RETURN_SWEEP_ALIGN_CM;
     }
     if ((uint32_t)(now - p->phase_ms) >= JUNCTION_CLEAR_TIMEOUT_MS || travel > clear_limit) {

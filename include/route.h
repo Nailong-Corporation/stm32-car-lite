@@ -257,10 +257,12 @@ typedef struct {
     uint8_t survey_state;
     /* 八字入口横轴的单位向量、投影原点与回程进度，均不跨圈累计。 */
     bool return_axis_valid, return_line_visible, return_sweeping;
+    bool return_stripe_seen, return_inner_path; /* 仅用于离弧后的搜线基准。 */
     uint16_t return_scan_mask; /* 末弧回线窗口内滤波目标线掩码按位或 */
     float return_dx, return_dy, return_d, return_pos;
-    float return_cross_cm; /* 末弧收尾及到角后，车轴超出回程直线的法向距离 */
+    float return_cross_cm; /* 末弧收尾和捕线期间补偿后的横偏估计，向外为正 */
     float return_lead_cm; /* 下环实测外扩量折算的末弧提前量 */
+    float return_cut_cm;  /* 下环到角锁存，末弧半径缩减量的一半 */
     float triangle_x_cm; /* 预计探头扫到 X 分支时的累计里程，允许一次小范围校正。 */
     float triangle_exit_x_cm, triangle_exit_y_cm; /* 首弧切点平移到出口直线 */
     bool triangle_exit_valid;
@@ -317,9 +319,14 @@ static inline void route_update(RoutePlanner *planner, GrayObservation obs, floa
 /* 返回有效方向：CUSTOM_TURN / HEXAGON 按符号映射 LEFT/RIGHT；非末轮 STOP 使用闭合动作。 */
 Action route_current_action(const RoutePlanner *planner);
 /* 判断动作是否为分叉选边巡线（FORK_LEFT / FORK_RIGHT）。 */
+#if ROUTE_FORK_ENABLED
 bool route_action_is_fork(Action action);
 /* 返回当前是否处于分叉选边高速巡线模式：-1 靠左、+1 靠右、0 普通巡线。 */
 int route_fork_bias_dir(const RoutePlanner *planner, float distance_cm);
+#else
+static inline bool route_action_is_fork(Action a) { (void)a; return false; }
+static inline int route_fork_bias_dir(const RoutePlanner *p, float d) { (void)p; (void)d; return 0; }
+#endif
 /* 返回旁侧平行虚线守实线方向：-1 守左(右侧虚线)、+1 守右(左侧虚线)、0 普通巡线。 */
 int route_side_dash_keep_dir(const RoutePlanner *planner);
 #if GRAY_CHANNEL_COUNT == 16U
@@ -333,6 +340,7 @@ bool route_is_triangle_arc(const RoutePlanner *planner);
 bool route_is_stop_sprint(const RoutePlanner *planner);
 float route_step_arc_radius_cm(const RouteStep *step);
 float route_step_hexagon_radius_cm(const RouteStep *step);
+float route_hexagon_radius_cm(const RoutePlanner *p);
 float route_arc_radius_cm(const RoutePlanner *planner);
 float route_corner_arc_settle_rad(float target_rad, float axle_speed_cm_s);
 float route_corner_arc_settle_rad_r(float target_rad, float axle_speed_cm_s, float radius_cm);

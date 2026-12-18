@@ -225,13 +225,14 @@ A138、A349、A248、A468、B138、B349、B248、B468 共用第 0～5 步和第 
 
 第 28 步 U0 授权后，关扇直走 6 cm、启扇直走 7 cm 再起转，让八字整体向起点提前 5 cm。回程方向相反，为保持原终点位置，第 32 步段长同步缩短至 675 cm，16 路扣除 23 cm 前瞻后在 652 cm 开窗。全丢线确认仍需至少 3 帧且前进 5 cm。
 
-16 路位姿模式从第 28 步 U0 通过段距与灰度节点授权起锁定入口横轴。制动、150° 枢轴、三段惯导圆弧和弧间直线全程由惯导控制，不用灰度转向或提前加速。保留灰度总线故障保护、入口实测轮速检查和阶段时距限制。第 30 步到角时以局部里程计估算的径向外扩量计算提前量，关扇乘 1.25、启扇乘 0.8，限于 0～7 cm。第 31 步沿上一出口轴至少走 9 cm，入口法向投影达到关扇 152.5 cm、启扇 150 cm 减提前量后进入半径 30 cm 的 60° 圆弧，投影未达时按里程兜底。关扇时，法向投影不足 140 cm 的直行上限为 36 cm 减 2.25 倍提前量。投影达到 140 cm 后改为 36 cm 减 4.5 倍提前量。两种上限均不低于 14.3 cm，正常投影触发仍可先到。启扇上限仍为 36 cm。
+16 路位姿模式第 28 步 U0 通过段距与灰度授权后锁定入口横轴。制动、150° 枢轴、三段圆弧及弧间直线由惯导控制，保留总线保护、入口实测轮速和阶段时距检查。第 30 步到角时计算 `L = return_lead_cm`，径向外扩量乘关扇 1.25、启扇 0.8，限于 0～7 cm。第 31 步关扇仍至少走 9 cm、投影达到 `152.5 − L` cm 进入 R30。关扇兜底为投影不足 140 cm 时 `36 − 2.25L` cm、其余 `36 − 4.5L` cm，下限 14.3 cm。
 
-A/B 赛道启扇且八字惯导接管时，第 29～31 步仍以 150 cm/s 为轴速目标。弧中用陀螺实测角速度误差调整轮速半差，增益为 12.0 (cm/s)/(rad/s)，半差变化率上限为 900 cm/s²，按剩余前瞻转角 0.22 rad 进入收尾。
+启扇下环到角时计算法向余距 `D = 150 − L − 当前投影`，锁存 `c = return_cut_cm = max(0, min(6, 3 × (L − 4.5), 16 − D))`。第 31 步最短直行 `9 − c` cm，投影达到 `150 − L − 1.3c` cm 进入半径 `30 − 2c` cm 的 60° 弧，36 cm 兜底。A 右 B 左。三弧轴速目标 150 cm/s、角速度反馈增益 12，前瞻余角 0.22 rad 收尾。仅收紧末弧时半差变化率上限从 900 提至 1500 cm/s²，前瞻从 24 增至 48 ms。PlatformIO 设 `LEGACY_INS_PUSH_ENABLED=0` 省去八套表均未用到的旧 `CUSTOM_TURN` 直冲，头文件默认仍为 1。
 
-八字末弧以距入口轴 168.884 cm 的长直线为目标，横偏向外为正。剩余转角 θ 小于 0.6 rad 时，按 `当前横偏 + R·θ²/2` 估算切点横偏。预计向外越线时，沿末弧转向每厘米追加 0.04 rad 修正，最多 0.24 rad。到角后按实际横偏回正，取消固定的内侧偏置。
+八字末弧以距入口轴 168.884 cm 的长直线为目标。`return_cross_cm = 当前投影 − 168.884 + 2c`，关扇 `c=0`。此为补偿后的估计横偏。余角 θ 小于 0.6 rad 时，按 `当前横偏 + R·θ²/2` 估算切点横偏。预计向外越线时沿末弧转向每厘米追加 0.04 rad 修正，最多 0.24 rad。
 
-- 离弧 1 cm 起，按探头前置距离、航向差和质心估计所见白线位置。仅接受回程轴内侧 11 cm 至外侧 8 cm 内、航向差 ≤0.40 rad 的无分支窄线。离弧 20 cm 后，若轮轴估计横偏 ≤7 cm，内侧外六路窄线可放宽至内侧 16 cm。相邻帧重叠后，短时失线最多沿用 8 cm / 80 ms，保持帧不计入交接。
+- 离弧 1 cm 起，按探头前置距离、航向差和质心估计所见白线位置。仅接受参考轴内侧 11 cm 至外侧 `8 + c` cm 内、航向差 ≤0.40 rad 的无分支窄线。离弧 20 cm 后，若轮轴估计横偏 ≤7 cm，内侧外六路窄线可放宽至内侧 16 cm。相邻帧重叠后，短时失线最多沿用 8 cm / 80 ms，保持帧不计入交接。
+- `c ≥ 3 cm` 且离弧扫描掩码始终为空时，搜线航向增益用 170，离弧超过 9 cm 仍全空则反向搜线。实际偏向无法靠无线判定，需现场复核。
 - 正常有线时按质心修正 0.085 rad/权重。无线时按惯导修正 0.055 rad/cm，限于半轮距。离弧至少 2 cm、尚未见相邻帧重叠的有效窄线且总线健康、当前全空时才向内搜线。转向修正上限 0.34 rad，航向增益 95、角速度阻尼 6。搜线时离弧 20 cm 后内侧范围可达 22 cm。
 - 离弧至少 12 cm、连续 3 帧实测窄线居中且航向达标，才正常交给第 32 步巡线冲刺。航向误差上限关扇 0.075 rad，启扇 0.12 rad（屏蔽 S9 时 0.10 rad）。冲刺上限仍为 240 cm/s。
 - 第 31 步离弧后以 56 cm / 1500 ms 为界。开启丢线停车时无线限 32 cm。向内搜线后确认相邻帧重叠且仍可见（含短时保持）时，回正距离上限为 100 cm。关闭丢线停车时，超限仍交给回程直线寻线，居中对准后才提速。
@@ -239,7 +240,7 @@ A/B 赛道启扇且八字惯导接管时，第 29～31 步仍以 150 cm/s 为轴
 停车后可读 `follow.route` 的 `ins_trigger_progress_cm`（触发段距）、`return_pos`（起弧触发时入口法向投影）、`return_lead_cm`（外扩提前量）、`return_cross_cm`（A/B 末弧回程捕线最后一帧的横偏）、`return_scan_mask`（离弧至少 1 cm 后采到的目标线掩码按位或）、`ins_trigger_mask`（只记录）、`ins_trigger_by_distance`（纯惯导触发后为真）。`ins_mask_by_cm[i]` 记录末弧起转前段距 [i, i+1) cm 内滤波目标线掩码的按位或，仅供诊断。零值也可能表示该区间未采样。下次 START 清零。
 - **二轴编译期选择（`include/motion_config.h`）与统一方案号 `ROUTE_SCHEME_SELECT (0..8)`**：
   - `ROUTE_TRACK_SIDE`：`ROUTE_TRACK_A (0)`（当前默认，上赛道，起点 `(51.8128, 158.2066)` 朝北 `-π/2`）/ `ROUTE_TRACK_B (1)`（上下对称，起点 `(51.8128, 121.7934)` 朝南 `+π/2`，全路线左右与转角严格镜像）。
-  - `ROUTE_GRID_MODE`：`138` / `349` / `248` / `468`（当前默认）（45° 3×3 九宫格必经格组合）。
+  - `ROUTE_GRID_MODE`：`138`（当前默认）/ `349` / `248` / `468`（45° 3×3 九宫格必经格组合）。
   - 未显式传 `-DROUTE_SCHEME_SELECT=N` 时自动映射：`0` 纯巡线占位、`1..3` = 赛道 A `138/349/248`、`4..6` = 赛道 B `138/349/248`、`7/8` = A/B `468`。从起点看 A 对应 468 左图，B 对应右图，第 8 步合并箭头 2、3 直穿 `G(1,1)`。按方案号判断赛道使用 `ROUTE_SCHEME_IS_B`。外部网页解析器尚未支持三角形新宏，联仿直接使用固件 C 路径表。
 - `src/route_table.c` 字段顺序（9 列，新增末尾 `arc_radius_cm`，0 表示默认 `CORNER_ARC_RADIUS_CM`）：
   ```c
@@ -261,7 +262,7 @@ A/B 赛道启扇且八字惯导接管时，第 29～31 步仍以 150 cm/s 为轴
 
 | 位置 | 常量/字段 | 漏改后果 |
 |---|---|---|
-| `motion_config.h` | `PRESET_ROUTE_ENABLED` / `ROUTE_TRACK_SIDE` / `ROUTE_GRID_MODE` / `ROUTE_SCHEME_SELECT` | 默认 `PRESET_ROUTE_ENABLED=1`、`ROUTE_TRACK_SIDE=0(A)`、`ROUTE_GRID_MODE=468`（方案 7）；设 `PRESET_ROUTE_ENABLED=0` 切回纯巡线 |
+| `motion_config.h` | `PRESET_ROUTE_ENABLED` / `ROUTE_TRACK_SIDE` / `ROUTE_GRID_MODE` / `ROUTE_SCHEME_SELECT` | 默认 `PRESET_ROUTE_ENABLED=1`、`ROUTE_TRACK_SIDE=0(A)`、`ROUTE_GRID_MODE=138`（方案 1）；设 `PRESET_ROUTE_ENABLED=0` 切回纯巡线 |
 | `motion_config.h` | `ROUTE_START_X_CM/Y_CM/HEADING_RAD` | 按 `ROUTE_SCHEME_SELECT` 自动切赛道 A `(51.8128, 158.2066, -π/2)` / 赛道 B `(51.8128, 121.7934, +π/2)`，支持 `-D` 覆盖 |
 | 同上 | `HEXAGON_ARC_RADIUS_CM`、`HEXAGON_ARC_APPROACH_CM` | 环岛圆弧半径/入环接近距与新赛道不符 |
 | 同上 | `CORNER_ARC_RADIUS_CM` / `CORNER_ARC_GRID_RADIUS_CM` | 全局默认圆弧半径（`11.5 cm`）与九宫格单步半径（`9.5 cm`，支持表内 `arc_radius_cm` 单步覆盖） |
@@ -291,7 +292,7 @@ sh test/run_finals_routes_tests.sh    # 2026 决赛 8 方案表合法性、A/B �
 node test/run_triangle_friction.mjs     # 可选，加载外部模拟器底盘，八方案起点与三角形摩擦联仿
 sh test/run_speed_profiles_tests.sh   # 三档速度配置与物理抓地限速回归（SPEED_PROFILE=1/2/3 × ESC=0/1）
 sh test/run_deepseek_issues_tests.sh  # DeepSeek #1-#14 专项回归（pure_route=0 / preset_route=1 × invert=0/1）
-pio run                               # 默认构建 PRESET_ROUTE_ENABLED=1, 赛道A·九宫格468 (SCHEME=7)
+pio run                               # 默认构建 PRESET_ROUTE_ENABLED=1, 赛道A·九宫格138 (SCHEME=1)
 PLATFORMIO_BUILD_FLAGS="-DROUTE_TRACK_SIDE=1 -DROUTE_GRID_MODE=248" pio run  # 赛道B·九宫格248 (SCHEME=6)
 PLATFORMIO_BUILD_FLAGS="-DPRESET_ROUTE_ENABLED=0" pio run                    # 纯高速巡线模式
 PLATFORMIO_BUILD_FLAGS="-DSTEER_INNER_MODE=2" pio run

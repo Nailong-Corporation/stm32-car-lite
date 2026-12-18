@@ -48,7 +48,7 @@ run_matrix "$@"
 # S9 屏蔽在车体系固定，镜像后对回程航向的影响不同。保留主机诊断用于断言。
 for suite do
     if [ "$suite" = eight_exit ]; then
-        lap_flags="-DGRAY_IGNORE_S9=1 -DAUTO_STOP_ENABLED=0 -DLOST_LINE_STOP_ENABLED=0"
+        lap_flags="-DGRAY_IGNORE_S9=1 -DAUTO_STOP_ENABLED=0 -DLOST_LINE_STOP_ENABLED=0 -DROUTE_FORK_ENABLED=0"
         echo "All 8 routes, both fan modes, S9 masked and automatic stops off"
         run_matrix eight_exit
         break
