@@ -326,7 +326,8 @@ static void simulate(Trial trial, Scores *scores)
                     assert(shifted && p->return_lead_cm > (trial.second_run ? 5.5 : 6) && p->return_cut_cm > 5);
                     assert(p->ins_trigger_progress_cm < 7 && p->return_line_visible);
                     if (trial.lower_slip >= 21) {
-                        assert(p->return_sweeping && !p->return_inner_path);
+                        /* 宽线可能在搜线门槛附近已被捕获。此时直接对准。 */
+                        assert(!p->return_inner_path && (p->return_sweeping || capture < 3));
                         assert(outer < trial.lower_slip - 11 && capture < 32);
                     }
                 } else if (trial.check_direct || trial.slow_eight_yaw) {

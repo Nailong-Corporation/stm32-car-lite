@@ -58,14 +58,14 @@
 #define ROUTE_TRACK_A                 0
 #define ROUTE_TRACK_B                 1
 #ifndef ROUTE_TRACK_SIDE
-#define ROUTE_TRACK_SIDE              ROUTE_TRACK_A
+#define ROUTE_TRACK_SIDE              ROUTE_TRACK_B
 #endif
 #if ROUTE_TRACK_SIDE != ROUTE_TRACK_A && ROUTE_TRACK_SIDE != ROUTE_TRACK_B
 #error "ROUTE_TRACK_SIDE must be ROUTE_TRACK_A(0) or ROUTE_TRACK_B(1)"
 #endif
 
 #ifndef ROUTE_GRID_MODE
-#define ROUTE_GRID_MODE               349
+#define ROUTE_GRID_MODE               248
 #endif
 #if ROUTE_GRID_MODE != 138 && ROUTE_GRID_MODE != 349 && ROUTE_GRID_MODE != 248 && ROUTE_GRID_MODE != 468
 #error "ROUTE_GRID_MODE must be 138, 349, 248, or 468"
@@ -237,8 +237,9 @@
 #if ESC_ENABLED != 0 && ESC_ENABLED != 1
 #error "ESC_ENABLED must be 0 or 1"
 #endif
+#define ESC_HARD_LIMIT                0.40f /* 单向 1400 us，编译参数只能进一步降低 */
 #ifndef ESC_MAX_THROTTLE
-#define ESC_MAX_THROTTLE              0.80f /* 全局负压硬上限 80% -> 1800 us，任意工况不得超过 */
+#define ESC_MAX_THROTTLE              ESC_HARD_LIMIT
 #endif
 #ifndef ESC_PRECHARGE_THROTTLE
 #define ESC_PRECHARGE_THROTTLE        0.10f /* 1100 us，起步后继续增压 */
@@ -664,6 +665,7 @@
 #error "SPEED_PROFILE must be SPEED_PROFILE_STABLE(1), SPEED_PROFILE_FAST(2), or SPEED_PROFILE_EXTREME(3)"
 #endif
 
+#define PROFILE_ESC_CRUISE_THROTTLE    ESC_MAX_THROTTLE
 #if SPEED_PROFILE == SPEED_PROFILE_STABLE
 #define PROFILE_LINE_SPEED_ESC_CM_S    120.0f
 #define PROFILE_LINE_SPEED_NO_ESC_CM_S 100.0f
@@ -672,7 +674,6 @@
 #define PROFILE_DOWNFORCE_ASSUMED_N    DOWNFORCE_MIN_N
 #define PROFILE_GRIP_MU                (0.8f * TIRE_MU_KINETIC)
 #define PROFILE_TRACTION_MU            (0.85f * TIRE_MU_STATIC)
-#define PROFILE_ESC_CRUISE_THROTTLE    0.60f
 #elif SPEED_PROFILE == SPEED_PROFILE_FAST
 #define PROFILE_LINE_SPEED_ESC_CM_S    150.0f
 #define PROFILE_LINE_SPEED_NO_ESC_CM_S 125.0f
@@ -681,7 +682,6 @@
 #define PROFILE_DOWNFORCE_ASSUMED_N    2.0f
 #define PROFILE_GRIP_MU                TIRE_MU_KINETIC
 #define PROFILE_TRACTION_MU            (0.5f * (TIRE_MU_KINETIC + TIRE_MU_STATIC))
-#define PROFILE_ESC_CRUISE_THROTTLE    0.70f
 #else /* SPEED_PROFILE_EXTREME */
 #define PROFILE_LINE_SPEED_ESC_CM_S    165.0f
 #define PROFILE_LINE_SPEED_NO_ESC_CM_S 145.0f
@@ -690,7 +690,6 @@
 #define PROFILE_DOWNFORCE_ASSUMED_N    3.5f
 #define PROFILE_GRIP_MU                (0.9f * TIRE_MU_STATIC)
 #define PROFILE_TRACTION_MU            TIRE_MU_STATIC
-#define PROFILE_ESC_CRUISE_THROTTLE    0.80f
 #endif
 
 #if ESC_ENABLED
@@ -1036,9 +1035,10 @@
 #ifndef ROUTE_GATE_LOOKAHEAD_CM
 #define ROUTE_GATE_LOOKAHEAD_CM           (GRAY_FORWARD_OFFSET_CM + GRAY_SENSOR_HALF_SPAN_CM)
 #endif
-/* 首个 45° 枢轴，第二个倒角仍按表内 100 cm/s。 */
-#define START_CHAMFER_SPEED_CM_S (ESC_ENABLED ? 75 : 65)
-/* 起点两个倒角之后，仅提高跨 U 的加速斜率，保留原限速。 */
+/* 15 cm 斜边投影到入弯方向为 10.61 cm。探头见斜边时已过第一个折点。 */
+#define START_CORNER_SPEED_CM_S (ESC_ENABLED ? 95 : 80)
+#define START_CORNER_RADIUS_CM (ESC_ENABLED ? 14.0f : 17.0f)
+#define START_CORNER_LEAD_CM (ESC_ENABLED ? 22.0f : 24.0f)
 #define GAP_CROSS_SPEED_CM_S (ESC_ENABLED ? 240 : 200)
 #define GAP_CROSS_RISE_CM_S2 (1.5f * (ESC_ENABLED ? TARGET_RISE_CM_S2 : 550.0f))
 /* 三角形直道预接管。仅用于比赛路径的两段小半径惯导弧。 */
@@ -1048,12 +1048,17 @@
 #define TRIANGLE_X_FROM_GAP_CM 144.4f
 #define TRIANGLE_SPEED_CM_S (ESC_ENABLED ? 90 : 71)
 /* 仅转弧时提速。弧间直线、捕线和实测入口门禁仍用原表速。 */
-#define TRIANGLE_FAN_OFF_ENTRY_CM_S 68.0f /* 关扇入弧限速，留出横向抓地余量 */
+#define TRIANGLE_TURN_SCALE 1.30f
+#ifndef ESC_FAST_ARC_THROTTLE
+#define ESC_FAST_ARC_THROTTLE ESC_MAX_THROTTLE /* 三角形及连续 KEEP 的后两段，沿用风扇斜坡 */
+#endif
+#define TRIANGLE_FAN_OFF_ENTRY_CM_S 68.0f
 #define TRIANGLE_ARC_SPEED_SCALE 1.4f
 #define TRIANGLE_DIFF_SLEW_CM_S2 (ESC_ENABLED ? 600.0f : 220.0f)
 #define TRIANGLE_YAW_DAMPING (ESC_ENABLED ? 7.0f : 5.0f)
 #define TRIANGLE_SETTLE_RAD (ESC_ENABLED ? 0.9f : 0.65f)
-#define TRIANGLE_ARC_RISE_CM_S2 (ESC_ENABLED ? 260.0f : 350.0f)
+/* 按 120° 弧剩余名义弧长和目标速度差设置轴速斜坡。 */
+#define TRIANGLE_ARC_RISE_CM_S2 (ESC_ENABLED ? 500.0f : 600.0f)
 #define TRIANGLE_ACCEL_START_RATIO (ESC_ENABLED ? 0.55f : 0.75f)
 #define TRIANGLE_LINK_CM (ESC_ENABLED ? 22.5f : 24.0f)
 /* 三角形与八字出口只按半轮距内的横偏修正航向，偏差为零时直行。 */
@@ -1061,7 +1066,6 @@
 #define TRIANGLE_EXIT_OFFSET_CM 27.4f /* 出口与来线平行，偏移方向与首弧转向相反 */
 
 /* 直线与圆弧独立限速。短段的峰值取决于实测轮速、弯前包络和牵引力。 */
-#define CHAMFER_EXIT_APPROACH_CM    (ESC_ENABLED ? 3.5f : 2.5f)
 /* 八字沿来向整体前移，反向冲刺到同一终点的距离同步缩短。 */
 #define EIGHT_ADVANCE_CM            5.0f
 #define EIGHT_ENTRY_APPROACH_CM     ((ESC_ENABLED ? 12.0f : 11.0f) - EIGHT_ADVANCE_CM)
@@ -1081,8 +1085,9 @@
 #define DASH_INS_LAST_CM            126.0f
 #define DASH_INS_WINDOW_CM          2.0f
 #define DASH_FIRST_SPEED_CM_S       (ESC_ENABLED ? 105 : 73)
-#define DASH_CORNER_SPEED_CM_S      (ESC_ENABLED ? 110 : 80)
-#define DASH_EXIT_SPEED_CM_S        (ESC_ENABLED ? 105 : 80)
+#define DASH_LATE_CRUISE_CM_S       234
+#define DASH_CORNER_SPEED_CM_S      (ESC_ENABLED ? 132 : 96)
+#define DASH_EXIT_SPEED_CM_S        (ESC_ENABLED ? 126 : 96)
 #define EIGHT_FORK_MIN_CM          57.0f
 #define EIGHT_SPEED_CM_S            (ESC_ENABLED ? 150 : 106)
 #define EIGHT_ENTRY_SPEED_CM_S      (ESC_ENABLED ? 95 : 75)

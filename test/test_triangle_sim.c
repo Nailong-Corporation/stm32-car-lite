@@ -165,7 +165,8 @@ static void simulate(double model, double width, double y, Scenario scene, doubl
         f.left_target_cm_s = f.right_target_cm_s = f.base = vl;
         f.startup_elapsed_s = STARTUP_RAMP_TIME_S;
     }
-    unsigned pivots = 0, jog_arcs = 0;
+    bool start_arc = false, aligned = false, checked_braking = false;
+    unsigned jog_arcs = 0;
     bool injected = false;
     unsigned arcs = 0, fast_arcs = 0, entry_ms = 0;
     double max_gap_rise = 0;
@@ -236,18 +237,36 @@ static void simulate(double model, double width, double y, Scenario scene, doubl
             assert(fabs(y*MIRROR + 60) < GRAY_SENSOR_HALF_SPAN_CM);
             return;
         }
-        if (from_box && p->index < 2 && p->state == ROUTE_EXECUTING && !p->turn_approaching)
-            pivots |= 1U << p->index;
+        if (from_box && p->index == 0 && p->state == ROUTE_EXECUTING && p->arc_active) {
+            assert(route_uses_corner_arc(p) && !p->passing_junction && p->junctions_seen == 1);
+            assert(f.left_target_cm_s > 0 && f.right_target_cm_s > 0);
+            start_arc = true;
+        }
+        if (from_box && p->index == 1) {
+            assert(start_arc && fabs(MIRROR*h - 1.57079633) < .25);
+            aligned = true;
+        }
         if (from_box && p->index == 3) {
-            /* 必须真正完成两次枢轴并跨过 U 后捕线。排除横线或 U 侧边误交棒。 */
-            assert(pivots == 3 && route_is_narrow_line(o));
+            /* 必须完成单弧、回正并真正跨过 U 后捕线。 */
+            assert(start_arc && aligned && route_is_narrow_line(o));
             assert(fabs(max_gap_rise - (ESC_ENABLED ? 1425 : 825)) < .1);
             assert(MIRROR*y > 82 && MIRROR*y < 94);
             assert(fabs(x - 15/sqrt(2)) < GRAY_SENSOR_HALF_SPAN_CM);
             assert(fabs(MIRROR*h - 1.57079633) < .15);
             return;
         }
+        if (p->index == 3 && p->state == ROUTE_FOLLOW) {
+            float progress = f.odometry.distance_cm - p->origin_cm;
+            if (progress >= 40 && progress < 41) {
+                /* 捕线后没有上一弯的轮轴前移，40 cm 处仍有约 10 cm 制动余量。 */
+                float limit = route[3].turn_speed;
+                float cap = sqrtf(limit*limit + 2*BRAKING_SAFE_DECEL_CM_S2*(50-progress));
+                assert(f.braking_active && fabsf(f.braking_slew.speed - cap) < .01f);
+                checked_braking = true;
+            }
+        }
         if (p->index == 3 && p->state == ROUTE_EXECUTING && !entry_ms) {
+            assert(checked_braking);
             /* 探头距 X 仍有余量。两次穿过 X 均不能依赖灰度触发。 */
             assert(x < -GRAY_FORWARD_OFFSET_CM - GRAY_SENSOR_HALF_SPAN_CM);
             assert(!p->triangle_x_corrected);
@@ -258,9 +277,12 @@ static void simulate(double model, double width, double y, Scenario scene, doubl
         }
         if (p->index >= 3 && p->index <= 4 && p->hexagon.turning) {
             assert(!p->turn_approaching && f.left_target_cm_s > 0 && f.right_target_cm_s > 0);
+#if ESC_ENABLED
+            assert(line_follow_recommended_esc_throttle(&f) == ESC_FAST_ARC_THROTTLE);
+#endif
             arcs |= 1U << (p->index - 3);
             double axle = (f.left_target_cm_s + f.right_target_cm_s) * .5;
-            double target = ESC_ENABLED ? 126 : 99.4;
+            double target = ESC_ENABLED ? 163.8 : 129.22;
             assert(axle <= target + .01);
             if (fabs(axle - target) < .01) fast_arcs |= 1U << (p->index - 3);
         }
@@ -473,7 +495,7 @@ int main(void)
             for (int width = 0; width < 2; ++width)
                 for (int yaw = -1; yaw <= 1; ++yaw)
                     simulate(seed, 2.0 + .5*width, offset, START_BOX, .05*yaw);
-    printf("PASS start chamfer friction scheme %d, 198 runs\n", ROUTE_SCHEME_SELECT);
+    printf("PASS start 90 degree arc friction scheme %d, 198 runs\n", ROUTE_SCHEME_SELECT);
     return 0;
 }
 #else
@@ -517,7 +539,7 @@ void test_triangle_simulation(void)
         for (int width = 0; width < 2; ++width)
             for (int offset = -1; offset <= 1; ++offset)
                 simulate(gains[i], 2.0 + .5*width, offset, START_BOX, 0);
-    printf("PASS start chamfer scheme %d, 18 runs\n", ROUTE_SCHEME_SELECT);
+    printf("PASS start 90 degree arc scheme %d, 18 runs\n", ROUTE_SCHEME_SELECT);
     for (int model = 0; model < 2; ++model)
         for (int width = 0; width < 2; ++width)
             for (int offset = -1; offset <= 1; ++offset)

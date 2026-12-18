@@ -52,7 +52,7 @@ try {
             }
         }
         const [status] = await finished;
-        if (status !== 0 || run !== 132 + 198) throw new Error('Triangle or start chamfer simulation failed for scheme ' + scheme);
+        if (status !== 0 || run !== 132 + 198) throw new Error('Triangle or start corner simulation failed for scheme ' + scheme);
     }
 } finally {
     rmSync(dir, { recursive: true, force: true });

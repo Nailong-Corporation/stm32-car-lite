@@ -12,7 +12,7 @@ static float clamp01(float v)
 
 static float clamp_throttle(float v)
 {
-    float cap = clamp01(ESC_MAX_THROTTLE);
+    float cap = fminf(ESC_HARD_LIMIT, clamp01(ESC_MAX_THROTTLE));
     if (!isfinite(v) || v <= 0.0f) return 0.0f;
     return v >= cap ? cap : v;
 }

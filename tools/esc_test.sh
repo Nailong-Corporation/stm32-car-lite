@@ -5,8 +5,8 @@
 #
 # 用法：
 #   sh tools/esc_test.sh          # 默认 1150 us (15% 油门)
-#   sh tools/esc_test.sh 1200     # 指定脉宽 1200 us (20% 油门，范围 1000..1800)
-#   sh tools/esc_test.sh 10%      # 按百分比指定油门 (0%..80%)
+#   sh tools/esc_test.sh 1200     # 指定脉宽 1200 us (20% 油门，范围 1000..1400)
+#   sh tools/esc_test.sh 10%      # 按百分比指定油门 (0%..40%)
 set -eu
 
 RAW_ARG="${1:-1150}"
@@ -20,8 +20,8 @@ case "$RAW_ARG" in
         while [ "${#PCT}" -gt 1 ] && [ "${PCT#0}" != "$PCT" ]; do
             PCT="${PCT#0}"
         done
-        if [ "$PCT" -gt 80 ]; then
-            echo "错误：为安全起见，测试油门上限为 80%（1800 us）" >&2
+        if [ "${#PCT}" -gt 2 ] || [ "$PCT" -gt 40 ]; then
+            echo "错误：测试油门上限为 40%（1400 us）" >&2
             exit 2
         fi
         TARGET_US=$((1000 + PCT * 10))
@@ -37,8 +37,8 @@ case "$RAW_ARG" in
         ;;
 esac
 
-if [ "$TARGET_US" -lt 1000 ] || [ "$TARGET_US" -gt 1800 ]; then
-    echo "错误：脉宽超出安全测试范围 [1000, 1800] us：$TARGET_US" >&2
+if [ "${#TARGET_US}" -ne 4 ] || [ "$TARGET_US" -lt 1000 ] || [ "$TARGET_US" -gt 1400 ]; then
+    echo "错误：脉宽超出安全测试范围 [1000, 1400] us：$TARGET_US" >&2
     exit 2
 fi
 

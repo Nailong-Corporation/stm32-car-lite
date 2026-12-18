@@ -10,22 +10,12 @@
  * - 保留硬授权链路（正段距门禁 -> 灰度节点确认 -> 实测轮速门禁 -> 动作）、
  *   主模式局部 INS 滚动圆弧、紧凑切点枢轴、动态锚定 INS 圆弧环岛、全排横线保持与通用位姿段跟踪。 */
 
-/* 起点连续两个同向 45° 枢轴，短斜边小于探头前瞻。仅首圈使用发车局部零航向。 */
-static bool start_chamfer_pair(const RoutePlanner *p)
+/* 起点斜边首端授权一次，出口沿另一条直边回正。 */
+static bool start_corner(const RoutePlanner *p)
 {
-    if (p->index > 1U || p->completed_laps || p->count < 2U) return false;
-    const RouteStep *a = p->steps, *b = a + 1;
-    return a->action == CUSTOM_TURN && b->action == CUSTOM_TURN &&
-           !a->corner_arc_enabled && !b->corner_arc_enabled &&
-           fabsf(a->angle_deg) == 45.0f && b->angle_deg == a->angle_deg &&
-           a->segment_length_cm > 0 && b->segment_length_cm > 0 &&
-           b->segment_length_cm <= ROUTE_GATE_LOOKAHEAD_CM;
-}
-
-static bool chamfer_exit_edge(const RoutePlanner *p, const GrayObservation *o)
-{
-    return p->pose_mode && start_chamfer_pair(p) && route_narrow(o) &&
-           (p->steps[1].angle_deg > 0 ? o->position : -o->position) >= 4.5f;
+    return p->index == 0 && p->count > 1 && p->steps[0].action == CUSTOM_TURN &&
+           p->steps[1].action == INS_EXIT &&
+           p->steps[0].corner_arc_enabled && fabsf(p->steps[0].angle_deg) == 90;
 }
 
 static float __attribute__((noinline)) fast_hypot(float x, float y) { return sqrtf(x * x + y * y); }
@@ -118,7 +108,8 @@ static bool corner_arc_check(const RouteStep *s, const RouteStep *next, uint8_t 
         }
         if (ok) {
             float leg = 2.0f * R * arc_half_tangent(turn_rad);
-            if (next && !step_is_ins_hexagon_arc(next) && next->segment_length_cm > 0.0f &&
+            /* INS_EXIT 给出最短回正距离，不代表到下个角点的边长。 */
+            if (next && next->action != INS_EXIT && !step_is_ins_hexagon_arc(next) && next->segment_length_cm > 0.0f &&
                 next->segment_length_cm + ROUTE_WAYPOINT_MARGIN_CM <
                     leg + CORNER_ARC_MIN_LEG_MARGIN_CM) {
                 reason = CORNER_ARC_DISABLED_NEXT_LEG;
@@ -480,7 +471,8 @@ void route_init(RoutePlanner *p, const RouteStep *steps, size_t count,
                     (i > 0U && steps[i-1U].action == STRAIGHT && steps[i-1U].turn_approach_cm > 0.0f &&
                      s->turn_approach_cm > 0.0f)) &&
                    (s->action != INS_EXIT ||
-                    (i > 0U && steps[i - 1U].action == HEXAGON && !s->corner_arc_enabled &&
+                    (i > 0U && (steps[i - 1U].action == HEXAGON || (i == 1 && start_corner(p))) &&
+                     !s->corner_arc_enabled &&
                      s->segment_length_cm > 0 && s->segment_length_cm < POSE_BOUNDED_LOSS_CM)) &&
                    s->cruise_speed > 0 && (float)s->cruise_speed <= max_cruise &&
                    s->turn_speed > 0.0f && s->turn_speed <= s->cruise_speed &&
@@ -761,6 +753,7 @@ static void begin_action(RoutePlanner *p, float d, float h, uint32_t now)
         float hbase = p->entry_heading;
         float corner_lead_cm = fmaxf(arc_r,
                                      GRAY_FORWARD_OFFSET_CM - CORNER_ARC_CONFIRM_LAG_CM);
+        if (start_corner(p)) corner_lead_cm = START_CORNER_LEAD_CM;
 #if GRAY_CHANNEL_COUNT == 16U
         /* 仅对已分至两侧外区的 Y 口补偿迟确认。保留真实确认里程与轮速门禁。 */
         if (p->last_confirmed_kind == JUNCTION_EVIDENCE_SEPARATED &&
@@ -856,7 +849,7 @@ static void anchor_next_segment(RoutePlanner *p, float d, uint32_t now)
 {
     p->next_segment_origin_cm = d;
     p->next_segment_ms = now;
-    if (!p->passing_junction && route_uses_corner_arc(p)) {
+    if (!p->passing_junction && route_uses_corner_arc(p) && !start_corner(p)) {
         float R = route_arc_radius_cm(p);
         float arc_out = (p->pose_valid && p->arc_anchor_valid) ? p->arc_along_cm : (R * arc_half_tangent(fabsf(route_turn_target_rad(p))));
         float extra_out = fminf(R + 4.0f, fmaxf(0.0f, arc_out - WHEEL_TRACK_CM * 0.5f));
@@ -1538,7 +1531,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
 
     if (p->state == ROUTE_FOLLOW || p->state == ROUTE_CANDIDATE) {
 #if GRAY_CHANNEL_COUNT == 16U
-        if ((p->index == 0 && start_chamfer_pair(p)) || step_is_line_arc(s) ||
+        if (start_corner(p) || step_is_line_arc(s) ||
             route_is_grid_entry(p) || (s->action == CUSTOM_TURN && fabsf(s->angle_deg)==150.0f))
             survey_axis(p, &o, d, h);
 #endif
@@ -1548,6 +1541,20 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
                 (distance >= POSE_BOUNDED_LOSS_CM ||
                  (uint32_t)(now - p->segment_ms) >= POSE_BOUNDED_LOSS_MS)) {
                 fail(p, ROUTE_FAILURE_EXIT_LOST);
+                return;
+            }
+            /* 起点到角时前探头可能已经越过 U 口。仅确认车身回正，
+             * 保留离弯标志给下一行独立检测缺口。 */
+            if (p->index == 1U && p->steps[0].corner_arc_enabled) {
+                if (!adjacent || distance < s->segment_length_cm ||
+                    fabsf(h - p->line_exit_heading_rad) > POST_TURN_ALIGNED_HEADING_RAD)
+                    p->exit_count = 0;
+                else if (++p->exit_count >= LINE_CONFIRM_SAMPLES) {
+                    p->clear_cm = d;
+                    anchor_next_segment(p, d, now);
+                    complete_clear(p, d, h, now);
+                    p->post_turn_slow = true;
+                }
                 return;
             }
             bool lane_width = o.white_count >= 2U &&
@@ -1764,6 +1771,9 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         bool recent_center = p->have_approach_center &&
                              recent_approach(p, d, now, JUNCTION_CENTER_MEMORY_CM);
         bool gate_ready = route_target_ready(p, d, true);
+        /* 探头看到的是斜边首端的 45°，执行角仍取表内的 90°。 */
+        bool start_bend = start_corner(p);
+        float bend_angle = start_bend ? 45.0f : (s->action == CUSTOM_TURN ? fabsf(s->angle_deg) : 0.0f);
 #if ROUTE_NO_EARLY_STRAIGHT_GATE
         /* 禁止在非路口即纯直线上提前打开转向门禁：
          * 16 路下单条直线/斜摆仅 1~5 路，真实直角/十字必 >=6 路或跨区/全白；
@@ -1771,9 +1781,8 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         uint8_t straight_max_bits = (GRAY_CHANNEL_COUNT == 16U) ? 5U : 3U;
         bool pure_straight_obs = (o.region_count == 1U && o.white_count <= straight_max_bits &&
                                   o.line_mask != GRAY_MASK_ACTIVE);
-        float custom_abs_deg = (s->action == CUSTOM_TURN) ? fabsf(s->angle_deg) : 0.0f;
         bool custom_non_bend = (s->action == CUSTOM_TURN) &&
-                               (custom_abs_deg >= 90.0f || custom_abs_deg < 15.0f);
+                               (bend_angle >= 90.0f || bend_angle < 15.0f);
         if (gate_ready && s->segment_length_cm > 0.0f && pure_straight_obs &&
             (((s->action == LEFT || s->action == RIGHT) || custom_non_bend) ||
              (s->action == CUSTOM_TURN && fabsf(o.position) <= JUNCTION_CENTER_LIMIT &&
@@ -1824,7 +1833,6 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         }
 #endif
         bool fork_ready = route_action_is_fork(s->action) && gate_ready;
-        float bend_angle = (s->action == CUSTOM_TURN) ? fabsf(s->angle_deg) : 0.0f;
         bool bend_gate = s->action == CUSTOM_TURN && s->segment_length_cm > 0.0f &&
                          bend_angle >= 15.0f && bend_angle < 90.0f &&
                          gate_ready;
@@ -1833,11 +1841,8 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
          *（d - origin >= segment_length - GRAY_FORWARD_OFFSET_CM）后才允许 bend_deflected，
          * 避免直道提前 23 cm 门禁区内轻微偏线误触发转弯。 */
         float bend_pos_thresh = (bend_angle >= 60.0f) ? 2.0f : 3.0f;
-        /* 短斜边末端可能在离口时已扫至同侧边缘。仍需距离门禁和后续多帧确认。 */
-        bool chamfer_edge = p->index == 1U && p->post_turn_slow && chamfer_exit_edge(p, &o);
-        bool bend_deflected_dist_ok = chamfer_edge ||
-            s->corner_arc_enabled || bend_angle >= 60.0f ||
-            (d - p->origin_cm >= s->segment_length_cm - GRAY_FORWARD_OFFSET_CM);
+        bool past_probe = d - p->origin_cm >= s->segment_length_cm - GRAY_FORWARD_OFFSET_CM;
+        bool bend_deflected_dist_ok = past_probe || s->corner_arc_enabled || bend_angle >= 60.0f;
         bool bend_deflected = bend_gate && bend_deflected_dist_ok &&
                               o.kind == GRAY_VALID && o.region_count == 1U &&
                               o.white_count >= 1U &&
@@ -1848,7 +1853,6 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         /* 斜锐折角（60°<=|angle|<90°，如环岛 L5 72°，无论枢轴还是滚动圆弧）无直行续线，
          * 高速越过尖角可能直接进入 GRAY_NONE；只要本段见过有效窄线且到达段距门禁后脱线即立即触发转向，
          * 既防落入 LINE_GAP_HOLD 冲出，又杜绝全程无线时的盲转。 */
-        bool past_probe = d - p->origin_cm >= s->segment_length_cm - GRAY_FORWARD_OFFSET_CM;
         bool gap_line_seen = o.kind == GRAY_NONE && past_probe &&
                              (p->capture_line_seen || p->have_approach_center ||
                               (s->action == STRAIGHT && s->turn_approach_cm >= 20.0f && p->post_turn_slow) ||
@@ -1872,9 +1876,9 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         }
 #endif
         if (straight_gap_entry || keep_line_end ||
-            (((bend_deflected && (!s->corner_arc_enabled || bend_angle >= 60.0f)) ||
+            (((bend_deflected && (start_bend || !s->corner_arc_enabled || bend_angle >= 60.0f)) ||
               bend_line_end) &&
-             (past_probe || chamfer_edge)))
+             past_probe))
             history = true;
         bool sharp_fork_ready = s->action == CUSTOM_TURN && bend_angle > 90.0f &&
                                 bend_angle < 175.0f && gate_ready;
@@ -2043,8 +2047,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             sides = 0;
         }
 #endif
-        /* 两个同向倒角的斜边会在反侧拉宽，不能给下一弯提供同侧证据。 */
-        if (bend_gate && start_chamfer_pair(p) && !(sides & (s->angle_deg > 0 ? 2U : 1U)))
+        if (start_bend && (!past_probe || !gate_ready || !(sides & (s->angle_deg > 0 ? 2U : 1U))))
             kind = JUNCTION_EVIDENCE_NONE;
         bool smooth = !(fork_ready || bend_gate || straight_gap_entry || keep_line_end) &&
                       (kind == JUNCTION_EVIDENCE_EDGE ||
@@ -2150,9 +2153,8 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
                     confirm_h = p->line_exit_heading_rad;
             }
         }
-        /* 发车直道反向偏航会把第一段 45° 的绝对目标压小，探头从第二弯外侧掠过。
-         * 仅纠正小幅反偏，保留实际航向作为接近段参考。 */
-        if (p->index == 0U && p->pose_mode && start_chamfer_pair(p) &&
+        /* 首圈小幅反偏时保留发车轴，优先使用下方的实测直线切向。 */
+        if (start_bend && !p->completed_laps && p->pose_mode &&
             confirm_h * s->angle_deg < 0 && fabsf(confirm_h) <= 0.12f)
             confirm_h = 0.0f;
         float brake_h = confirm_h;
@@ -2160,9 +2162,6 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         bool surveyed = p->survey_state == 2 && fabsf(h - p->survey_h) < 0.2f;
         if (surveyed)
             confirm_h = p->survey_h;
-        if (p->index == 1 && start_chamfer_pair(p) && p->pose_mode &&
-            fabsf(h - p->line_exit_heading_rad) < 0.2f)
-            confirm_h = p->line_exit_heading_rad;
         /* 相接圆弧用上一出口轴消除入角瞬间的偏摆。长直边另用两个
          * 相距至少 30 cm 的实线点校正累计漂移，绝不据此授权路口。 */
         float axis_tol = (p->grid_angle == 0 && p->grid_position == 0) ? GRID_AXIS_TOL_RAD : 0.40f;
@@ -2485,11 +2484,8 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             p->post_turn_samples = 0;
         }
     }
-    /* 首弯已到角、第二弯边线已出现时，提前结束离口。当前帧不计入下一弯。 */
-    bool short_exit = p->index == 0U && !p->passing_junction && p->line_exit_confirmed &&
-                      d - p->clear_cm >= 0.4f && chamfer_exit_edge(p, &o);
     if (p->pose_mode || route_is_ins_straight_push(p)) {
-        if (short_exit || d - p->clear_cm >= ROUTE_CLEAR_POSE_CM) complete_clear(p, d, h, now);
+        if (d - p->clear_cm >= ROUTE_CLEAR_POSE_CM) complete_clear(p, d, h, now);
     } else {
         bool clear = route_clear(p, &o);
         if (!clear || !adjacent) { p->exit_count = 0; p->exit_candidate_pending = false; }

@@ -20,9 +20,8 @@
  *     7: 赛道A · 九宫格468
  *     8: 赛道B · 九宫格468 (上下对称)
  *
- * 几何与调参说明（启用负压 ESC_ENABLED=1，全局上限 0.80；预增压 0.10，直道巡航 0.20，弯道/临近角点 0.30，末段冲刺关闭负压）：
- *   - 起点倒角 50->15->30 cm：紧凑切点枢轴 +45°/+45°（赛道B -45°/-45°），cruise=240/200、首弯关扇 65、启扇 75，第二弯 100 cm/s；
- *     首弯先降速，减少内轮减速与车身偏航响应期间的前冲，保留第二弯速度与灰度授权。
+ * 几何与调参说明（预增压 0.10，直道巡航 0.20，普通弯道 0.30，锐角和后两段 KEEP 最高 0.40，末段冲刺关闭负压）：
+ *   - 起点 15 cm 斜边用一次局部惯导 90° 滚动圆弧跨过。第 1 步只沿出口轴回正。
  *   - U 型阶梯缺口直冲（60×60×60 cm U 型槽顶边 60 cm 无白线区，规则允许不转弯直接冲过）：
  *     第2步采用 ROUTE_STRAIGHT_GAP(22.0f, GAP_CROSS_SPEED_CM_S, GAP_CROSS_SPEED_CM_S, 50.0f)，在 step_L_top 即锁定 20 ms 历史航向与局部 2D 锚点，
  *     以 500 Hz 航向+横偏闭环高速直冲跨过 60 cm 无白线区（丢线不减速），越过 step_R_top 折角后连续 3 帧捕回窄线即归零重锚下一段；
@@ -33,7 +32,7 @@
  *   - 45° 3×3 菱形九宫格（40 cm/格）：单处直穿合并为 80 cm 直段（门禁 58 cm, c=185, t=55），
  *     格内 7~22 行统一采用局部 INS 小半径滚动圆弧（R=CORNER_ARC_GRID_RADIUS_CM，单格 28 cm / c=55 / t=55）；
  *   - 非九宫格直角弯（24~27 行）：24 行 D_R->jog_L_top 保持 R=11.5，关扇 80、启扇 90 cm/s；
- *     25~27 行采用 ROUTE_INS_*_KEEP_R 单步 R=14.0 cm，巡航 195，弯速关扇 73/80/80、启扇 105/110/105 cm/s；
+ *     25~27 行采用 ROUTE_INS_*_KEEP_R 单步 R=14.0 cm，巡航 195/234/234，弯速关扇 73/96/96、启扇 105/132/126 cm/s；
  *   - 右侧八字从 U0 授权到长直线全程局部惯导，A/B 路径镜像。
  *     ±150° 入环枢轴 → ∓120° 首弧 → 直穿 X → ±90° 次弧 → ±60° 末弧。
  *     次弧外扩量修正末弧起点，回正后沿长直线保持至少 EIGHT_ALIGN_CM。
@@ -46,8 +45,8 @@ const RouteStep route[] = {
 
 #else
     /* 0～5 共用起点、跨 U 和锐角惯导，仅按赛道侧镜像转角。 */
-    ROUTE_CUSTOM_TURN(45.0f, 240, START_CHAMFER_SPEED_CM_S, ROUTE_SCHEME_IS_B ? -45 : 45, false, 0.5f),
-    ROUTE_CUSTOM_TURN(20.0f, 200, 100.0f, ROUTE_SCHEME_IS_B ? -45 : 45, false, CHAMFER_EXIT_APPROACH_CM),
+    ROUTE_CUSTOM_TURN_R(45, 240, START_CORNER_SPEED_CM_S, ROUTE_SCHEME_IS_B ? -90 : 90, true, 0, START_CORNER_RADIUS_CM),
+    ROUTE_INS_EXIT(2, START_CORNER_SPEED_CM_S),
     ROUTE_STRAIGHT_GAP(22.0f, GAP_CROSS_SPEED_CM_S, GAP_CROSS_SPEED_CM_S, 50.0f),
     ROUTE_LINE_ARC(73.0f, 240, TRIANGLE_SPEED_CM_S, ROUTE_SCHEME_IS_B ? 240 : -240, TRIANGLE_APPROACH_CM, TRIANGLE_RADIUS_CM),
     ROUTE_HEXAGON_R(TRIANGLE_LINK_CM, TRIANGLE_SPEED_CM_S, TRIANGLE_SPEED_CM_S, ROUTE_SCHEME_IS_B ? 120 : -120, 0, 14.43f),
@@ -237,13 +236,13 @@ const RouteStep route[] = {
 #if ROUTE_SCHEME_IS_B
     ROUTE_ARC_LEFT(24, JOG_ENTRY_SPEED_CM_S, JOG_ENTRY_SPEED_CM_S),
     ROUTE_INS_RIGHT_KEEP_R(DASH_FIRST_SEGMENT_CM, 195, DASH_FIRST_SPEED_CM_S, -1, 14),
-    ROUTE_INS_RIGHT_KEEP_R(76, 195, DASH_CORNER_SPEED_CM_S, 1, 14),
-    ROUTE_INS_LEFT_KEEP_R(130, 195, DASH_EXIT_SPEED_CM_S, 1, 14),
+    ROUTE_INS_RIGHT_KEEP_R(76, DASH_LATE_CRUISE_CM_S, DASH_CORNER_SPEED_CM_S, 1, 14),
+    ROUTE_INS_LEFT_KEEP_R(130, DASH_LATE_CRUISE_CM_S, DASH_EXIT_SPEED_CM_S, 1, 14),
 #else
     ROUTE_ARC_RIGHT(24, JOG_ENTRY_SPEED_CM_S, JOG_ENTRY_SPEED_CM_S),
     ROUTE_INS_LEFT_KEEP_R(DASH_FIRST_SEGMENT_CM, 195, DASH_FIRST_SPEED_CM_S, 1, 14),
-    ROUTE_INS_LEFT_KEEP_R(76, 195, DASH_CORNER_SPEED_CM_S, -1, 14),
-    ROUTE_INS_RIGHT_KEEP_R(130, 195, DASH_EXIT_SPEED_CM_S, -1, 14),
+    ROUTE_INS_LEFT_KEEP_R(76, DASH_LATE_CRUISE_CM_S, DASH_CORNER_SPEED_CM_S, -1, 14),
+    ROUTE_INS_RIGHT_KEEP_R(130, DASH_LATE_CRUISE_CM_S, DASH_EXIT_SPEED_CM_S, -1, 14),
 #endif
     ROUTE_CUSTOM_TURN(70, 240, EIGHT_ENTRY_SPEED_CM_S, ROUTE_SCHEME_IS_B ? -150 : 150, false, EIGHT_ENTRY_APPROACH_CM),
     ROUTE_HEXAGON_R(1, EIGHT_SPEED_CM_S, EIGHT_SPEED_CM_S, ROUTE_SCHEME_IS_B ? 120 : -120, 0, EIGHT_UPPER_RADIUS_CM),

@@ -182,7 +182,7 @@ static float __attribute__((noinline)) triangle_exit_steering(const LineFollow *
         offset = -lateral_cross_err_cm(&f->route, ins_h,
             f->route.triangle_exit_x_cm, f->route.triangle_exit_y_cm);
     /* 前置探头的位置换算到轮轴。捕线窗末段回到出口切向。 */
-    if (f->odometry.distance_cm - f->route.origin_cm < 22.0f && fabsf(offset) > 3.0f)
+    if (f->route.triangle_exit_valid && f->odometry.distance_cm - f->route.origin_cm < 22.0f && fabsf(offset) > 3.0f)
         ins_h += 0.075f * limit_symmetric(offset, INS_EXIT_HALF_TRACK_CM);
     return 140.0f * (ins_h - f->odometry.heading_rad) - 3.0f * f->yaw_rate_rad_s;
 }
@@ -1347,9 +1347,10 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         else f->braking_accel_cm_s2+=dt/(BRAKING_ACCEL_FILTER_TAU_S+dt)*
             (raw_accel-f->braking_accel_cm_s2);
         f->braking_speed_primed=true;
-        /* Generated lengths describe junction geometry. Account for the front
-         * probe and the previous turn's axle advance once, identically in TS. */
-        float exit_advance=route_planning_index(&f->route)>0?WHEEL_TRACK_CM:0;
+        /* 跨 U 后已在捕线点重锚，直线接管前没有上个转弯的轮轴前移。 */
+        bool line_arc = planning_step->action == HEXAGON && planning_step->junction_count &&
+                        planning_step->arc_radius_cm > 0;
+        float exit_advance=route_planning_index(&f->route)>0 && !line_arc ? WHEEL_TRACK_CM : 0;
         float target_distance=fmaxf(0,planning_step->segment_length_cm-
             GRAY_FORWARD_OFFSET_CM-exit_advance);
         BrakingPlan plan = braking_plan(base_speed, fminf(base_speed,planning_entry_speed),
@@ -1574,6 +1575,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             float boost_at = TRIANGLE_ACCEL_START_RATIO * fabsf(target);
             if (x->arc_progress_rad >= boost_at) requested *= TRIANGLE_ARC_SPEED_SCALE;
             else if (!ESC_ENABLED) requested = fminf(requested, TRIANGLE_FAN_OFF_ENTRY_CM_S);
+            requested *= TRIANGLE_TURN_SCALE;
         }
         /* 仅八字的连续三段 INS 弧使用大半径收尾和专用差速斜坡。 */
         bool eight = !triangle && route_is_ins_hexagon_arc(&f->route);
@@ -2244,7 +2246,7 @@ void line_follow_update(LineFollow *f, GrayObservation obs, EncoderCounts counts
 static float clamp_esc_throttle(float throttle)
 {
     float cap = (isfinite(ESC_MAX_THROTTLE) && ESC_MAX_THROTTLE > 0.0f)
-                    ? fminf(1.0f, ESC_MAX_THROTTLE)
+                    ? fminf(ESC_HARD_LIMIT, ESC_MAX_THROTTLE)
                     : 0.0f;
     if (!isfinite(throttle) || throttle <= 0.0f) return 0.0f;
     return throttle >= cap ? cap : throttle;
@@ -2264,6 +2266,15 @@ float line_follow_recommended_esc_throttle(const LineFollow *f)
 #if ESC_STOP_SPRINT_CUTOFF_ENABLED
     if (f->stop_sprint_esc_off && route_is_stop_sprint(&f->route))
         return 0.0f;
+#endif
+#if ESC_ENABLED
+    /* 连续三段 KEEP 中，只有后两段的上一行也是 KEEP。 */
+    size_t i = f->route.index;
+    bool late_dash = i > 0 && i < f->route.count &&
+                     f->route.steps[i].corner_arc_enabled == ROUTE_ARC_FROM_EXIT &&
+                     f->route.steps[i - 1].corner_arc_enabled == ROUTE_ARC_FROM_EXIT;
+    if (route_is_triangle_arc(&f->route) || late_dash)
+        return clamp_esc_throttle(ESC_FAST_ARC_THROTTLE);
 #endif
     if (f->route.state == ROUTE_BRAKING || f->braking_reverse_active)
         return clamp_esc_throttle(ESC_BRAKE_THROTTLE);

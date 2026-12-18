@@ -56,16 +56,16 @@ static void test_esc_ramp_and_interlock(void)
     }
     assert(out == ESC_CRUISE_THROTTLE);
 
-    /* 继续推进至稳态 -> 必须严格钳死在 ESC_MAX_THROTTLE (0.80f)，不得到达 0.90；再验证直道回落到 0.40 */
+    /* 超额请求每帧都受 40% 上限约束，随后回落到直道油门。 */
     for (int i = 0; i < 520; ++i) {
         out = esc_ramp_update(&ramp, true, 0.90f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, ESC_SLEW_PER_S, 0.002f);
+        assert(out <= 0.40f);
     }
     assert(nearf(out, ESC_MAX_THROTTLE, 0.005f));
-    assert(out <= 0.8001f);
     for (int i = 0; i < 350; ++i) {
-        out = esc_ramp_update(&ramp, true, 0.40f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, ESC_SLEW_PER_S, 0.002f);
+        out = esc_ramp_update(&ramp, true, ESC_CRUISE_THROTTLE, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, ESC_SLEW_PER_S, 0.002f);
     }
-    assert(nearf(out, 0.40f, 0.005f));
+    assert(nearf(out, ESC_CRUISE_THROTTLE, 0.005f));
 
     /* 急停/失能立即归零（无慢降延迟） */
     out = esc_ramp_update(&ramp, false, 0.85f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, ESC_SLEW_PER_S, 0.002f);
@@ -86,7 +86,7 @@ static void test_esc_ramp_and_interlock(void)
     assert(esc_throttle_to_pulse_us(NAN, 1500U, 2000U) == 1500U);
     assert(esc_throttle_to_pulse_us(1.5f, 1500U, 2000U) == 2000U);
     assert(esc_throttle_to_pulse_us(0.5f, 1500U, 1500U) == 1500U);
-    assert(nearf(ESC_MAX_THROTTLE, 0.80f, 1e-4f));
+    assert(nearf(ESC_MAX_THROTTLE, 0.40f, 1e-4f));
     assert(nearf(ESC_BRAKE_THROTTLE, 0.30f, 1e-4f));
     assert(nearf(ESC_CORNER_THROTTLE, 0.30f, 1e-4f));
     assert(esc_throttle_to_pulse_us(ESC_PRECHARGE_THROTTLE, 1000U, 2000U) == 1100U);
