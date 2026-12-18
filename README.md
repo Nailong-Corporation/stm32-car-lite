@@ -41,10 +41,11 @@ STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + **16 路多路复用数字
 
 ### D. 无刷负压风扇 BLHeli_S ESC 解锁与联锁验证（务必注意扇叶安全！）
 - [ ] **信号线与 BEC 隔离**：确认 8 位 BLHeli_S 电调仅接**信号线（→ `PA15` / A15 载板 `J18` `PWM G`）**与**地线（`GND` → STM32 `GND` 共地）**；若电调自带 BEC +5 V 红线，**必须退针绝缘不接**。电机转向固定（单向运转）；如抽气方向反，直接对调无刷电机任意两相线或用 BLHeliSuite 改向。
-- [ ] **上电零油门解锁**：`include/motion_config.h` 默认 `ESC_ENABLED = 0`（保持零油门，跳过预增压，可用 `-DESC_ENABLED=1` 启用风扇）、`ESC_PWM_HZ = 400U`、`ESC_BIDIRECTIONAL = 0`（BLHeli_S 单向固定方向模式）。上电瞬间 `PA15` 先在 `esc_safe_gpio_init()` 释放 JTDI（保留 SWD `PA13/PA14`）并拉低，随后立即输出 **`1000 µs`（最低油门/停转解锁）**，确认电调发出正常解锁提示音且**风扇不转**（严禁未按 START 误转；若电调刷写了双向模式，可用 `-DESC_BIDIRECTIONAL=1` 切回 `1500 µs` 解锁）。
+- [ ] **上电零油门解锁**。默认 `ESC_ENABLED=1`、`ESC_PWM_HZ=400U`、`ESC_BIDIRECTIONAL=0`（BLHeli_S 单向固定方向模式）。上电瞬间 `PA15` 先在 `esc_safe_gpio_init()` 释放 JTDI（保留 SWD `PA13/PA14`）并拉低，随后立即输出 **`1000 µs`（最低油门/停转解锁）**，确认电调发出正常解锁提示音且**风扇不转**。设为 `-DESC_ENABLED=0` 时保持零油门并跳过预增压。若电调刷写了双向模式，可用 `-DESC_BIDIRECTIONAL=1` 切回 `1500 µs` 解锁。
 - [ ] **单机负压在线测试**：确认扇叶安全后运行 `sh tools/esc_test.sh`（默认 `1150 µs` / `15%` 油门，支持 `1000..1800` 或 `0%..80%`；自动兼容 `400 Hz [ARR=2499]` 与 `50 Hz [ARR=19999]`、`TIM2_CH1 (PA15)`、`MOTOR_STBY` 停机校验与单向 `1000 µs` 解锁，按 `Ctrl+C` 立即归零 `1000 µs` 并恢复 MCU 运行）。
-- [ ] **低油门也接近满转**：在电调信号输入端对共地测高电平脉宽。默认周期 `2500 µs`，停转与比赛路径预增压、巡航、转弯分别应为 `1000 / 1200 / 1200 / 1300 µs`。油门百分比按脉宽范围计算，例如 20% 油门对应 `1200 µs`，在 400 Hz 下占空比为 48%。脉宽能随命令改变但转速几乎相同，优先读取实际电调的 BLHeli_S 方向及 PPM Min/Max Throttle 设置，再用转速计核对。纯巡线的巡航油门由 `SPEED_PROFILE` 选择（60% / 70% / 80%），比赛路径的 `ESC_CRUISE_THROTTLE` 只用于比赛路径。若用 `tools/esc_test.sh` 直接指定脉宽，该脚本绕过巡线油门计算。
-- [ ] **5 秒延时启动、3 秒负压预启动与急停联锁**：按物理 START 键先进入 `START_DELAY_MS (5000 ms)` 倒计时（倒计时期间电机与风扇均停转，再次按键或触发拿起保护立即取消；可通过 `g_diagnostics.start_delay_active` / `start_delay_remaining_ms` 观察），无线/指令发车（`g_control_request`）跳过 5 s 延时；随后若启用风扇（`ESC_ENABLED = 1`）则在 **3 s** 预启动期间用约 2 s 从零升到 `ESC_PRECHARGE_THROTTLE = 0.20`，再保持约 1 s（油门 `[0.0, 1.0]` 映射至 `1000~2000 µs` 固定方向正转）建立负压，满 3 秒后再放行车轮出发；按 STOP 或触发拿起保护 `LINE_STOP_TILT` 时风扇**毫秒级归回 `1000 µs` 停转**。首次联调请先不装扇叶或做好防护，核对固定转向为向下抽气。
+- [ ] **低油门也接近满转**。在电调信号输入端对共地测高电平脉宽。默认周期 `2500 µs`，停转、比赛路径预增压结束、巡航、转弯分别约为 `1000 / 1100 / 1200 / 1300 µs`。油门百分比按脉宽范围计算，例如 20% 油门对应 `1200 µs`，在 400 Hz 下占空比为 48%。脉宽能随命令改变但转速几乎相同，优先读取实际电调的 BLHeli_S 方向及 PPM Min/Max Throttle 设置，再用转速计核对。纯巡线的巡航油门由 `SPEED_PROFILE` 选择（60% / 70% / 80%）。若用 `tools/esc_test.sh` 直接指定脉宽，该脚本绕过巡线油门计算。
+- [ ] **发车计时与急停**。默认启扇时，收到无线 START（`g_control_request`）后预增压 **1 秒**，通过发车检查即可起步。实体 START 键先倒计时 5 秒，合计约 6 秒。倒计时期间车轮与风扇均停转。再次按键或发 STOP 可取消发车，风扇立即回到 `1000 µs`。当前固件 `AUTO_STOP_ENABLED=0`，拿起车辆不会触发俯仰停车。首次联调请先不装扇叶或做好防护。
+- [ ] **起步后继续增压**。通过 `g_diagnostics.esc_precharging` 和 `esc_throttle` 核对预增压结束时油门约为 10%。比赛路径直行捕线时，起步后约 0.17 秒升至 20%。油门指令与实际负压的关系需实测。
 - [ ] **振动隔离核对**：风扇开到目标油门静止压地，观察 `g_diagnostics.imu_gyro_raw` 抖动与 `pitch_deg`（应 `< 5°`），若加速度计或角速度环受高频振动污染，给 MPU6050 加薄硅胶减振垫或把 `MPU6050_DLPF_CFG` 从 `2 (98 Hz)` 降到 `3 (42 Hz)` 或 `4 (20 Hz)`。
 
 ### E. 灰度巡线、500 Hz 串级 LADRC/PD、满速前馈与高速圆弧逐级标定
@@ -71,12 +72,12 @@ STM32F103C8T6 + TB6612FNG + 1103 无刷负压风扇 + **16 路多路复用数字
   - **`SPEED_PROFILE=1`（稳定版 `STABLE`，默认）**：按最差负压 `1.0 N` 与 `0.8×μ_k` 保守限速，无负压 `100/80 cm/s`、开负压 `120/100 cm/s`、`ESC=0.60`（`1600 µs`），稳定通过各类弯道与参数波动；
   - **`SPEED_PROFILE=2`（快速版 `FAST`）**：提速并按 `2.0 N / μ_k` 设定抓地，无负压 `125/100 cm/s`、开负压 `150/120 cm/s`、`ESC=0.70`（`1700 µs`）；
   - **`SPEED_PROFILE=3`（极速版 `EXTREME`）**：按 `3.5 N / 0.9×μ_s` 满负压（`ESC=0.80`，`1800 µs`）优化速度，无负压 `145/115 cm/s`、开负压 `165/140 cm/s`。
-  - 比赛路径当前启用风扇（`ESC_ENABLED=1`）。预增压和直道 20%（1200 µs），入口制动、临近角点、重刹预增压和转弯 30%（1300 µs）。行驶中每秒最多改变 60 个百分点。末段 `ROUTE_STOP_SPRINT` 回正且行驶至少 10 cm 后关闭负压。全局硬上限仍为 80%，停车与异常立即归零。
+  - 比赛路径当前启用风扇（`ESC_ENABLED=1`）。预增压 1 秒升至 10%（1100 µs），行驶中每秒最多改变 60 个百分点，直道目标 20%（1200 µs），入口制动、临近角点、重刹和转弯目标 30%（1300 µs）。末段 `ROUTE_STOP_SPRINT` 回正且行驶至少 10 cm 后关闭负压。全局硬上限仍为 80%，停车立即归零。
 - **灰度总线运行时健康门控**：[`src/main.c`](src/main.c) 与 [`src/line_follow.c`](src/line_follow.c) 协同处理 `gray_driver_read()` 失败，不再静默喂给控制器缓存旧掩码：异常帧立即置 `GRAY_NONE`、禁止带总线故障 `START`，连续 `3` 帧且超过 `200 ms`（或超失线距离）直接触发保护停机（诊断 `gray_bus_healthy / gray_fault_streak / gray_fault_count`）。
 - **陀螺仪满量程 `±2000 °/s` 软硬件对齐**：MPU6050 硬件配为 `±2000 °/s`（`0x18U`）+ DLPF `98 Hz (0x02U)`，软件合法角速度天花板 `MPU6050_MAX_YAW_RATE_RAD_S = 34.0 rad/s (~1948 °/s)`，消除急弯高角速度伪故障降级；[`platformio.ini`](platformio.ini) 禁用 `-flto` 避免 `SysTick_Handler` 被覆盖。
 - **16 路 5-GPIO 多路复用与尺寸同步（2026-12-02）**：[`include/gray_bus_config.h`](include/gray_bus_config.h)、[`include/board_config.h`](include/board_config.h) 与 [`src/gray_driver.c`](src/gray_driver.c) 将默认 `GRAY_BUS_MODE` 切回 `GRAY_BUS_GPIO (0)` 并升级为 16 路方式二 5-GPIO 采集（`PA10=As [5V 耐压 FT]`, `PA1..PA4=S0..S3`，切道建立 `4 µs`，全帧约 `64 µs`），全链路掩码扩宽至 `uint16_t`；同步更新 [`include/motion_config.h`](include/motion_config.h) 几何尺寸：16 路传感器宽 **`12.0 cm`**（间距 `0.8 cm`、半跨 `6.0 cm`）、前伸距 `GRAY_FORWARD_OFFSET_CM = 17.0 cm`、轮距 `WHEEL_TRACK_CM = 12.0 cm`，并优化 16 路 135° 锐角线索门槛（`GRAY_CORNER_CUE_ASYM_CH = 2.5f`、`PURE_CORNER_CLEAR_CM = 5.0f`）。
 - **2026 决赛正式赛道预设路径与通用过弯增强（2026-12-05）**：默认 `PRESET_ROUTE_ENABLED=1`（`ROUTE_TRACK_SIDE=0` 赛道 A · `ROUTE_GRID_MODE=138` 方案 1，Flash `62512 B / 95.4%`，RAM `7760 B / 37.9%`；`-DPRESET_ROUTE_ENABLED=0` 纯高速巡线为 Flash `35872 B / 54.7%`、RAM `7560 B / 36.9%`）；已彻底清除旧电子元器件特例，支持 `ROUTE_REPEAT_COUNT = 1U` 默认单圈于 `STOP` 停机、`15°–90°` `CUSTOM_TURN` 无岔路 `bend_gate` 过弯（覆盖五边形 `72°` 折角）、未折叠紧凑切点枢轴航向差（支持 `±180°` 发卡折返）、取消 `<= 70 cm` 短段 `60 cm/s` 强制截断、按转角检验滚动圆弧出弯腿长、切点枢轴平滑平方根收敛及 `HEXAGON` 统一使用 `ODOMETRY_HEADING_SCALE`。
-- **无刷负压风扇与灰度多模总线**：[`src/esc.c`](src/esc.c)（`PA15 / TIM2_CH1`，`TIM2_PARTIAL_1` + `SWJ_NOJTAG` 保留 SWD `PA13/PA14`，适配 **8 位 BLHeli_S 固定单向电调**，信号线接 `PA15` / A15 载板 `J18` 含 `R5` `10 kΩ` 下拉、`GND` 共地，若带 BEC 红线不接，默认 `400 Hz` PWM、`ESC_BIDIRECTIONAL=0` 单向 `1000 µs` 解锁、`1000~2000 µs` 油门映射，`ESC_ENABLED` 当前为 `1`）启用后 START `3.0 s` 预启动建立负压后再发车、直道/过弯大偏角/制动动态调压；[`include/gray_bus_config.h`](include/gray_bus_config.h) 按 `GRAY_BUS_MODE` 四选一仅编译所选接口。
+- **无刷负压风扇与灰度多模总线**。[`src/esc.c`](src/esc.c) 使用 `PA15 / TIM2_CH1`，`TIM2_PARTIAL_1` + `SWJ_NOJTAG` 保留 SWD `PA13/PA14`，适配 **8 位 BLHeli_S 固定单向电调**。信号线接 `PA15` / A15 载板 `J18` 含 `R5` `10 kΩ` 下拉、`GND` 共地，若带 BEC 红线不接。默认 `400 Hz` PWM、`ESC_BIDIRECTIONAL=0` 单向 `1000 µs` 解锁、`1000~2000 µs` 油门映射。启扇时预增压 1 秒后起步，行驶中动态调压。[`include/gray_bus_config.h`](include/gray_bus_config.h) 按 `GRAY_BUS_MODE` 四选一仅编译所选接口。
 - **探头与机械初值**：探头前伸 `GRAY_FORWARD_OFFSET_CM = 17.0 cm`、16 路跨度 `12.0 cm`（半跨 `6.0 cm`）、轮距 `WHEEL_TRACK_CM = 12.0 cm`、局部 INS 滚动圆弧半径 `CORNER_ARC_RADIUS_CM = 11.5 cm`、25 mm 轮 + 1000 线 × 1:10 编码器（`PULSE_DIR` 默认 `10000` 计数/圈）、[`src/mpu6050.c`](src/mpu6050.c) / [`src/tilt_guard.c`](src/tilt_guard.c) 支持任意 3D 竖装轴映射与 3D 重力防拿起保护。
 
 历史版本记录与原始证据见 [`CHANGELOG.md`](CHANGELOG.md) 与 [`docs/evidence/`](docs/evidence/README.md)。当前生效的工程规则见 [`AGENTS.md`](AGENTS.md)。
@@ -213,6 +214,10 @@ git diff --check                                                             # �
 之后统一以 **1 表示目标线**；`white_count` 字段名保留，含义是“目标线路数”。
 
 当前 `platformio.ini` 以 `GRAY_IGNORE_S9=1` 忽略 16 路阵列的逻辑 S9。只有 S8、S10 同时看到目标线时，分类器才把两侧视为连续。S9 的读数仍保存在原始诊断中，参与控制的亮位、路数和质心都排除 S9。其余 15 路全亮仍按全排横线处理。修复硬件后，将该编译参数设为 `0` 并重编译。
+
+**屏蔽 S9 时的失线速度**。白线只落在 S9 上和真正离线都会使目标掩码为零。灰度总线健康时，16 路编码器普通巡线按原航向保持策略行驶，沿用上一帧较高的轮速目标作为上限，取消额外的失线限速。直道匀速时保持原速，加速中失线时暂停提速，回线确认期间也保持这一上限。连续 3 帧可靠窄线后恢复正常调速。航向纠偏仍可降低内轮目标，弯前制动仍可降低两轮目标。
+
+当前普通失线停车已关闭，**真正脱线也可能持续高速行驶**。发车捕线、纯巡线急弯搜索、灰度总线异常、路径窗口和末圈冲刺全丢线停车沿用各自规则。单独失线不会直接触发 24 cm/s 的故障接管。若一直缓行，查看 `g_diagnostics.bypassed_stop_reason` 和 `route_failure`，人工 STOP 会清除前者。
 
 | 通道（16 路，归一化位置） | bit 0 (最左) | … | bit 7/8 (中心) | … | bit 15 (最右) |
 |---|---|---|---|---|---|
@@ -523,6 +528,7 @@ flowchart LR
     DASH -->|守线侧实线消失时保留最后可靠纠偏方向| HOLD
     DASH -->|宽带或外侧突跳| HOLD
     GRAY --> HOLD[全白/全黑/斑马线: 冻结PD + 锁前20ms历史陀螺航向 / 纯巡线锐角搜索]
+    HOLD -->|屏蔽S9且总线健康时普通失线沿用上一帧外轮上限| MIX
     GRAY --> EVID[可选路径: 中心历史/分支/倒角同侧边线]
     IMU[MPU6050 ±2000dps: 15B Burst] --> RATE[零滞后陀螺角速度 gyro_z_rate]
     IMU --> HEAD[航向源: IMU优先 / 降级编码器]
@@ -550,7 +556,8 @@ flowchart LR
     ODO --> SPEED[双轮速度环 + 弯前撤前馈]
     MIX --> SPEED
     SPEED --> MOTOR[TB6612 10kHz PWM]
-    ROUTE --> FAN[可选无刷负压风扇 ESC PA15]
+    START[无线指令或按键倒计时结束] -->|启扇时预增压1秒至10%| FAN[可选无刷负压风扇 ESC PA15]
+    ROUTE -->|行驶中继续调压| FAN
     OUTER --> FAN
     ODO --> GUARD[堵转 / 反向 / 跳变 / DWT时序]
     IMU --> GUARD2[3D重力防拿起]
@@ -569,11 +576,16 @@ stateDiagram-v2
         运行期每秒复查一次
     end note
     IMU_INIT --> IDLE: 成功用 IMU / 失败降级编码器
-    IDLE --> GAP_HOLD: 人工 START(校验灰度总线) + 5s延时 + 可选ESC预增压 (方框内未压线: 保持初始姿态直行捕线, 不计距、忽略方框边缘全白)
-    IDLE --> TRACKING: 人工 START(校验灰度总线) + 5s延时 + 可选ESC预增压 + 已压连续有效线
+    note right of IDLE
+        仅实体按键先倒计时5秒
+        启扇时预增压1秒，起步后继续增压
+    end note
+    IDLE --> GAP_HOLD: START通过检查，方框内未压线，保持初始姿态直行捕线，不计距、忽略方框边缘全白
+    IDLE --> TRACKING: START通过检查，已压连续有效线
     TRACKING --> TRACKING: KEEP并线时锁航向保速最多60ms或8cm，连续3帧实线恢复纠偏
     TRACKING --> GAP_HOLD: KEEP孤立虚线或并线超窗，出弯按最后可靠实线偏向保持，已授权三弯由路径窗口接管
-    TRACKING --> GAP_HOLD: 全白0x00 / 全黑0xFF / 多区域斑马线 (锁20ms前历史航向或锐角搜线)
+    TRACKING --> GAP_HOLD: 屏蔽S9且总线健康时普通失线锁航向保速，弯前仍减速
+    TRACKING --> GAP_HOLD: 其他失线、横线或多区域干扰，锁历史航向或锐角搜线
     GAP_HOLD --> TRACKING: 连续3帧可靠窄线恢复(方框发车捕线后起算距离)
     GAP_HOLD --> TRACKING: 16路位姿巡线连续3帧确认同一单路缺口，仅用于纠偏
     GAP_HOLD --> TRACKING: 第二弯连续确认守线侧有效宽带

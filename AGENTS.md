@@ -28,6 +28,7 @@
    - **灰度总线运行时处理**（`src/main.c` / `src/line_follow.c`）：`gray_driver_read()` 失败不再回放缓存旧掩码；`line_follow_set_gray_health(false)` 在当周期立即屏蔽为 `GRAY_NONE`，禁止带总线故障 `START`，连续 `GRAY_BUS_FAULT_CONFIRM_FRAMES = 3` 帧且持续超过 `GRAY_BUS_FAULT_TIMEOUT_MS = 200 ms` 或超失线距离，在启用自动停车时故障停机（`gray_fault_streak` / `gray_fault_count` 可诊断）。
 3. 通道 0 → `GRAY_CHANNEL_COUNT - 1`（默认 16 路）是从车体前进方向看的左 → 右（可用 `GRAY_CHANNEL_REVERSE=1` 软件镜像）；16 路归一化权重在 `[-7.0, +7.0]`（`(2*i - 15) * (7.0f / 15.0f)`），8 路权重为 `[-7,-5,-3,-1,+1,+3,+5,+7]`。
    - 当前 PlatformIO 固件以 `GRAY_IGNORE_S9=1` 屏蔽 16 路逻辑 S9。S8、S10 同时亮时才跨 S9 判断连续，S9 不参与亮位、计数和质心。可用通道全亮（`GRAY_MASK_ACTIVE = 0xFDFF`）按全排横线处理。原始读数保留供诊断，真实失线与总线故障保护继续生效。硬件修复后将编译参数设为 0。
+   - 屏蔽 S9 且总线健康时，16 路编码器普通巡线在 `GRAY_NONE` 和窄线恢复确认帧以上一帧外轮目标封顶，取消额外失线限速。弯前包络和航向纠偏仍生效。只压 S9 与真实失线无法区分，关闭丢线停车时可能持续高速行驶。发车、急弯搜索、冲刺停车和故障接管维持各自规则。
 4. `error = position - 0`，正值表示目标线在右侧：`left = base + corr`、`right = base - corr`，
    正修正 → 向右转。编码器模式混合 cm/s，PWM 模式混合 PWM。
    - **串级转向架构**（`include/steer_control.h` / `src/steer_control.c`）：
@@ -191,7 +192,7 @@
   连续 2 周期超 `2000 µs` 或单次 `>= 4000 µs` 才报告时序异常，开启自动停车时锁存 `LINE_STOP_FAULT`，仅在受控行驶时 arm；tolerates 单帧 2 ms I²C 重试超时）。
   触发值写 `task_timing_fault_us`，IDLE/STOPPED 只留峰值 `task_overrun_peak_us`。
 - `platformio.ini` **禁止开启 `-flto`**：GCC 7.2.1 下 `-flto` 会导致 `src/stm32f1xx_it.c` 中的 `SysTick_Handler` / `HardFault_Handler` 被汇编启动文件的 `.weak Default_Handler` 覆盖而死锁；交叉构建后可用 `arm-none-eabi-nm` 复核 `SysTick_Handler` 地址独立于 `Default_Handler`。
-- 无刷负压风扇（`src/esc.c`）：`PA15 / TIM2_CH1`（`TIM2_PARTIAL_1` + `SWJ_NOJTAG` 保留 SWD `PA13/PA14`，`PB11` 释放不再占用），上电先拉低 `PA15` 再输出 `1000 µs` 解锁，IMU 校准期间停转，当前 `ESC_ENABLED=1`。设为 `0` 时保持零油门并跳过预增压。启用时 START 后预增压 3 s，约 2 s 升到 20%，行驶中变化率 0.60/s，直道/刹车/圆弧及纯巡线高偏角/高角速度（`>= 2.5 rad/s`）动态协同，任何停止或异常立即归零停转。
+- 无刷负压风扇（`src/esc.c`）使用 `PA15 / TIM2_CH1`（`TIM2_PARTIAL_1` + `SWJ_NOJTAG` 保留 SWD `PA13/PA14`，`PB11` 释放不再占用），上电先拉低 `PA15` 再输出 `1000 µs` 解锁，IMU 校准期间停转，当前 `ESC_ENABLED=1`。设为 `0` 时保持零油门并跳过预增压。无线 START 直接进入预增压，实体按键先倒计时 5 s。启扇时预增压 1 s 至 10%，起步后按 0.60/s 继续调到行驶目标。直道/刹车/圆弧及纯巡线高偏角/高角速度（`>= 2.5 rad/s`）动态协同，停车立即归零。
   **不要放宽计时保护**：若超预算，先看 `imu_retry_count/imu_fault_count` 与 `task_overrun_peak_us`。
 - 当前 PlatformIO 固件设置 `BLACKBOX_LOG_ENABLED=0`，关闭黑匣子记录以满足启扇配置的 64 KiB Flash 限制。头文件默认仍为 `1`，主机聚合回归使用头文件默认值。
 - IWDG 只作卡死复位退路；不要在运行中冻结看门狗后宣称“暂停会安全停车”。

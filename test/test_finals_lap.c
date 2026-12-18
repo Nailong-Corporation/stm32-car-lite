@@ -172,10 +172,10 @@ static void simulate(Trial trial, Scores *scores)
     int model = trial.model, seed = trial.seed;
     double finish_y = FY + trial.return_offset;
     layout(trial.gap_shift, trial.phase, finish_y);
-    const double cruise = ESC_ENABLED ? ESC_CRUISE_THROTTLE : 0;
-    EscRamp fan = {.active = true, .precharge_done = true, .throttle = cruise};
+    const float launch = ESC_ENABLED ? ESC_PRECHARGE_THROTTLE : 0.0f;
+    EscRamp fan = {.active = true, .precharge_done = true, .throttle = launch};
     Body b = {.x = 51.8128 + trial.offset, .y = 158.2066 + 23, .h = -PI / 2 + trial.yaw};
-    prepare(&b, cruise, seed);
+    prepare(&b, launch, seed);
     double vl = 0, vr = 0, dl = 0, dr = 0;
     OdometryCalibration cal = {LEFT_WHEEL_DIAMETER_CM,
                                RIGHT_WHEEL_DIAMETER_CM,

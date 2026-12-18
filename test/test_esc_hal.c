@@ -145,7 +145,7 @@ int main(void)
     esc_set_throttle(0.15f);
     assert(fake_tim2.compare[0] == 1150U);
     esc_set_throttle(ESC_PRECHARGE_THROTTLE);
-    assert(fake_tim2.compare[0] == 1200U);
+    assert(fake_tim2.compare[0] == 1100U);
     esc_set_throttle(ESC_CRUISE_THROTTLE);
     assert(fake_tim2.compare[0] == 1200U);
     esc_set_throttle(ESC_CORNER_THROTTLE);

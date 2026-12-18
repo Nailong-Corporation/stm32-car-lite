@@ -1,9 +1,9 @@
 /* GCC 7.2 在 F103 上为巡线大状态机单独关闭全局公共子表达式消除、尾合并和高成本优化。
- * optimize 会重置优化选项，因此同时保留 platformio.ini 中的体积选项。 */
+ * 为压缩 B468 启扇固件，本文件单独启用 tree-sra 和 caller-saves。 */
 #if defined(__arm__) && defined(__GNUC__) && !defined(__clang__)
 #pragma GCC optimize ("Os","no-gcse","no-tree-tail-merge","no-expensive-optimizations", \
-                      "no-tree-sra","no-ipa-sra","no-reorder-blocks","no-tree-dominator-opts", \
-                      "no-tree-vrp","no-move-loop-invariants","no-caller-saves","no-guess-branch-probability","no-tree-fre")
+                      "tree-sra","no-ipa-sra","no-reorder-blocks","no-tree-dominator-opts", \
+                      "no-tree-vrp","no-move-loop-invariants","caller-saves","no-guess-branch-probability","no-tree-fre")
 #endif
 #include "braking_planner.h"
 #include "fast_math.h"
@@ -440,10 +440,15 @@ static void update_wheel_mix(LineFollow *f)
     f->correction = 0.5f * (f->left_target_cm_s - f->right_target_cm_s);
 }
 
+static float __attribute__((noinline)) outer_target(const LineFollow *f)
+{
+    return fmaxf(f->left_target_cm_s, f->right_target_cm_s);
+}
+
 /* 正常巡线与非圆弧转弯保持外轮基准，内轮减速，满速仍有PID修正余量。 */
 static float next_outer(const LineFollow *f, float outer, float dt)
 {
-    float previous=fmaxf(f->left_target_cm_s,f->right_target_cm_s);
+    float previous=outer_target(f);
     float fraction=startup_fraction(f, dt);
     return fminf(WHEEL_TARGET_MAX_CM_S,fminf(outer*fraction,previous+target_rise(f)*dt));
 }
@@ -487,10 +492,9 @@ static void outer_targets(LineFollow *f, float outer, float correction, float dt
     advance_startup_ramp(f, dt);
 }
 
-#if PRESET_ROUTE_ENABLED
 static void cap_wheel_targets(LineFollow *f, float cap)
 {
-    float peak = fmaxf(f->left_target_cm_s, f->right_target_cm_s);
+    float peak = outer_target(f);
     if (peak > cap) {
         float scale = cap / peak;
         f->left_target_cm_s *= scale;
@@ -499,6 +503,7 @@ static void cap_wheel_targets(LineFollow *f, float cap)
     }
 }
 
+#if PRESET_ROUTE_ENABLED
 /* 圆弧与枢轴共用轮差混合，超出轮速上限时按相同比例缩放。 */
 static void axle_targets(LineFollow *f, float axle, float diff, float dt)
 {
@@ -1324,7 +1329,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         f->route.final_segment_active && (f->route.state==ROUTE_FOLLOW ||
         f->route.state==ROUTE_CANDIDATE || f->route.state==ROUTE_CLEARING)) {
         if(!f->braking_active || f->braking_origin_cm!=planning_origin) {
-            f->braking_slew=(BrakingSlew){fmaxf(f->left_target_cm_s,f->right_target_cm_s),0};
+            f->braking_slew=(BrakingSlew){outer_target(f),0};
             f->braking_origin_cm=planning_origin;
             f->braking_active=true;
             f->braking_speed_primed=false;
@@ -1349,7 +1354,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             GRAY_FORWARD_OFFSET_CM-exit_advance);
         BrakingPlan plan = braking_plan(base_speed, fminf(base_speed,planning_entry_speed),
             target_distance, f->odometry.distance_cm-planning_origin,
-            fmaxf(fabsf(f->odometry.left_speed_cm_s),fabsf(f->odometry.right_speed_cm_s)),
+            speed,
             BRAKING_SAFE_DECEL_CM_S2, BRAKING_DISTANCE_MARGIN_CM, BRAKING_CALIBRATION_CONFIRMED);
         if (!plan.valid) { line_follow_stop(f,LINE_STOP_ROUTE); return; }
         navigation_wheel_cap=fminf(navigation_wheel_cap,plan.allowed_speed);
@@ -1983,20 +1988,26 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
 #else
         f->state = LINE_GAP_HOLD;
 #endif
+        /* S9 单独压线与真正无线不可区分。普通巡线保持原外轮目标，
+         * 窄线恢复的确认帧也不额外限速。总线异常、急弯搜索仍走原策略。 */
+        bool hold_speed = GRAY_MASK_DISABLED && f->gray_bus_healthy &&
+                          (obs.kind == GRAY_NONE || narrow) && !f->pure_corner_searching;
+        bool planned_speed = false;
 #if PRESET_ROUTE_ENABLED
-        bool arc_clearing_hold = f->route.arc_just_exited && f->route.state == ROUTE_CLEARING;
-        bool straight_gap_hold = (f->route.state == ROUTE_CANDIDATE &&
-                                  f->route.steps[f->route.index].action == STRAIGHT);
-        bool stop_sprint_hold = route_is_stop_sprint(&f->route);
-        float base = (stop_sprint_hold || f->state == LINE_TRACKING)
-            ? base_speed
-            : (obs.kind == GRAY_NONE
-                   ? ((arc_clearing_hold || straight_gap_hold) ? base_speed : fminf(base_speed, HOLD_SPEED_CM_S))
-                   : fminf(base_speed, AMBIGUOUS_SPEED_CM_S));
-#else
-        float base = obs.kind == GRAY_NONE ? fminf(base_speed, HOLD_SPEED_CM_S) :
-            fminf(base_speed, AMBIGUOUS_SPEED_CM_S);
+        planned_speed = route_is_stop_sprint(&f->route) || f->state == LINE_TRACKING ||
+            (obs.kind == GRAY_NONE &&
+             ((f->route.arc_just_exited && f->route.state == ROUTE_CLEARING) ||
+              (f->route.state == ROUTE_CANDIDATE && step->action == STRAIGHT)));
+        hold_speed = hold_speed && !planned_speed && f->route.state == ROUTE_FOLLOW;
 #endif
+        float base = base_speed;
+        float gap_cap = 0.0f;
+        if (hold_speed) {
+            /* 在启动斜坡之后限速，避免逐帧重复乘启动比例。 */
+            gap_cap = outer_target(f);
+        } else if (!planned_speed) {
+            base = fminf(base_speed, obs.kind == GRAY_NONE ? HOLD_SPEED_CM_S : AMBIGUOUS_SPEED_CM_S);
+        }
         float cross_err_cm = 0.0f;
 #if PRESET_ROUTE_ENABLED
         if (f->route.arc_just_exited && f->route.pose_mode && f->route.arc_anchor_valid &&
@@ -2101,6 +2112,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             return;
         }
         outer_targets(f, base, correction, dt);
+        if (gap_cap > 0.0f) cap_wheel_targets(f, gap_cap);
     }
 #if PRESET_ROUTE_ENABLED
     /* Apply approach/passage caps after every mixer, including GAP_HOLD's

@@ -131,12 +131,12 @@ static void simulate(double model, double width, double y, Scenario scene, doubl
     bool entry = scene == GRID_ENTRY || scene == GRID_ENTRY_GAP || scene == GRID_OVERLAP;
     bool grid = full_grid(scene) || entry;
     double x = grid ? -100 : from_box ? -73 : jog ? -24 : -174, omega = 0;
-    const float cruise = ESC_ENABLED ? ESC_CRUISE_THROTTLE : 0.0f;
+    const float initial_throttle = !ESC_ENABLED ? 0.0f : from_box ? ESC_PRECHARGE_THROTTLE : ESC_CRUISE_THROTTLE;
 #ifdef TRIANGLE_FRICTION
     /* 每轮首帧发出位置和随机种子，后续以轮速换取摩擦模型积分的真实位姿。 */
-    printf("start %.9g %.9g %.9g %.9g %.9g\n", x, y, model, cruise, h);
+    printf("start %.9g %.9g %.9g %.9g %.9g\n", x, y, model, initial_throttle, h);
 #endif
-    EscRamp fan = {.active = true, .precharge_done = true, .throttle = cruise};
+    EscRamp fan = {.active = true, .precharge_done = true, .throttle = initial_throttle};
     double vl = grid ? 100 : from_box ? 0 : jog ? 90 : 220, vr = vl, dl = 0, dr = 0;
 #ifndef TRIANGLE_FRICTION
     double speed = vl;

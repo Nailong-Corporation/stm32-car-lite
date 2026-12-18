@@ -227,9 +227,9 @@
 /* ==================== 无刷负压风扇启用开关与动态协同油门 ====================
  * 0：关闭负压风扇动态油门（PA15/TIM2_CH1 仍持续输出 ESC_IDLE_US 零油门脉宽
  *    [BLHeli_S 单向默认 1000 us / 双向 1500 us] 让已接电调解锁静音，
- *    强制锁定停转并跳过 START 后 3.0 s 预增压直接起步）；
+ *    强制锁定停转并跳过 START 后的预增压）；
  * 1：启用无刷负压风扇动态协同控制（可通过 -DESC_ENABLED=1 编译参数覆盖）。
- * 待机/停车/IMU 校准恒为 0；START 后先按 ESC_PRECHARGE_THROTTLE 预建立负压再放车轮起步；
+ * 待机/停车/IMU 校准恒为 0；预增压计时结束即可起步，行驶中继续升至当前路段目标；
  * 行驶中随直道 / 弯前重刹 / 圆弧过弯动态调节负压，兼顾抓地力与电池压降。 */
 #ifndef ESC_ENABLED
 #define ESC_ENABLED                   1
@@ -241,10 +241,10 @@
 #define ESC_MAX_THROTTLE              0.80f /* 全局负压硬上限 80% -> 1800 us，任意工况不得超过 */
 #endif
 #ifndef ESC_PRECHARGE_THROTTLE
-#define ESC_PRECHARGE_THROTTLE        0.20f /* 1200 us，预增压期间约 2 s 达到目标 */
+#define ESC_PRECHARGE_THROTTLE        0.10f /* 1100 us，起步后继续增压 */
 #endif
 #ifndef ESC_PRECHARGE_TIME_S
-#define ESC_PRECHARGE_TIME_S          3.0f
+#define ESC_PRECHARGE_TIME_S          1.0f
 #endif
 #ifndef ESC_CRUISE_THROTTLE
 #define ESC_CRUISE_THROTTLE           0.20f /* 1200 us，比赛路径直道 */

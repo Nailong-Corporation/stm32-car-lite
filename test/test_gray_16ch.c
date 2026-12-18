@@ -602,6 +602,79 @@ static void test_grid_junction_resilience_16ch(void)
 }
 #endif
 
+#if GRAY_IGNORE_S9
+static void test_s9_gap_speed(void)
+{
+    const OdometryCalibration cal = {
+        LEFT_WHEEL_DIAMETER_CM, RIGHT_WHEEL_DIAMETER_CM,
+        LEFT_COUNTS_PER_WHEEL_REV, RIGHT_COUNTS_PER_WHEEL_REV, WHEEL_TRACK_CM, 1, 1, true
+    };
+    const RouteStep steps[] = {ROUTE_ARC_RIGHT(300, 195, 75), ROUTE_STOP(60, 80, 50)};
+    LineFollow f;
+    line_follow_init(&f, cal, steps, 2U, NULL, NULL);
+    GraySensor gs;
+    gray_sensor_init(&gs);
+    EncoderCounts counts = {0};
+    uint32_t ms = 0;
+    /* 启动斜坡中和匀速时各经过一次 S9，第二次叠加全空后回中。 */
+    float before = 0;
+    uint32_t last = 0;
+    for (int i = 0; i < 330; ++i) {
+        counts.left += (uint16_t)lroundf(f.left_target_cm_s * 0.002f / f.odometry.left_cm_per_count);
+        counts.right += (uint16_t)lroundf(f.right_target_cm_s * 0.002f / f.odometry.right_cm_per_count);
+        ms += 2;
+        uint16_t mask = 0x0180U;
+        if ((i >= 75 && i < 85) || (i >= 300 && i < 310)) mask = 0x0200U;
+        if (i >= 310 && i < 320) mask = 0U;
+        GrayObservation o = gray_sensor_update(&gs, raw_for_line(mask), true, 0);
+        line_follow_update_heading_sample(&f, o, counts, ms, .002f, i == 3, HEADING_SAMPLE_OK, 0);
+        if (i == 75 || i == 300) {
+            assert(f.state == LINE_TRACKING && f.base > 0);
+            if (i == 300) assert(f.base > HOLD_SPEED_CM_S);
+            before = f.base;
+            last = f.last_reliable_ms;
+        } else if ((i > 75 && i < 88) || (i > 300 && i < 323)) {
+            assert(f.state == LINE_GAP_HOLD && f.abnormal && f.last_reliable_ms == last);
+            assert(nearf(f.base, before, .01f));
+            if (i < 86 || (i > 300 && i < 321)) assert(o.kind == GRAY_NONE && o.line_mask == 0);
+        } else if (i >= 88) assert(f.state == LINE_TRACKING);
+        assert(f.bypassed_stop_reason == LINE_STOP_NONE);
+    }
+    assert(f.route.index == 0 && !f.route.junctions_seen);
+    /* 保速不刷新最后可靠位置，启用失线停车时仍按原时距停下。 */
+    LineFollow lost = f;
+    EncoderCounts travel = counts;
+    for (unsigned i = 1; i <= 200 && lost.state != LINE_STOPPED; ++i) {
+        travel.left += (uint16_t)lroundf(before * .002f / lost.odometry.left_cm_per_count);
+        travel.right += (uint16_t)lroundf(before * .002f / lost.odometry.right_cm_per_count);
+        line_follow_update_heading_sample(&lost, gray_classify(0x0200U, true, 0), travel,
+                                          ms + 2*i, .002f, false, HEADING_SAMPLE_OK, 0);
+        assert(lost.last_reliable_ms == f.last_reliable_ms);
+    }
+#if LINE_LOSS_STOP_ACTIVE
+    assert(lost.state == LINE_STOPPED && lost.stop_reason == LINE_STOP_LOST);
+#else
+    assert(lost.state == LINE_GAP_HOLD && nearf(lost.base, before, .01f));
+    assert(lost.bypassed_stop_reason == LINE_STOP_NONE);
+#endif
+#if PRESET_ROUTE_ENABLED
+    /* 已到入口包络末端，即使全空也必须降至表内弯速。 */
+    LineFollow braking = f;
+    braking.route.origin_cm = f.odometry.distance_cm - steps[0].segment_length_cm;
+    line_follow_update_heading_sample(&braking, gray_classify(0, true, 0), counts,
+                                      ms + 2, .002f, false, HEADING_SAMPLE_OK, 0);
+    assert(braking.state == LINE_GAP_HOLD && braking.route.state == ROUTE_FOLLOW);
+    assert(nearf(braking.base, steps[0].turn_speed, .01f));
+#endif
+    /* 总线故障也输出 GRAY_NONE，但必须保留故障限速。 */
+    line_follow_set_gray_health(&f, false);
+    line_follow_update_heading_sample(&f, gray_classify(0x0180U, true, 0), counts,
+                                      ms + 2, .002f, false, HEADING_SAMPLE_OK, 0);
+    assert(f.state == LINE_GAP_HOLD && f.base <= HOLD_SPEED_CM_S);
+    puts("  [PASS] masked S9 and empty samples preserve speed through line confirmation");
+}
+#endif
+
 #if PRESET_ROUTE_ENABLED && GRAY_IGNORE_S9
 static void test_triangle_exit_with_s9_disabled(void)
 {
@@ -647,6 +720,9 @@ int main(void)
     test_sensor_16ch();
     test_closed_loop_16ch();
     test_box_launch_16ch();
+#if GRAY_IGNORE_S9
+    test_s9_gap_speed();
+#endif
 #if PRESET_ROUTE_ENABLED && !GRAY_IGNORE_S9
     test_grid_junction_resilience_16ch();
 #elif PRESET_ROUTE_ENABLED && GRAY_IGNORE_S9
