@@ -244,6 +244,7 @@ typedef struct {
     float turn_approach_cm;
     bool post_turn_slow;
     uint8_t post_turn_samples;
+    /* 以下均为本次运行的临时数据，route_start() 从此处起统一清零。 */
     uint8_t ins_gap_samples; /* 普通直行跨缺口计数，八字出口不使用。 */
     /* 出八字授权现场，保留至下一次 START，供终点失线后 DAP 回读。 */
     float ins_trigger_progress_cm;
@@ -258,9 +259,11 @@ typedef struct {
     bool return_axis_valid, return_line_visible, return_sweeping;
     uint16_t return_scan_mask; /* 末弧回线窗口内滤波目标线掩码按位或 */
     float return_dx, return_dy, return_d, return_pos;
-    float return_cross_cm; /* 末弧到角后，车轴超出回程直线的法向距离 */
+    float return_cross_cm; /* 末弧收尾及到角后，车轴超出回程直线的法向距离 */
     float return_lead_cm; /* 下环实测外扩量折算的末弧提前量 */
     float triangle_x_cm; /* 预计探头扫到 X 分支时的累计里程，允许一次小范围校正。 */
+    float triangle_exit_x_cm, triangle_exit_y_cm; /* 首弧切点平移到出口直线 */
+    bool triangle_exit_valid;
     bool triangle_x_corrected;
     uint16_t triangle_lane_mask;
     HexagonNavigation hexagon;
@@ -290,12 +293,7 @@ float route_cruise_speed(const RoutePlanner *planner);
 /* Target maneuver's measured entry cap, also used before the target junction. */
 float route_entry_speed_limit(const RoutePlanner *planner);
 /* 回程轴横偏向外为正。末弧转向即车体系内侧方向，未进入捕线窗时返回 0。 */
-static inline float route_eight_return_inward(const RoutePlanner *p)
-{
-    if (!ESC_ENABLED || p->state != ROUTE_CLEARING || !p->return_axis_valid ||
-        !p->ins_trigger_by_distance) return 0.0f;
-    return p->steps[p->index].angle_deg > 0 ? 1.0f : -1.0f;
-}
+float route_eight_return_inward(const RoutePlanner *p);
 
 extern const RouteStep route[];
 extern const size_t route_count;

@@ -45,7 +45,7 @@ ASAN_OPTIONS=halt_on_error=1:detect_leaks=0 \
 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
     "$test_binary"
 
-# 3. 比较实际编译出的九个字段，覆盖宏展开和共享的出格路径。
+# 3. 比较实际编译出的九个字段，覆盖宏展开和共享的入格前和出格后路径。
 python3 - "$project_dir" "$test_binary" <<'EOF'
 import os, subprocess, sys
 
@@ -82,9 +82,10 @@ for fan in (0, 1):
         rows = subprocess.check_output([exe], text=True).splitlines()
         assert len(rows) == 33, (scheme, len(rows))
         tables[scheme] = rows
+        assert rows[:6] == tables[1][:6], (fan, scheme, "pre-grid rows differ")
         assert rows[24:] == tables[1][24:], (fan, scheme, "post-grid rows differ")
     for a, b in [(1, 4), (2, 5), (3, 6), (7, 8)]:
         for i, (x, y) in enumerate(zip(tables[a], tables[b])):
             assert x == y, (fan, a, b, i, x, y)
-print("PASS finals_routes mirror check (4 A/B pairs, both fan modes, shared steps 24..32)")
+print("PASS finals_routes mirror check (4 A/B pairs, both fan modes, shared steps 0..5 and 24..32)")
 EOF

@@ -88,8 +88,43 @@ static void test_triangle_offset_entry(void)
         for (unsigned i = 1; i <= 5; ++i)
             route_update_pose(&p, fork, 146 + .14f*i, 0, 14+2*i, 0, 0);
         assert(fabsf(p.triangle_x_cm - 145.56f) < 0.01f && !p.hexagon.turning);
-        route_start(&p, 0, 26);
+        /* 校正只移动 X 基准。两种风扇配置均从校正点提前 4 cm 切入。 */
+        float cut = p.triangle_x_cm + (ESC_ENABLED ? 39.5f : 37.5f);
+        route_update_pose(&p, in, cut - .1f, 0, 440, 0, 0);
+        assert(!p.hexagon.turning);
+        route_update_pose(&p, in, cut + .1f, 0, 442, 0, 0);
+        assert(p.hexagon.turning && p.triangle_exit_valid);
+        assert(fabsf(hypotf(p.triangle_exit_x_cm, p.triangle_exit_y_cm) - 27.4f) < .01f);
+        route_start(&p, 0, 444);
+        assert(!p.triangle_exit_valid);
         assert(!p.node_mask_by_cm[4] && !p.triangle_x_corrected);
+    }
+}
+
+/* 保持末弧里程、航向和圆心不变，仅改变出口轴。预测向外时提前收紧，
+ * 向内时不推向外侧，修正量到半轮距饱和。 */
+static void test_return_tangent(void)
+{
+    RoutePlanner p;
+    route_init(&p, route, route_count, NULL, NULL);
+    route_start(&p, 0, 0);
+    p.index = 31;
+    p.state = ROUTE_EXECUTING;
+    p.return_axis_valid = p.ins_trigger_by_distance = true;
+    p.return_dy = 1;
+    p.hexagon.state = HEXAGON_FOLLOWING;
+    const float dir = route[31].angle_deg > 0 ? 1 : -1;
+    float h = route_turn_target_rad(&p) - dir * .4f;
+    const float over[] = {-3, 0, 3, 6, 10};
+    float baseline = 0;
+    for (unsigned i = 0; i < sizeof over / sizeof over[0]; ++i) {
+        RoutePlanner q = p;
+        q.return_d = -(EIGHT_RETURN_AXIS_CM - 2.4f + over[i]);
+        route_update_pose(&q, gray_classify(0, false, 0), 19, h, 2, 0, 0);
+        assert(q.state == ROUTE_EXECUTING && q.hexagon.turning);
+        if (!i) baseline = q.hexagon.target_heading;
+        float expected = .04f * fminf(6, fmaxf(0, over[i]));
+        assert(fabsf(dir * (q.hexagon.target_heading - baseline) - expected) < .001f);
     }
 }
 
@@ -804,6 +839,13 @@ static void test_grid_exit_axis_and_split(void)
     assert(p.return_axis_valid && p.state == ROUTE_EXECUTING);
     assert(fabsf(p.entry_heading) < .001f && fabsf(p.return_d - 2) < .01f);
     assert(fabsf(p.arc_confirm_raw_heading_rad + .054f*sign) < .001f);
+    /* U0 的授权位置不变，缩短的是授权后的直走距离。 */
+    float pivot = p.turn_approach_origin_cm + (ESC_ENABLED ? 7.0f : 6.0f);
+    GrayObservation gap = gray_classify(0, false, 0);
+    route_update_pose(&p, gap, pivot - .1f, 0, 980, pivot - .1f, 4*sign);
+    assert(p.turn_approaching);
+    route_update_pose(&p, gap, pivot + .1f, 0, 982, pivot + .1f, 4*sign);
+    assert(!p.turn_approaching && p.state == ROUTE_EXECUTING);
 
     /* 两次实测起弯点沿 60° 切向回推。分别验证投影下限与外扩兜底。 */
     const float lead[] = {5.083108f, 4.818349f};
@@ -1271,10 +1313,13 @@ static void check_selected_scheme_table(void)
      * row 31 uses the return-axis projection or the segment distance;
      * all other rows keep arc_radius_cm == 0.0f. */
     assert(route[0].turn_speed == START_CHAMFER_SPEED_CM_S && route[1].turn_speed == 100);
+    assert(route[28].turn_approach_cm == (ESC_ENABLED ? 7 : 6));
+    assert(route[32].segment_length_cm == 675 && route[32].turn_approach_cm == 5);
     assert(route[3].junction_count == 1 && route[4].junction_count == 0);
     assert(route[3].turn_approach_cm == TRIANGLE_APPROACH_CM && route[4].segment_length_cm == TRIANGLE_LINK_CM);
     assert(route[4].angle_deg == route[3].angle_deg * .5f);
     assert(route[5].action == INS_EXIT && route[5].segment_length_cm == 18);
+    assert(route[5].turn_speed == (ESC_ENABLED ? 90 : 71));
     assert(route[6].segment_length_cm == 100);
     /* B-138 DAP: no confirmed return tape. Replay both mirrors at 80 cm/s.
      * A short bar before 19 cm must not arm the exit. A missed tape must
@@ -2723,6 +2768,7 @@ int main(void)
 #if ROUTE_SCHEME_SELECT != 0
     test_start_chamfer_handoff();
     test_triangle_offset_entry();
+    test_return_tangent();
     test_u_split_exit();
     test_triangle_gates();
     test_grid_first_cross();

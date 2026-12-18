@@ -50,10 +50,10 @@
  *     138 / 349 / 248 / 468 = 3×3 九宫格指定必经格走法
  * 映射到统一方案号 ROUTE_SCHEME_SELECT：
  *   0 = 纯巡线模式占位表
- *   1 = 赛道A · 九宫格138（默认）   4 = 赛道B · 九宫格138
+ *   1 = 赛道A · 九宫格138           4 = 赛道B · 九宫格138
  *   2 = 赛道A · 九宫格349           5 = 赛道B · 九宫格349
  *   3 = 赛道A · 九宫格248           6 = 赛道B · 九宫格248
- *   7 = 赛道A · 九宫格468           8 = 赛道B · 九宫格468
+ *   7 = 赛道A · 九宫格468（默认）   8 = 赛道B · 九宫格468
  */
 #define ROUTE_TRACK_A                 0
 #define ROUTE_TRACK_B                 1
@@ -1038,19 +1038,33 @@
 #endif
 /* 首个 45° 枢轴，第二个倒角仍按表内 100 cm/s。 */
 #define START_CHAMFER_SPEED_CM_S (ESC_ENABLED ? 75 : 65)
+/* 起点两个倒角之后，仅提高跨 U 的加速斜率，保留原限速。 */
+#define GAP_CROSS_SPEED_CM_S (ESC_ENABLED ? 240 : 200)
+#define GAP_CROSS_RISE_CM_S2 (1.5f * (ESC_ENABLED ? TARGET_RISE_CM_S2 : 550.0f))
 /* 三角形直道预接管。仅用于比赛路径的两段小半径惯导弧。 */
-#define TRIANGLE_APPROACH_CM (ESC_ENABLED ? 43.5f : 41.5f)
+#define TRIANGLE_APPROACH_CM (ESC_ENABLED ? 39.5f : 37.5f) /* 从估计或校正后的 X 提前 4 cm 入弧 */
 #define TRIANGLE_RADIUS_CM (ESC_ENABLED ? 14.9f : 15.2f)
 #define TRIANGLE_HEADING_KP (ESC_ENABLED ? 26.0f : 20.0f)
 #define TRIANGLE_X_FROM_GAP_CM 144.4f
-#define GAP_CROSS_SPEED_CM_S (ESC_ENABLED ? 240 : 200)
 #define TRIANGLE_SPEED_CM_S (ESC_ENABLED ? 90 : 71)
-#define TRIANGLE_DIFF_SLEW_CM_S2 (ESC_ENABLED ? 460.0f : 220.0f)
+/* 仅转弧时提速。弧间直线、捕线和实测入口门禁仍用原表速。 */
+#define TRIANGLE_FAN_OFF_ENTRY_CM_S 68.0f /* 关扇入弧限速，留出横向抓地余量 */
+#define TRIANGLE_ARC_SPEED_SCALE 1.4f
+#define TRIANGLE_DIFF_SLEW_CM_S2 (ESC_ENABLED ? 600.0f : 220.0f)
+#define TRIANGLE_YAW_DAMPING (ESC_ENABLED ? 7.0f : 5.0f)
+#define TRIANGLE_SETTLE_RAD (ESC_ENABLED ? 0.9f : 0.65f)
+#define TRIANGLE_ARC_RISE_CM_S2 (ESC_ENABLED ? 260.0f : 350.0f)
+#define TRIANGLE_ACCEL_START_RATIO (ESC_ENABLED ? 0.55f : 0.75f)
 #define TRIANGLE_LINK_CM (ESC_ENABLED ? 22.5f : 24.0f)
+/* 三角形与八字出口只按半轮距内的横偏修正航向，偏差为零时直行。 */
+#define INS_EXIT_HALF_TRACK_CM (WHEEL_TRACK_CM * 0.5f)
+#define TRIANGLE_EXIT_OFFSET_CM 27.4f /* 出口与来线平行，偏移方向与首弧转向相反 */
 
 /* 直线与圆弧独立限速。短段的峰值取决于实测轮速、弯前包络和牵引力。 */
 #define CHAMFER_EXIT_APPROACH_CM    (ESC_ENABLED ? 3.5f : 2.5f)
-#define EIGHT_ENTRY_APPROACH_CM     (ESC_ENABLED ? 12.0f : 11.0f)
+/* 八字沿来向整体前移，反向冲刺到同一终点的距离同步缩短。 */
+#define EIGHT_ADVANCE_CM            5.0f
+#define EIGHT_ENTRY_APPROACH_CM     ((ESC_ENABLED ? 12.0f : 11.0f) - EIGHT_ADVANCE_CM)
 #define GRID_ENTRY_SPEED_CM_S       (ESC_ENABLED ? 100 : 94)
 #define GRID_SPEED_CM_S             (ESC_ENABLED ? 92 : 67)
 #define JOG_ENTRY_SPEED_CM_S        (ESC_ENABLED ? 90 : 80)
@@ -1082,7 +1096,7 @@
 #define EIGHT_LINK_LEAD_GAIN        4.5f
 #define EIGHT_LINK_MIN_CM           14.3f
 #define EIGHT_LINK_MIN_PROJ_CM      140.0f
-#define EIGHT_RETURN_PROJECTION_CM  (ESC_ENABLED ? 150.75f : 152.5f)
+#define EIGHT_RETURN_PROJECTION_CM  (ESC_ENABLED ? 150.0f : 152.5f)
 #define EIGHT_RETURN_LEAD_GAIN      (ESC_ENABLED ? 0.8f : 1.25f)
 #define EIGHT_ALIGN_CM              12.0f
 #define EIGHT_ACCEL_CM_S2           (ESC_ENABLED ? 660.0f : 340.0f)
@@ -1095,7 +1109,7 @@
 #define EIGHT_RETURN_AXIS_CM         168.884f /* 两环高度加 15 cm 短接线 */
 #define EIGHT_RETURN_CAPTURE_MAX_CM 32.0f
 #define EIGHT_RETURN_VISIBLE_MAX_CM 56.0f
-#define EIGHT_RETURN_STEER_MIN_CM    6.0f
+#define EIGHT_RETURN_STEER_MIN_CM    1.0f
 #define EIGHT_RETURN_LINE_INSIDE_CM  11.0f /* 估计的白线位置，留出与 15 cm 短边的间隔 */
 #define EIGHT_RETURN_LINE_OUTSIDE_CM 8.0f
 #define EIGHT_RETURN_LOOK_ANGLE_RAD  0.40f
@@ -1103,13 +1117,12 @@
 #define EIGHT_RETURN_EDGE_INSIDE_CM  16.0f
 #define EIGHT_RETURN_LINE_HOLD_CM    8.0f
 #define EIGHT_RETURN_LINE_HOLD_MS    80U
-#define EIGHT_RETURN_SWEEP_START_CM  14.0f
+#define EIGHT_RETURN_SWEEP_START_CM  2.0f
 #define EIGHT_RETURN_SWEEP_INSIDE_CM 22.0f
 #define EIGHT_RETURN_SWEEP_ALIGN_CM 100.0f
 #define EIGHT_RETURN_TRIM_RAD        0.34f
-#define EIGHT_RETURN_SEEK_INSET_CM   6.0f /* 无线时向八字内侧扫回探头 */
 /* 屏蔽 S9 时居中质心可能偏移，交接前多留航向余量。 */
-#define EIGHT_RETURN_CAPTURE_ANGLE_RAD (GRAY_IGNORE_S9 ? 0.10f : 0.12f)
+#define EIGHT_RETURN_CAPTURE_ANGLE_RAD (!ESC_ENABLED ? 0.075f : GRAY_IGNORE_S9 ? 0.10f : 0.12f)
 /* 弧间制动滑过切点时禁止迟起弧。 */
 #define INS_NODE_OVERRUN_CM 10.0f
 /* 八字出口纯惯导投影触发的最短段距。 */

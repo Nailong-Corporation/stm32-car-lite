@@ -1,7 +1,7 @@
-/* GCC 7.2 在 F103 上为巡线大状态机单独关闭尾合并和高成本优化。
+/* GCC 7.2 在 F103 上为巡线大状态机单独关闭全局公共子表达式消除、尾合并和高成本优化。
  * optimize 会重置优化选项，因此同时保留 platformio.ini 中的体积选项。 */
 #if defined(__arm__) && defined(__GNUC__) && !defined(__clang__)
-#pragma GCC optimize ("Os","no-tree-tail-merge","no-expensive-optimizations", \
+#pragma GCC optimize ("Os","no-gcse","no-tree-tail-merge","no-expensive-optimizations", \
                       "no-tree-sra","no-ipa-sra","no-reorder-blocks","no-tree-dominator-opts", \
                       "no-tree-vrp","no-move-loop-invariants","no-caller-saves","no-guess-branch-probability","no-tree-fre")
 #endif
@@ -169,6 +169,22 @@ static float lateral_cross_err_cm(const RoutePlanner *r, float ref_h, float ax, 
     float oy = 0.0f, ox = 1.0f;
     fast_sincosf(out_w, &oy, &ox);
     return (r->pose_axle_x_cm - ax) * (-oy) + (r->pose_axle_y_cm - ay) * ox;
+}
+
+static float __attribute__((noinline)) triangle_exit_steering(const LineFollow *f, const GrayObservation *obs)
+{
+    float ins_h = f->route.line_exit_heading_rad;
+    float offset = 0.0f;
+    if (route_narrow(obs) && obs->white_count <= 4)
+        offset = (GRAY_SENSOR_HALF_SPAN_CM / 7.0f) * obs->position +
+                 GRAY_FORWARD_OFFSET_CM * (f->odometry.heading_rad - ins_h);
+    else if (f->route.triangle_exit_valid && f->route.pose_valid)
+        offset = -lateral_cross_err_cm(&f->route, ins_h,
+            f->route.triangle_exit_x_cm, f->route.triangle_exit_y_cm);
+    /* 前置探头的位置换算到轮轴。捕线窗末段回到出口切向。 */
+    if (f->odometry.distance_cm - f->route.origin_cm < 22.0f && fabsf(offset) > 3.0f)
+        ins_h += 0.075f * limit_symmetric(offset, INS_EXIT_HALF_TRACK_CM);
+    return 140.0f * (ins_h - f->odometry.heading_rad) - 3.0f * f->yaw_rate_rad_s;
 }
 #endif
 
@@ -391,7 +407,7 @@ static float target_rise(const LineFollow *f)
         return POST_TURN_SLOW_ACCEL_CM_S2;
     if (f->route.state == ROUTE_EXECUTING && f->route.steps[f->route.index].action == STRAIGHT &&
         f->route.steps[f->route.index].turn_approach_cm >= 20.0f)
-        return (ESC_ENABLED ? TARGET_RISE_CM_S2 : 550.0f);
+        return GAP_CROSS_RISE_CM_S2;
     if (f->exit_accelerating && f->route.state != ROUTE_CLEARING)
         return TURN_EXIT_ACCEL_CM_S2;
 #else
@@ -1472,9 +1488,9 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         float ins_speed=fminf(base_speed,fminf(step->turn_speed,WHEEL_TARGET_MAX_CM_S));
         float correction=0.0f;
         float ins_h=f->route.line_exit_heading_rad;
-        if(step->action==INS_EXIT && obs.region_count==1 && obs.white_count<=4 && obs.kind==GRAY_VALID)
-            ins_h += 0.015f*obs.position;
-        if(!compute_heading_hold_steering(f,ins_h,0.0f,ins_speed,dt,&correction)) {
+        if (step->action == INS_EXIT) {
+            correction = triangle_exit_steering(f, &obs);
+        } else if(!compute_heading_hold_steering(f,ins_h,0.0f,ins_speed,dt,&correction)) {
             line_follow_stop(f,LINE_STOP_FAULT);return;
         }
         if (route_is_ins_straight_push(&f->route)) {
@@ -1543,16 +1559,23 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         pid_reset(&f->pid);
         steer_inner_reset(&f->inner_yaw);
         heading_history_reset(f);
-        float requested=x->speed_cm_s>0.0f ? x->speed_cm_s :
-            fminf(step->turn_speed,WHEEL_TARGET_MAX_CM_S);
+        float requested = x->speed_cm_s > 0.0f ? x->speed_cm_s : step->turn_speed;
         bool triangle=route_is_triangle_arc(&f->route);
+        /* 先建立曲率，避免入弧时纵向加速与差速同时耗尽抓地力。 */
+        bool turning = f->route.state == ROUTE_EXECUTING && x->turning;
+        float target = turning ? route_turn_target_rad(&f->route) : 0.0f;
+        bool triangle_turn = triangle && turning;
+        if (triangle_turn) {
+            float boost_at = TRIANGLE_ACCEL_START_RATIO * fabsf(target);
+            if (x->arc_progress_rad >= boost_at) requested *= TRIANGLE_ARC_SPEED_SCALE;
+            else if (!ESC_ENABLED) requested = fminf(requested, TRIANGLE_FAN_OFF_ENTRY_CM_S);
+        }
         /* 仅八字的连续三段 INS 弧使用大半径收尾和专用差速斜坡。 */
         bool eight = !triangle && route_is_ins_hexagon_arc(&f->route);
         float axle=next_base(f,fminf(WHEEL_TARGET_MAX_CM_S,requested),
-            eight ? EIGHT_ACCEL_CM_S2 : target_rise(f),dt);
+            triangle_turn ? TRIANGLE_ARC_RISE_CM_S2 : eight ? EIGHT_ACCEL_CM_S2 : target_rise(f),dt);
         float diff;
-        if(f->route.state==ROUTE_EXECUTING && x->turning) {
-            float target=route_turn_target_rad(&f->route);
+        if (turning) {
             float dir=target>=0.0f?1.0f:-1.0f;
             float R=route_step_hexagon_radius_cm(step);
             float yaw_scale=(ODOMETRY_HEADING_SCALE>0.1f) ? ODOMETRY_HEADING_SCALE : 1.0f;
@@ -1560,7 +1583,9 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             float rem_err=(exit_heading-f->odometry.heading_rad)*dir;
             bool settle_enabled = eight || R <= CORNER_ARC_RADIUS_CM + 4.0f;
             bool eight_esc = ESC_ENABLED && eight && f->route.return_axis_valid;
-            float settle_rad = eight ? (eight_esc ? EIGHT_ESC_SETTLE_RAD : 0.33f)
+            /* 三角形提速后，通用角速度平方包络会在末弧大半程内收差速。 */
+            float settle_rad = triangle ? TRIANGLE_SETTLE_RAD :
+                               eight ? (eight_esc ? EIGHT_ESC_SETTLE_RAD : 0.33f)
                                      : route_corner_arc_settle_rad_r(target, axle, R);
             float look = rem_err;
             if (eight) {
@@ -1574,7 +1599,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             float err=fast_wrap_rad(x->target_heading-f->odometry.heading_rad);
             if(in_settle && dir*err>0.0f) err*=blend;
             float damping = in_settle ? CORNER_ARC_SETTLE_DAMPING :
-                triangle ? 5.0f : eight_esc ? EIGHT_ESC_YAW_DAMPING : HEXAGON_ARC_YAW_DAMPING;
+                triangle ? TRIANGLE_YAW_DAMPING : eight_esc ? EIGHT_ESC_YAW_DAMPING : HEXAGON_ARC_YAW_DAMPING;
             diff=(ff+(triangle ? TRIANGLE_HEADING_KP : eight ? 60.0f : HEXAGON_ARC_HEADING_KP)*err-
                   damping*(f->yaw_rate_rad_s-omega_ref))/yaw_scale;
             if(settle_enabled && rem_err>0.0f && dir*f->yaw_rate_rad_s<0.8f) {
@@ -1602,8 +1627,8 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                 float cross = f->route.return_cross_cm;
                 float trim = f->route.return_line_visible ? 0.085f * f->route.previous_line_position :
                     f->route.return_sweeping ? inward * EIGHT_RETURN_TRIM_RAD :
-                    inward * 0.085f * (cross + EIGHT_RETURN_SEEK_INSET_CM);
-                diff = 85.0f * (err + limit_symmetric(trim, EIGHT_RETURN_TRIM_RAD)) - 6.0f * f->yaw_rate_rad_s;
+                    inward * 0.055f * limit_symmetric(cross, INS_EXIT_HALF_TRACK_CM);
+                diff = 95.0f * (err + limit_symmetric(trim, EIGHT_RETURN_TRIM_RAD)) - 6.0f * f->yaw_rate_rad_s;
             } else {
                 diff=(approach ? 58.0f : HEADING_KP_CM_S_PER_RAD)*err-
                      JUNCTION_YAW_DAMPING*f->yaw_rate_rad_s;
@@ -1650,13 +1675,16 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                 float next_spd=next_outer(f,pass,dt);
                 float correction=0.0f;
                 float aim=f->hold_heading_rad;
-                if (step->turn_approach_cm>=20) {
-                    aim+=(aim-f->odometry.heading_rad);
+                bool gap = step->turn_approach_cm >= 20.0f;
+                if (gap) {
+                    aim += (ESC_ENABLED ? 1.0f : 2.0f) * (aim - f->odometry.heading_rad);
                 }
                 if(!compute_heading_hold_steering(f,aim,cross_err_cm,next_spd,dt,&correction)) {
                     line_follow_stop(f,LINE_STOP_FAULT); return;
                 }
-                outer_targets(f,pass,correction,dt);
+                /* 跨 U 时按轴速加减半差，避免把直线加速时的轮速滞后当作转向误差。 */
+                if (gap) straight_targets(f,pass,correction,dt);
+                else outer_targets(f,pass,correction,dt);
             } else {
                 straight_targets(f,pass,HEADING_KP_CM_S_PER_RAD*
                     wrap_angle_rad(f->route.entry_heading-f->odometry.heading_rad),dt);

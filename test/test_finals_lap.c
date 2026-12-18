@@ -151,13 +151,14 @@ typedef struct {
     bool early_corner, shifted_corner, slow_eight_yaw;
     int obstruction; /* [25] 门禁至授权期间的传感器遮挡场景，0 为原图。 */
     double width, offset, yaw;
-    double gap_shift, phase, return_offset, exit_slip;
+    double gap_shift, phase, return_offset, exit_slip, exit_bias;
+    bool check_direct;
     double scale, lag, bias, mismatch;
 } Trial;
 
 typedef struct {
     unsigned count, failures, slowest, fastest, fallback;
-    double time, grid_ms, jog_ms, eight_ms, max_grid, max_jog, max_cross, max_exit;
+    double time, grid_ms, jog_ms, eight_ms, max_grid, max_jog, max_cross, max_exit, max_outer, max_capture;
 } Scores;
 
 static double grid_distance(int point, double x, double y)
@@ -212,6 +213,7 @@ static void simulate(Trial trial, Scores *scores)
     LineFollow shadow;
     bool checking_return = false;
     unsigned ins_steps = 0;
+    double outer = 0, capture = INFINITY;
     const bool trace = getenv("EIGHT_TRACE") && trial.width == 2.5 && !trial.offset && !trial.yaw && seed <= 1;
     uint16_t mask = 0;
     for (t = 12; t <= 60010; t += 2) {
@@ -231,6 +233,11 @@ static void simulate(Trial trial, Scores *scores)
         /* 只偏移物理车轴，模拟末弧已在长直线外侧而惯导仍报内侧。 */
         if (trial.exit_slip && !shifted && p->index == 31 && p->state == ROUTE_CLEARING) {
             b.y += trial.exit_slip;
+            shifted = true;
+        }
+        /* 独立于惯导，在末弧到角时将车轴置于长直线两侧半轮距处。 */
+        if (trial.exit_bias && !shifted && p->index == 31 && p->state == ROUTE_CLEARING) {
+            b.y = finish_y + trial.exit_bias;
             shifted = true;
         }
         mask = read_tape(b.x, b.y, b.h, trial.width);
@@ -272,9 +279,7 @@ static void simulate(Trial trial, Scores *scores)
                 checking_return = true;
             }
             const uint16_t stripes[] = {0, 0xFFFF, 0x0180, 0x0030, 0x0C00};
-            bool capture_window = ESC_ENABLED && p->index == 31 &&
-                                  p->state == ROUTE_CLEARING &&
-                                  f.odometry.distance_cm - p->clear_cm >= EIGHT_RETURN_STEER_MIN_CM - 1.0f;
+            bool capture_window = p->index == 31 && p->state == ROUTE_CLEARING;
             GrayObservation alt = capture_window ? o : gray_classify(stripes[(t / 20) % 5], true, 0);
             line_follow_set_imu_yaw_rate(&shadow, true, gyro * M);
             line_follow_update_heading_sample(&shadow, alt, counts, t, DT, false, HEADING_SAMPLE_OK, imu * M);
@@ -288,6 +293,14 @@ static void simulate(Trial trial, Scores *scores)
                    p->return_pos, p->ins_trigger_progress_cm);
 
         assert(i >= 0 && i < 33);
+        /* 按物理车轴连续检查出口，不能在越线后绕回再以交接点冒充直达。 */
+        if (i == 31 && (p->state == ROUTE_EXECUTING || p->state == ROUTE_CLEARING)) {
+            outer = fmax(outer, b.y - finish_y);
+            if (trial.check_direct && p->state == ROUTE_CLEARING)
+                assert(fabs(b.y - finish_y) <= WHEEL_TRACK_CM * .5);
+            if (p->return_line_visible)
+                capture = fmin(capture, f.odometry.distance_cm - p->clear_cm);
+        }
         if (checking_return) {
             assert(shadow.route.index == p->index && shadow.route.state == p->state);
             if (i >= 28 && i <= 31) {
@@ -311,9 +324,16 @@ static void simulate(Trial trial, Scores *scores)
                        p->return_lead_cm >= 0 && p->return_lead_cm <= 7 &&
                        f.odometry.distance_cm - p->clear_cm >= EIGHT_ALIGN_CM &&
                        fabs(f.odometry.heading_rad - p->line_exit_heading_rad) <=
-                           (ESC_ENABLED ? EIGHT_RETURN_CAPTURE_ANGLE_RAD : POST_TURN_ALIGNED_HEADING_RAD) &&
-                       (!ESC_ENABLED || route_centered(&o)) &&
+                           EIGHT_RETURN_CAPTURE_ANGLE_RAD && route_centered(&o) &&
                        shadow.route.ins_trigger_progress_cm == p->ins_trigger_progress_cm);
+                if (trial.check_direct || trial.exit_bias) {
+                    scores->max_outer = fmax(scores->max_outer, outer);
+                    scores->max_capture = fmax(scores->max_capture, capture);
+                    if (trial.check_direct)
+                        assert(!p->return_sweeping && outer <= 6 && capture <= 6);
+                    else
+                        assert(shifted && isfinite(capture) && fabs(b.y - finish_y) < 3);
+                }
                 checking_return = false;
             }
         }
@@ -370,8 +390,9 @@ static void simulate(Trial trial, Scores *scores)
             const double px[] = {JX, JX, TX, TX}, py[] = {125, 205, 205, 65};
             jog[i - 24] = fmin(jog[i - 24], hypot(b.x - px[i - 24], b.y - py[i - 24]));
         }
+        /* 实体分叉和探头输入不变，枢轴目标沿入环直线提前 5 cm。 */
         if (i == 28)
-            branch = fmin(branch, hypot(b.x - U0X, b.y - 65));
+            branch = fmin(branch, hypot(b.x - (U0X - 5), b.y - 65));
         if (i == 30 || i == 29)
             cross = fmin(cross, hypot(b.x - CX, b.y - CY));
         if (f.state == LINE_STOPPED || p->state == ROUTE_RECOVERING || p->failure ||
@@ -600,6 +621,8 @@ static void check_triangle_exit_loss_switch(void)
     assert(p.index == 6 && p.state == ROUTE_FOLLOW && p.origin_cm == captured);
 }
 
+void test_triangle_exit_recovery(void);
+
 int main(int argc, char **argv)
 {
     bool blind = argc > 1 && !strcmp(argv[1], "blind");
@@ -615,6 +638,17 @@ int main(int argc, char **argv)
     full |= field;
     bool eight_exit = argc > 1 && !strcmp(argv[1], "eight_exit");
     if (eight_exit) {
+        test_triangle_exit_recovery();
+        Scores recovery = {0};
+        for (int model = SCALED; model <= FRICTION; ++model)
+            for (int w = 0; w < 3; ++w)
+                for (int side = -1; side <= 1; side += 2)
+                    simulate((Trial){.model = model, .width = 2 + .5*w, .scale = 1,
+                                     .exit_bias = side * 6.0}, &recovery);
+        printf("half-track scheme=%d fan=%d laps=%u/%u max_exit=%.2f outer=%.2f capture=%.2f\n",
+               ROUTE_SCHEME_SELECT, ESC_ENABLED, recovery.count - recovery.failures, recovery.count,
+               recovery.max_exit, recovery.max_outer, recovery.max_capture);
+        if (recovery.failures) return 1;
         if (!ESC_ENABLED) return 0;
         for (int i = 29; i <= 31; ++i)
             assert(route[i].cruise_speed == 150 && route[i].turn_speed == 150);
@@ -653,6 +687,8 @@ int main(int argc, char **argv)
                     for (int yaw = -n; yaw <= n; yaw++)
                         for (int j = 0; j <= (eight_exit ? (LINE_LOSS_STOP_ACTIVE ? 4 : 7) : full && model >= FRICTION ? 2 : 0); j++) {
                             Trial t = {.model = model,
+                                       .check_direct = argc <= 1 || !strcmp(argv[1], "full") ||
+                                                       !strcmp(argv[1], "smoke"),
                                        .last_gap = last_gap, .last_arm = last_arm,
                                        .glare = glare,
                                        .slow_eight_yaw = eight_exit,
@@ -678,10 +714,10 @@ int main(int argc, char **argv)
             failed = 1;
         double n = ok ? ok * 1000. : 1.;
         printf("%s suite=%s scheme=%d fan=%d model=%d laps=%u/%u mean=%.3f range=%.3f..%.3f grid=%.3f "
-               "jog=%.3f eight=%.3f fallback=%u max_grid=%.2f max_jog=%.2f max_cross=%.2f max_exit=%.2f\n",
+               "jog=%.3f eight=%.3f fallback=%u max_grid=%.2f max_jog=%.2f max_cross=%.2f max_exit=%.2f outer=%.2f capture=%.2f\n",
                a.failures ? "FAIL" : "PASS", argc > 1 ? argv[1] : "smoke", ROUTE_SCHEME_SELECT, ESC_ENABLED,
                model, ok, a.count, a.time / n, a.fastest * .001, a.slowest * .001, a.grid_ms / n,
-               a.jog_ms / n, a.eight_ms / n, a.fallback, a.max_grid, a.max_jog, a.max_cross, a.max_exit);
+               a.jog_ms / n, a.eight_ms / n, a.fallback, a.max_grid, a.max_jog, a.max_cross, a.max_exit, a.max_outer, a.max_capture);
     }
     return failed;
 }

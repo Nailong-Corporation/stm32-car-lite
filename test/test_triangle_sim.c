@@ -40,7 +40,7 @@ static bool start_tape(double x, double y, double width)
 }
 
 typedef enum {
-    TRIANGLE_VISIBLE, TRIANGLE_HIDDEN, TRIANGLE_LEFT, TRIANGLE_RIGHT, START_BOX,
+    TRIANGLE_VISIBLE, TRIANGLE_HIDDEN, TRIANGLE_LEFT, TRIANGLE_RIGHT, TRIANGLE_EXIT_LEFT, TRIANGLE_EXIT_RIGHT, START_BOX,
     GRID_FULL, GRID_SLIP, GRID_468_SPLIT, GRID_SECOND_CROSS, GRID_SECOND_LATE, GRID_ENTRY, GRID_ENTRY_GAP, GRID_OVERLAP,
     SIDE_DASH, SIDE_DASH_LOSS, SIDE_DASH_LAG, SIDE_DASH_EARLY, SIDE_DASH_DRIFT
 } Scenario;
@@ -167,7 +167,8 @@ static void simulate(double model, double width, double y, Scenario scene, doubl
     }
     unsigned pivots = 0, jog_arcs = 0;
     bool injected = false;
-    unsigned arcs = 0, entry_ms = 0;
+    unsigned arcs = 0, fast_arcs = 0, entry_ms = 0;
+    double max_gap_rise = 0;
     bool grid_entered = false;
     double exit_error = INFINITY, diagonal = 0, tangent = -INFINITY;
     unsigned first_arc_ms = 0;
@@ -179,6 +180,11 @@ static void simulate(double model, double width, double y, Scenario scene, doubl
          * 估计值相差 0.15 rad。只改变仿真底盘，控制器仍读原惯导航向。 */
         if (scene == SIDE_DASH_DRIFT && !injected && p->index == 25 && p->state == ROUTE_CLEARING) {
             y = MIRROR * (80 + 4.5);
+            injected = true;
+        }
+        /* 到达锐角出口时只横移车身，不改惯导和传感器。 */
+        if (!injected && p->index == 5 && (scene == TRIANGLE_EXIT_LEFT || scene == TRIANGLE_EXIT_RIGHT)) {
+            y = MIRROR * 27.4 + (scene == TRIANGLE_EXIT_LEFT ? -6.0 : 6.0);
             injected = true;
         }
         double actual_h = h + (scene == SIDE_DASH_DRIFT && injected ? MIRROR * .15 : 0);
@@ -206,7 +212,11 @@ static void simulate(double model, double width, double y, Scenario scene, doubl
         counts.left = (uint16_t)((int)(dl/f.odometry.left_cm_per_count)*ENCODER_LEFT_SIGN);
         counts.right = (uint16_t)((int)(dr/f.odometry.right_cm_per_count)*ENCODER_RIGHT_SIGN);
         line_follow_set_imu_yaw_rate(&f, true, omega);
+        bool crossing = from_box && p->index == 2 && p->state == ROUTE_EXECUTING;
+        float previous_base = f.base;
         line_follow_update_heading_sample(&f, o, counts, t, DT, false, HEADING_SAMPLE_OK, h);
+        if (crossing && p->index == 2 && p->state == ROUTE_EXECUTING)
+            max_gap_rise = fmax(max_gap_rise, (f.base - previous_base) / DT);
         if (f.state == LINE_STOPPED || p->state == ROUTE_RECOVERING || p->failure)
             fprintf(stderr, "box %d model %.3f width %.1f t %u row %zu stop %d failure %d mask %04x\n",
                     from_box, model, width, t, p->index, f.stop_reason, p->failure, (unsigned)mask);
@@ -231,6 +241,7 @@ static void simulate(double model, double width, double y, Scenario scene, doubl
         if (from_box && p->index == 3) {
             /* 必须真正完成两次枢轴并跨过 U 后捕线。排除横线或 U 侧边误交棒。 */
             assert(pivots == 3 && route_is_narrow_line(o));
+            assert(fabs(max_gap_rise - (ESC_ENABLED ? 1425 : 825)) < .1);
             assert(MIRROR*y > 82 && MIRROR*y < 94);
             assert(fabs(x - 15/sqrt(2)) < GRAY_SENSOR_HALF_SPAN_CM);
             assert(fabs(MIRROR*h - 1.57079633) < .15);
@@ -248,15 +259,21 @@ static void simulate(double model, double width, double y, Scenario scene, doubl
         if (p->index >= 3 && p->index <= 4 && p->hexagon.turning) {
             assert(!p->turn_approaching && f.left_target_cm_s > 0 && f.right_target_cm_s > 0);
             arcs |= 1U << (p->index - 3);
+            double axle = (f.left_target_cm_s + f.right_target_cm_s) * .5;
+            double target = ESC_ENABLED ? 126 : 99.4;
+            assert(axle <= target + .01);
+            if (fabs(axle - target) < .01) fast_arcs |= 1U << (p->index - 3);
         }
+        /* 轨迹参考向起点平移 4 cm。实体胶带、入口 X 和出口捕线判据保持原坐标。 */
+        double reference_x = x + 4;
         if (p->index == 3 && p->hexagon.turning) {
             if (!first_arc_ms) first_arc_ms = t;
             /* 到 R-Apex 斜边的有符号距离，最外点应贴近切线。 */
-            tangent = fmax(tangent, (x - 50)*sqrt(3)/2 - MIRROR*y/2);
+            tangent = fmax(tangent, (reference_x - 50)*sqrt(3)/2 - MIRROR*y/2);
         }
         if (p->index == 4 && !p->hexagon.turning && p->state != ROUTE_CLEARING) {
             /* 整条弧间直线到 Apex-X-B 的法向距离。 */
-            diagonal = fmax(diagonal, fabs(x*sqrt(3)/2 + MIRROR*y/2));
+            diagonal = fmax(diagonal, fabs(reference_x*sqrt(3)/2 + MIRROR*y/2));
         }
         if (entry) {
             double sign = copysign(1, route[6].angle_deg);
@@ -334,7 +351,7 @@ static void simulate(double model, double width, double y, Scenario scene, doubl
                 assert(log->capture_seen && log->valid && log->handed_off);
                 assert(log->capture_mask && log->capture_ms < log->clearing_ms);
                 if (scene == GRID_SECOND_CROSS && grid_step == 7) {
-                    assert(log->clearing_mask == 0xFFFF && log->handoff_ms == log->clearing_ms);
+                    assert(log->clearing_mask == GRAY_MASK_ACTIVE && log->handoff_ms == log->clearing_ms);
                 }
                 if (scene == GRID_SECOND_LATE && grid_step == 7)
                     assert(log->handoff_ms - log->clearing_ms <= 6U);
@@ -356,11 +373,12 @@ static void simulate(double model, double width, double y, Scenario scene, doubl
         }
         if (!grid && p->index == 6 && !isfinite(exit_error)) {
             exit_error = fabs(y*MIRROR - 27.4);
-            assert(entry_ms && first_arc_ms > entry_ms && arcs == 3);
+            assert(entry_ms && first_arc_ms > entry_ms && arcs == 3 && fast_arcs == 3);
             /* 首弧开始至出口重新捕线，包含穿 X 和末弧后直行。 */
             unsigned elapsed = t - first_arc_ms;
             if (elapsed > peak_triangle_ms) peak_triangle_ms = elapsed;
-            assert(elapsed < (ESC_ENABLED ? 1800U : 2200U));
+            bool exit_shift = scene == TRIANGLE_EXIT_LEFT || scene == TRIANGLE_EXIT_RIGHT;
+            assert(elapsed < (ESC_ENABLED ? 1800U : 2200U) + (exit_shift ? 200U : 0U));
             assert(t - entry_ms < 3500);
             assert(!hide_triangle || !p->triangle_x_corrected);
             if (diagonal > 4.0 || fabs(tangent) > 4.0 || exit_error >= 3)
@@ -370,8 +388,11 @@ static void simulate(double model, double width, double y, Scenario scene, doubl
             peak_diagonal = fmax(peak_diagonal, diagonal);
             peak_tangent = fmax(peak_tangent, fabs(tangent));
             peak_exit = fmax(peak_exit, exit_error);
+            if (exit_shift) assert(injected && p->triangle_exit_valid);
             assert(x > 20 && x < 50 && exit_error < 3);
-            assert(fabs(h*MIRROR + 6.2831853) < 0.06 && route_is_narrow_line(o));
+            double tolerance = exit_shift ?
+                               ROUTE_WAYPOINT_EXIT_ANGLE_RAD : 0.06;
+            assert(fabs(h*MIRROR + 6.2831853) < tolerance && route_is_narrow_line(o));
         }
         if (!grid && p->index == 6 && p->state == ROUTE_EXECUTING && !grid_entered) {
             assert(x > 109 && x < 130 && route_uses_corner_arc(p));
@@ -456,6 +477,12 @@ int main(void)
     return 0;
 }
 #else
+void test_triangle_exit_recovery(void)
+{
+    simulate(ODOMETRY_HEADING_SCALE, 2.5, 0, TRIANGLE_EXIT_LEFT, 0);
+    simulate(ODOMETRY_HEADING_SCALE, 2.5, 0, TRIANGLE_EXIT_RIGHT, 0);
+}
+
 void test_triangle_simulation(void)
 {
     for (int model = 0; model < 2; ++model)
@@ -484,6 +511,7 @@ void test_triangle_simulation(void)
     printf("PASS grid entry scheme %d, 37 runs, steps 6..8\n", ROUTE_SCHEME_SELECT);
     simulate(ODOMETRY_HEADING_SCALE, 2.5, 0, TRIANGLE_LEFT, 0);
     simulate(ODOMETRY_HEADING_SCALE, 2.5, 0, TRIANGLE_RIGHT, 0);
+    test_triangle_exit_recovery();
     const double gains[] = {1, ODOMETRY_HEADING_SCALE, .50};
     for (unsigned i = 0; i < sizeof gains / sizeof gains[0]; ++i)
         for (int width = 0; width < 2; ++width)
@@ -512,7 +540,7 @@ void test_triangle_simulation(void)
         for (int offset = -1; offset <= 1; ++offset)
             simulate(ODOMETRY_HEADING_SCALE, 2 + .5*width, offset, SIDE_DASH_DRIFT, 0);
     printf("PASS side dashes scheme %d, 63 runs, steps 24..28\n", ROUTE_SCHEME_SELECT);
-    printf("PASS triangle INS scheme %d, 26 runs, max %u ms, peak tangent/diagonal/exit %.2f/%.2f/%.2f cm\n",
+    printf("PASS triangle INS scheme %d, 28 runs, max %u ms, peak tangent/diagonal/exit %.2f/%.2f/%.2f cm\n",
            ROUTE_SCHEME_SELECT, peak_triangle_ms, peak_tangent, peak_diagonal, peak_exit);
 }
 #endif
