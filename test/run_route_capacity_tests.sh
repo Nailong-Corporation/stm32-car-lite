@@ -1,5 +1,5 @@
 #!/bin/sh
-# 2026-11-10: a table longer than ROUTE_MAX_STEPS must fail at START instead of
+# a table longer than ROUTE_MAX_STEPS must fail at START instead of
 # silently disabling pose navigation (rolling arc, braking envelope, ring checks).
 set -eu
 project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)

@@ -25,8 +25,7 @@ static void test_turn_fallback(void)
             }
             assert(f.command.enabled && f.heading_source==HEADING_IMU);
             f.route.state=ROUTE_EXECUTING;f.route.phase_ms=now;
-            /* 2026-11-08：START 会把航向零点对齐到当时的 IMU 读数（imu_heading_offset_rad），
-             * 所以这里的基准航向取 0-based 的当前里程航向，不再写死原始 IMU 的 4.0 rad。 */
+            /* 以发车时的 IMU 读数作为航向零点。 */
             const float heading_at_start=f.odometry.heading_rad;
             f.route.entry_heading=f.route.action_start_heading=heading_at_start-sign*.8f;
             f.route.entry_cm=f.odometry.distance_cm;

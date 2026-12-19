@@ -240,7 +240,7 @@ static void verify_closed_loop_pre_junction_hold(int cruise_speed, float turn_sp
            hold_min_v, hold_max_v, max_pwm_step);
     CHECK(in_hold_zone && hold_frames >= 30U && steady_hold_frames >= 25U);
     CHECK(reached_executing);
-    /* Old buggy code dipped ~6-7 cm/s below turn_speed and slammed PWM by >50/frame. */
+    /* Check speed undershoot and per-frame PWM changes. */
     CHECK(hold_max_v - hold_min_v < 4.0f);
     CHECK(hold_min_v >= turn_speed - 3.5f);
     CHECK(hold_max_v <= turn_speed + 1.5f);

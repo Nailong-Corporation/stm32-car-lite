@@ -1,7 +1,0 @@
-PASS Q18 origin scheme=1 polarity=0 cases=42/42 checks=44756 pivot=[43.100,43.100] max_anchor_error=0.003 max_exit_error=2.458 cm
-PASS Q18 origin scheme=1 polarity=1 cases=42/42 checks=44756 pivot=[43.100,43.100] max_anchor_error=0.003 max_exit_error=2.458 cm
-PASS Q18 origin scheme=4 polarity=0 cases=42/42 checks=46856 pivot=[43.100,43.100] max_anchor_error=0.001 max_exit_error=2.458 cm
-PASS Q18 origin scheme=4 polarity=1 cases=42/42 checks=46856 pivot=[43.100,43.100] max_anchor_error=0.001 max_exit_error=2.458 cm
-PASS Q18 origin scheme=9 polarity=0 cases=42/42 checks=46856 pivot=[43.100,43.100] max_anchor_error=0.001 max_exit_error=2.458 cm
-PASS Q18 origin scheme=9 polarity=1 cases=42/42 checks=46856 pivot=[43.100,43.100] max_anchor_error=0.001 max_exit_error=2.458 cm
-RESULT Q18 origin current PASS=6 FAIL=0

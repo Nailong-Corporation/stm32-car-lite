@@ -57,8 +57,7 @@ void status_led_init(void)
 
 void status_led_set_imu_init_result(bool imu_init_ok)
 {
-    /* 初始化成功 → 常亮；失败本身就是“陀螺仪异常”，立即闪烁，
-     * 不等运行期复查（此前失败保持熄灭的语义已被本需求取代）。 */
+    /* 初始化成功常亮，失败立即闪烁。 */
     led_mode = imu_init_ok ? STATUS_LED_MODE_HEALTHY : STATUS_LED_MODE_FAULT;
     health_check_due = false;
     if (led_mode == STATUS_LED_MODE_HEALTHY) led_write(true);
@@ -75,9 +74,7 @@ void status_led_tick(void)
 
 void status_led_update(uint32_t now_ms, bool gyro_ok)
 {
-    /* 每秒只在标志置位时锁存一次判定：单个周期的 I2C 抖动不会让灯乱闪。
-     * 正常的 1 kHz/200 Hz 相位竞争只产生 STALE，不会降级航向来源，因此
-     * gyro_ok 用“初始化成功且仍在使用 IMU 航向”判定，而不是逐帧 imu_valid。 */
+    /* 每秒锁存一次航向来源，避免单帧抖动影响指示灯。 */
     if (health_check_due) {
         health_check_due = false;
         led_mode = gyro_ok ? STATUS_LED_MODE_HEALTHY : STATUS_LED_MODE_FAULT;

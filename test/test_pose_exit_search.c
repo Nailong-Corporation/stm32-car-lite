@@ -260,11 +260,7 @@ static void test_handoff(void)
     }
 }
 
-/* 2026-11-10 实车（索引 9，Q13 左转 90° 后去环岛）：枢轴转满角后出口线
- * 一直以 0x03 两路单区域停在探头最外侧（position=-6）。搜索冻结灰度 PID、
- * 只按出口航向直行，这条线永远回不到中心；旧规则要求连续 3 帧居中，于是
- * 直行 12 cm 后 EXIT_RECAPTURE 停车，车停在环岛斜边与 x=345 线的交点之前。
- * 持续可见的窄单区域线应当允许交接；单帧笔画/扫线残影仍必须被拒绝。 */
+/* 枢轴到角后检查偏边出口线的重捕。 */
 static void test_edge_line_stable(void)
 {
     for(unsigned mirror=0;mirror<2;++mirror) {

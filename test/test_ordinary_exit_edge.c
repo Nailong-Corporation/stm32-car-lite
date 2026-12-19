@@ -344,9 +344,7 @@ static void synthetic_continuation(float capture_d)
     }
     CHECK(car.route.state==ROUTE_EXECUTING && car.route.turn_approaching);
     CHECK(route_current_action(&car.route)==LEFT && car.route.index==13);
-    /* 2026-11-11 special case (user-authorized): this resistor-then-corner row
-     * places the pivot on the geometric corner instead of 9 cm after the
-     * confirmation, so the exit line is not missed. */
+    /* Check the corner following the resistor pattern. */
     float corner_cm=car.route.origin_cm+route[13].segment_length_cm+ROUTE_WAYPOINT_MARGIN_CM;
     NEAR(car.route.turn_approach_origin_cm,car.route.entry_cm,.004f);
     NEAR(car.route.turn_approach_cm,corner_cm-car.route.entry_cm,.02f);

@@ -1,7 +1,4 @@
-/* HEXAGON entry: pose trigger, straight approach to the vertex and the bounded
- * entry deadline (2026-11-07 pose maneuver).  The ring action is handed over by
- * the encoder/IMU pose (the 24 cm look-ahead bar cannot see a 35 cm vertex in
- * time), then the axle drives straight to one turn-lead short of V0. */
+/* Check HEXAGON entry, approach distance and timeout. */
 #include "route.h"
 #include "motion_config.h"
 #include <assert.h>

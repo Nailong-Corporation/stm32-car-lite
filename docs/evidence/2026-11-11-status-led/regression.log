@@ -1,2 +1,0 @@
-PASS: PC13 status LED is dark during gyro init, steady on when init succeeds, dark when it fails, and off is driven before output mode
-PASS: PC13 status LED is dark during gyro init, steady on when init succeeds, dark when it fails, and off is driven before output mode

@@ -2,9 +2,7 @@
 #include <assert.h>
 #include <stdio.h>
 
-/* 2026-11-08 现场：START 被接受的同一周期用 1 ms tick 读到 5 ms，锁存
- * LINE_STOP_FAULT 后所有 START 都变成 REJECTED_FAULT（按下启动键没反应）。
- * 保护器必须做到：单次略超预算不锁存；连续超预算或单次 2 倍预算才锁存。 */
+/* 检查启动、连续超时和单次严重超时的判定。 */
 static void rearm(TimingGuard *g)
 {
     timing_guard_init(g, 5000U, 0U);
@@ -63,9 +61,7 @@ int main(void)
     assert(!timing_guard_update(&g, 5000U, true));
     assert(g.overrun_streak == 1U && g.fault_us == 0U);
 
-    /* 待机/停车（armed=false）：慢周期只留峰值，不得锁死启动。
-     * 现场价值：START 前 I2C 抖动造成两个慢周期，不能让车在 IDLE 就被锁成
-     * REJECTED_FAULT（那正是“按下启动键没反应”的现场形态）。 */
+    /* 待机时只记录峰值。 */
     rearm(&g);
     assert(!timing_guard_update(&g, 8000U, false));
     assert(!timing_guard_update(&g, 9000U, false));

@@ -1,1 +1,0 @@
-Assertion failed: (corner_node_authorizes_at(109.2f,135.0f)), function test_corner_node_authorizes_before_probe_gate, file test_pose_turn_distance.c, line 174.

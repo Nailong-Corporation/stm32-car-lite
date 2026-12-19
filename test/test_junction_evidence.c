@@ -162,8 +162,7 @@ static void test_captured_component_stop(const char *path)
  route_update(&p,mask(0x18),232.4f,p.entry_heading-1.716f,
               p.component_recovery_ms+COMPONENT_RECOVERY_TIMEOUT_MS);
  CHECK(p.failure==ROUTE_FAILURE_NONE && p.state==ROUTE_EXECUTING && !p.component_recovery_active);
- /* The user now authorizes a one-shot straight recovery through the graphic.
-  * It still cannot complete a turn without line evidence or run forever. */
+ /* Allow one straight recovery through the graphic. */
 }
 
 int main(int argc,char **argv)

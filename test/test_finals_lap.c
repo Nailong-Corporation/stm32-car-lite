@@ -247,11 +247,10 @@ static void simulate(Trial trial, Scores *scores)
             shifted = true;
         }
         mask = read_tape(b.x, b.y, b.h, trial.width);
-        /* DAP 多次缺 S9。持续遮挡及附加左偏为压力假设，不是真值。 */
+        /* 模拟 S9 持续遮挡和附加左偏。 */
         if (trial.drift && p->index >= 24 && p->index <= 28 && !p->return_axis_valid)
             mask &= ~(M > 0 ? 0x0200 : 0x0040);
-        /* 视频中 U0 前有斜亮带。47.35 cm 的掩码来自 DAP，
-         * 持续宽度按 2～3 cm 压测，不假定现场持续时间。 */
+        /* 在八字入口前注入短暂斜亮带。 */
         if (trial.glare && p->index == 28) {
             float progress = f.odometry.distance_cm - p->origin_cm;
             if (progress >= 47 && progress < 47 + trial.width)
@@ -261,7 +260,7 @@ static void simulate(Trial trial, Scores *scores)
             float progress = f.odometry.distance_cm - p->origin_cm;
             if (progress >= 109.f) mask = progress < 112.f ? (M > 0 ? 0xFDC0 : 0x03BF) : 0;
         }
-        /* 现场第 27 步从 114 cm 到确认一直为空。保留真实轮速和惯导。 */
+        /* 模拟第 27 步末段连续失线。 */
         if (trial.last_gap && p->index == 27 &&
             (p->state == ROUTE_FOLLOW || p->state == ROUTE_CANDIDATE) &&
             f.odometry.distance_cm - p->origin_cm >= 114.f)
@@ -421,7 +420,7 @@ static void simulate(Trial trial, Scores *scores)
         bool drive = f.command.enabled && (f.command.left != 0 || f.command.right != 0);
         double throttle = esc_ramp_update(&fan, ESC_ENABLED, line_follow_recommended_esc_throttle(&f),
                                           ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, ESC_SLEW_PER_S, DT);
-        /* 现场数据只覆盖关扇八字。其余路段沿用摩擦模型。 */
+        /* 仅关扇八字使用辨识模型。 */
         bool field_active = model == FIELD && p->return_axis_valid;
         double nl = (field_active ? field_wheel : wheel)(vl, f.command.left, drive, throttle, 1 + trial.mismatch),
                nr = (field_active ? field_wheel : wheel)(vr, f.command.right, drive, throttle, 1 - trial.mismatch);
@@ -494,8 +493,7 @@ static void simulate(Trial trial, Scores *scores)
     scores->max_exit = fmax(scores->max_exit, exit_err);
 }
 
-/* 第二次 DAP 离弧后 56 cm 全空。在已回正、角速度为零时直接检查差速方向，
- * 既覆盖现场收紧量，也覆盖重新规划的最大收紧量。 */
+/* 离弧失线时检查回正后的差速方向。 */
 static void check_blind_return_direction(void)
 {
 #if !ROUTE_FORK_ENABLED
@@ -537,7 +535,7 @@ static void check_blind_return_direction(void)
     }
 }
 
-/* DAP：出弯 12 cm 时开始正常巡线，但缺少回程白线。 */
+/* 出弯后模拟回程白线缺失。 */
 static void check_eight_return_capture(void)
 {
     RoutePlanner p;
@@ -576,7 +574,7 @@ static void check_eight_return_capture(void)
         assert(p.index == 31 && p.state == ROUTE_CLEARING && !p.return_line_visible && p.exit_count == 0);
     }
 
-    /* 现场 0x001F 只证明扫到 S0..S4。用估计横偏和合成连续帧覆盖续接。 */
+    /* 用合成的内侧边线检查续接。 */
     const GrayObservation edge = gray_classify(M > 0 ? 0xf800 : 0x001f, true, 0);
     float edge_y = line_y - M * 4.8159f;
     RoutePlanner recaptured = p;
@@ -654,7 +652,7 @@ static void check_triangle_center_entry(void)
     if (GRAY_IGNORE_S9) assert(p.state == ROUTE_EXECUTING && !p.triangle_x_corrected);
 }
 
-/* 第 5 步到达实车的约 30 cm 失线边界。关停开关后仍要先捕线再重锚。 */
+/* 关闭失线停车时仍须捕线后重锚。 */
 static void check_triangle_exit_loss_switch(void)
 {
     RoutePlanner p;
@@ -724,8 +722,7 @@ int main(int argc, char **argv)
         if (recovery.failures) return 1;
         if (!ESC_ENABLED) return 0;
         check_blind_return_direction();
-        /* 近似 DAP 的下环外扩和短接距离。横移取假设值，检查整个出口和首次见线。
-         * 无横移时另验现用固件能找回外侧的线，不拿超窗交接冒充捕线。 */
+        /* 模拟下环外扩和短接，检查出口与首次捕线。 */
         Scores wide = {0};
         for (int run = 0; run <= 1; run++)
             for (int w = 0; w < 3; w++)

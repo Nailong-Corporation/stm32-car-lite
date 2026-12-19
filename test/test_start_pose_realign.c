@@ -5,16 +5,7 @@
 #include <math.h>
 #include <stdio.h>
 
-/* 2026-11-08 现场：在线上按 START 立刻左转，而不是先直行。
- *
- * 根因：位姿导航假设「START 瞬间相对航向 = 0、里程位姿 = 0」（world = h − π/2）。
- * 上电后再把车搬上赛道会转动车体，IMU 相对航向在 START 时已不是 0。若搬动前后
- * 车头差接近 180°，第一行 waypoint 被换算到车后：bar_proj<0 且 lateral 很小，
- * 位姿触发在 d = 0 就判为 passed → accept_target → 立即执行第一行的左转
- * （旧实现实测：START 后立刻 ROUTE_EXECUTING、LINE_JUNCTION、里程 0.00 cm）。
- *
- * 回归：START 必须重新对齐航向零点与里程位姿，起步若干厘米内不得进入动作，
- * 且 waypoint 仍在前方（pose_gap_bar_cm 远大于 2.5 cm 确认半径）。 */
+/* 发车时将 IMU 相对航向归零，待机转动车体不应触发转弯。 */
 
 static const RouteStep table[] = {
     { 100.0f, 1, CUSTOM_TURN, 50, 50.0f, -90.0f, false, 0.0f }, /* 与生产第 0 行同形 */
@@ -22,15 +13,13 @@ static const RouteStep table[] = {
 };
 static const size_t table_count = sizeof(table) / sizeof(table[0]);
 
-/* 段长 0 的行（距离 0 = 只按灰度节点计数）没有角点，位姿不得代替灰度交棒：
- * 2026-11-08 11:35 现场表把第 0 行改成 0 cm 后，waypoint 退化到起点前 5 cm，
- * 位姿在 d=0 就判 passed → 一按 START 立刻左转。 */
+/* 零段长只按节点计数，禁止位姿触发。 */
 static const RouteStep zero_len_table[] = {
     { 0.0f, 1, CUSTOM_TURN, 50, 50.0f, -90.0f, false, 0.0f },
     { 50.0f, 1, STOP, 50, 50.0f, 0.0f, false, 0.0f },
 };
 
-/* 上电后到按下 START 之间车体被转过的角度（相对航向）。π 是现场那种“掉头摆车”的情形。 */
+/* 模拟待机期间转动车体。 */
 static const float boot_yaws[] = { 0.0f, 3.0f, (float)M_PI, -2.0f };
 
 static GrayObservation center_line(void)
@@ -60,7 +49,7 @@ static void run_case(float boot_yaw)
     /* START 已把航向零点对齐到当前 IMU 读数，位姿从 0 开始。 */
     assert(fabsf(f.odometry.heading_rad) < 1e-3f);
     assert(fabsf(f.odometry.x_cm) < 1e-3f && fabsf(f.odometry.y_cm) < 1e-3f);
-    assert(f.route.state == ROUTE_FOLLOW); /* 旧实现在这里已是 ROUTE_EXECUTING */
+    assert(f.route.state == ROUTE_FOLLOW); /* 发车后保持直行。 */
 
     /* 起步后前进约 5 cm：waypoint 必须仍在前方，不能被当成“已过”。 */
     const float per_count = 3.14159265359f * LEFT_WHEEL_DIAMETER_CM /
@@ -99,7 +88,7 @@ static void run_zero_length_case(void)
         line_follow_update_heading(&f, center_line(), (EncoderCounts){0},
                                    i * CONTROL_PERIOD_MS, .005f, i == 10, true, 0.0f);
     assert(f.start_result == LINE_START_ACCEPTED && f.state == LINE_TRACKING);
-    assert(f.route.state == ROUTE_FOLLOW); /* 旧实现：d=0 就 ROUTE_EXECUTING */
+    assert(f.route.state == ROUTE_FOLLOW); /* 起点不得触发转弯。 */
     const float per_count = 3.14159265359f * LEFT_WHEEL_DIAMETER_CM /
         LEFT_COUNTS_PER_WHEEL_REV * ODOMETRY_DISTANCE_SCALE;
     const int counts_per_cycle = (int)lroundf(0.25f / per_count);

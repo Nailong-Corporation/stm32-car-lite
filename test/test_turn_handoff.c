@@ -46,8 +46,7 @@ static void test_early_strong_evidence(void)
   update(&p,&d,&t,branch,0,2);CHECK(p.junctions_seen==0);
   update(&p,&d,&t,branch,0,1);CHECK(p.junctions_seen==1 && p.passing_junction);
   s[0].junction_count=1;init(&p,s,2);d=0;t=0;update(&p,&d,&t,0x18,0,4);
-  /* The outer-only weak edge was retired on the 2026-11-06 track: printed
-   * transistor V arms produce exactly that two-channel shape. */
+  /* Exclude isolated weak edges from junction evidence. */
   update(&p,&d,&t,mirror?0xc0:0x03,0,3);CHECK(p.junctions_seen==0);
   update(&p,&d,&t,mirror?0xc0:0x03,0,1);CHECK(p.junctions_seen==0);
   init(&p,s,2);d=0;t=0;update(&p,&d,&t,0x18,0,4);

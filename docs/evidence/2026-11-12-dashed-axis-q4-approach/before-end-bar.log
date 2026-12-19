@@ -1,2 +1,0 @@
-FAIL end_bar_after_blank:143: follow.route.state == ROUTE_CANDIDATE
-FAIL main:171: end_bar_after_blank(row) == 0

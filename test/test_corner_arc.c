@@ -357,11 +357,7 @@ static void test_post_turn_stability_before_fast_accel(void)
 }
 
 #if POSE_NAV_ENABLED
-/* Regression for 2026-11-19 DAP field failure (Row 2 left -90 deg arc):
- * When entry heading deviates by -0.188 rad (-10.8 deg) from pose_seg_heading_rad,
- * corner arc must NOT snap arc_base_heading_rad to pose_seg_heading_rad (which
- * steered opposite before entry and exited early at -78.5 deg). It must complete
- * the full -90 deg turn relative to actual entry heading. */
+/* Check a left quarter-turn arc and its exit. */
 static void test_skewed_entry_must_not_exit_early(void)
 {
     const RouteStep steps[] = {

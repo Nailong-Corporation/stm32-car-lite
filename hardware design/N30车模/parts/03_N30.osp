@@ -1,0 +1,2282 @@
+{
+  "requireExact": true,
+  "version": 18,
+  "title": "03_N30",
+  "units": "mm",
+  "sketches": [
+    {
+      "id": "sk2",
+      "name": "草图1",
+      "support": "右视基准面 +23.97mm",
+      "plane": {
+        "origin": {
+          "x": 23.97,
+          "y": 0,
+          "z": 0
+        },
+        "xdir": {
+          "x": 0,
+          "y": 0,
+          "z": -1
+        },
+        "ydir": {
+          "x": 0,
+          "y": 1,
+          "z": 0
+        }
+      },
+      "entities": [
+        {
+          "id": "e3",
+          "kind": "line",
+          "pts": [
+            {
+              "x": -2.35,
+              "y": -5
+            },
+            {
+              "x": 2.35,
+              "y": -5
+            }
+          ]
+        },
+        {
+          "id": "e4",
+          "kind": "arc",
+          "pts": [
+            {
+              "x": 2.35,
+              "y": -1.35
+            },
+            {
+              "x": 2.35,
+              "y": -5
+            },
+            {
+              "x": 6,
+              "y": -1.35
+            }
+          ]
+        },
+        {
+          "id": "e5",
+          "kind": "line",
+          "pts": [
+            {
+              "x": 6,
+              "y": -1.35
+            },
+            {
+              "x": 6,
+              "y": 1.35
+            }
+          ]
+        },
+        {
+          "id": "e6",
+          "kind": "arc",
+          "pts": [
+            {
+              "x": 2.35,
+              "y": 1.35
+            },
+            {
+              "x": 6,
+              "y": 1.35
+            },
+            {
+              "x": 2.35,
+              "y": 5
+            }
+          ]
+        },
+        {
+          "id": "e7",
+          "kind": "line",
+          "pts": [
+            {
+              "x": 2.35,
+              "y": 5
+            },
+            {
+              "x": -2.35,
+              "y": 5
+            }
+          ]
+        },
+        {
+          "id": "e8",
+          "kind": "arc",
+          "pts": [
+            {
+              "x": -2.35,
+              "y": 1.35
+            },
+            {
+              "x": -2.35,
+              "y": 5
+            },
+            {
+              "x": -6,
+              "y": 1.35
+            }
+          ]
+        },
+        {
+          "id": "e9",
+          "kind": "line",
+          "pts": [
+            {
+              "x": -6,
+              "y": 1.35
+            },
+            {
+              "x": -6,
+              "y": -1.35
+            }
+          ]
+        },
+        {
+          "id": "e10",
+          "kind": "arc",
+          "pts": [
+            {
+              "x": -2.35,
+              "y": -1.35
+            },
+            {
+              "x": -6,
+              "y": -1.35
+            },
+            {
+              "x": -2.35,
+              "y": -5
+            }
+          ]
+        }
+      ],
+      "constraints": null,
+      "hidden": true
+    },
+    {
+      "id": "sk12",
+      "name": "草图2",
+      "support": "右视基准面 +22.55mm",
+      "plane": {
+        "origin": {
+          "x": 22.55,
+          "y": 0,
+          "z": 0
+        },
+        "xdir": {
+          "x": 0,
+          "y": 0,
+          "z": -1
+        },
+        "ydir": {
+          "x": 0,
+          "y": 1,
+          "z": 0
+        }
+      },
+      "entities": [
+        {
+          "id": "e13",
+          "kind": "line",
+          "pts": [
+            {
+              "x": -2.3,
+              "y": -4.85
+            },
+            {
+              "x": 2.3,
+              "y": -4.85
+            }
+          ]
+        },
+        {
+          "id": "e14",
+          "kind": "arc",
+          "pts": [
+            {
+              "x": 2.3,
+              "y": -1.2999999999999998
+            },
+            {
+              "x": 2.3,
+              "y": -4.85
+            },
+            {
+              "x": 5.85,
+              "y": -1.2999999999999998
+            }
+          ]
+        },
+        {
+          "id": "e15",
+          "kind": "line",
+          "pts": [
+            {
+              "x": 5.85,
+              "y": -1.2999999999999998
+            },
+            {
+              "x": 5.85,
+              "y": 1.2999999999999998
+            }
+          ]
+        },
+        {
+          "id": "e16",
+          "kind": "arc",
+          "pts": [
+            {
+              "x": 2.3,
+              "y": 1.2999999999999998
+            },
+            {
+              "x": 5.85,
+              "y": 1.2999999999999998
+            },
+            {
+              "x": 2.3,
+              "y": 4.85
+            }
+          ]
+        },
+        {
+          "id": "e17",
+          "kind": "line",
+          "pts": [
+            {
+              "x": 2.3,
+              "y": 4.85
+            },
+            {
+              "x": -2.3,
+              "y": 4.85
+            }
+          ]
+        },
+        {
+          "id": "e18",
+          "kind": "arc",
+          "pts": [
+            {
+              "x": -2.3,
+              "y": 1.2999999999999998
+            },
+            {
+              "x": -2.3,
+              "y": 4.85
+            },
+            {
+              "x": -5.85,
+              "y": 1.2999999999999998
+            }
+          ]
+        },
+        {
+          "id": "e19",
+          "kind": "line",
+          "pts": [
+            {
+              "x": -5.85,
+              "y": 1.2999999999999998
+            },
+            {
+              "x": -5.85,
+              "y": -1.2999999999999998
+            }
+          ]
+        },
+        {
+          "id": "e20",
+          "kind": "arc",
+          "pts": [
+            {
+              "x": -2.3,
+              "y": -1.2999999999999998
+            },
+            {
+              "x": -5.85,
+              "y": -1.2999999999999998
+            },
+            {
+              "x": -2.3,
+              "y": -4.85
+            }
+          ]
+        }
+      ],
+      "constraints": null,
+      "hidden": true
+    },
+    {
+      "id": "sk22",
+      "name": "草图3",
+      "support": "右视基准面 +20.00mm",
+      "plane": {
+        "origin": {
+          "x": 20,
+          "y": 0,
+          "z": 0
+        },
+        "xdir": {
+          "x": 0,
+          "y": 0,
+          "z": -1
+        },
+        "ydir": {
+          "x": 0,
+          "y": 1,
+          "z": 0
+        }
+      },
+      "entities": [
+        {
+          "id": "e23",
+          "kind": "circle",
+          "pts": [
+            {
+              "x": 0,
+              "y": 0
+            }
+          ],
+          "radius": 1
+        }
+      ],
+      "constraints": null,
+      "hidden": true
+    },
+    {
+      "id": "sk25",
+      "name": "草图4",
+      "support": "右视基准面 +20.25mm",
+      "plane": {
+        "origin": {
+          "x": 20.25,
+          "y": 0,
+          "z": 0
+        },
+        "xdir": {
+          "x": 0,
+          "y": 0,
+          "z": -1
+        },
+        "ydir": {
+          "x": 0,
+          "y": 1,
+          "z": 0
+        }
+      },
+      "entities": [
+        {
+          "id": "e26",
+          "kind": "circle",
+          "pts": [
+            {
+              "x": 0,
+              "y": 0
+            }
+          ],
+          "radius": 4.35
+        },
+        {
+          "id": "e27",
+          "kind": "circle",
+          "pts": [
+            {
+              "x": 0,
+              "y": 0
+            }
+          ],
+          "radius": 1
+        }
+      ],
+      "constraints": null,
+      "hidden": true
+    },
+    {
+      "id": "sk29",
+      "name": "草图5",
+      "support": "上视基准面 -0.90mm",
+      "plane": {
+        "origin": {
+          "x": 0,
+          "y": -0.9,
+          "z": 0
+        },
+        "xdir": {
+          "x": 1,
+          "y": 0,
+          "z": 0
+        },
+        "ydir": {
+          "x": 0,
+          "y": 0,
+          "z": -1
+        }
+      },
+      "entities": [
+        {
+          "id": "e30",
+          "kind": "line",
+          "pts": [
+            {
+              "x": 20.2,
+              "y": -5.295
+            },
+            {
+              "x": 22.55,
+              "y": -5.295
+            }
+          ]
+        },
+        {
+          "id": "e31",
+          "kind": "line",
+          "pts": [
+            {
+              "x": 22.55,
+              "y": -5.295
+            },
+            {
+              "x": 22.55,
+              "y": -4.945
+            }
+          ]
+        },
+        {
+          "id": "e32",
+          "kind": "line",
+          "pts": [
+            {
+              "x": 22.55,
+              "y": -4.945
+            },
+            {
+              "x": 20.2,
+              "y": -4.945
+            }
+          ]
+        },
+        {
+          "id": "e33",
+          "kind": "line",
+          "pts": [
+            {
+              "x": 20.2,
+              "y": -4.945
+            },
+            {
+              "x": 20.2,
+              "y": -5.295
+            }
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "id": "k34",
+          "kind": "horizontal",
+          "a": {
+            "entity": "",
+            "point": 0
+          },
+          "b": {
+            "entity": "",
+            "point": 0
+          },
+          "refs": [
+            "e30"
+          ],
+          "driving": true,
+          "pos": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        {
+          "id": "k35",
+          "kind": "vertical",
+          "a": {
+            "entity": "",
+            "point": 0
+          },
+          "b": {
+            "entity": "",
+            "point": 0
+          },
+          "refs": [
+            "e31"
+          ],
+          "driving": true,
+          "pos": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        {
+          "id": "k36",
+          "kind": "horizontal",
+          "a": {
+            "entity": "",
+            "point": 0
+          },
+          "b": {
+            "entity": "",
+            "point": 0
+          },
+          "refs": [
+            "e32"
+          ],
+          "driving": true,
+          "pos": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        {
+          "id": "k37",
+          "kind": "vertical",
+          "a": {
+            "entity": "",
+            "point": 0
+          },
+          "b": {
+            "entity": "",
+            "point": 0
+          },
+          "refs": [
+            "e33"
+          ],
+          "driving": true,
+          "pos": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        {
+          "id": "k38",
+          "kind": "coincident",
+          "a": {
+            "entity": "e30",
+            "point": 1
+          },
+          "b": {
+            "entity": "e31",
+            "point": 0
+          },
+          "driving": true,
+          "pos": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        {
+          "id": "k39",
+          "kind": "coincident",
+          "a": {
+            "entity": "e31",
+            "point": 1
+          },
+          "b": {
+            "entity": "e32",
+            "point": 0
+          },
+          "driving": true,
+          "pos": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        {
+          "id": "k40",
+          "kind": "coincident",
+          "a": {
+            "entity": "e32",
+            "point": 1
+          },
+          "b": {
+            "entity": "e33",
+            "point": 0
+          },
+          "driving": true,
+          "pos": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        {
+          "id": "k41",
+          "kind": "coincident",
+          "a": {
+            "entity": "e33",
+            "point": 1
+          },
+          "b": {
+            "entity": "e30",
+            "point": 0
+          },
+          "driving": true,
+          "pos": {
+            "x": 0,
+            "y": 0
+          }
+        }
+      ],
+      "hidden": true
+    },
+    {
+      "id": "sk43",
+      "name": "草图6",
+      "support": "上视基准面 -0.90mm",
+      "plane": {
+        "origin": {
+          "x": 0,
+          "y": -0.9,
+          "z": 0
+        },
+        "xdir": {
+          "x": 1,
+          "y": 0,
+          "z": 0
+        },
+        "ydir": {
+          "x": 0,
+          "y": 0,
+          "z": -1
+        }
+      },
+      "entities": [
+        {
+          "id": "e44",
+          "kind": "line",
+          "pts": [
+            {
+              "x": 20.2,
+              "y": 4.945
+            },
+            {
+              "x": 22.55,
+              "y": 4.945
+            }
+          ]
+        },
+        {
+          "id": "e45",
+          "kind": "line",
+          "pts": [
+            {
+              "x": 22.55,
+              "y": 4.945
+            },
+            {
+              "x": 22.55,
+              "y": 5.295
+            }
+          ]
+        },
+        {
+          "id": "e46",
+          "kind": "line",
+          "pts": [
+            {
+              "x": 22.55,
+              "y": 5.295
+            },
+            {
+              "x": 20.2,
+              "y": 5.295
+            }
+          ]
+        },
+        {
+          "id": "e47",
+          "kind": "line",
+          "pts": [
+            {
+              "x": 20.2,
+              "y": 5.295
+            },
+            {
+              "x": 20.2,
+              "y": 4.945
+            }
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "id": "k48",
+          "kind": "horizontal",
+          "a": {
+            "entity": "",
+            "point": 0
+          },
+          "b": {
+            "entity": "",
+            "point": 0
+          },
+          "refs": [
+            "e44"
+          ],
+          "driving": true,
+          "pos": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        {
+          "id": "k49",
+          "kind": "vertical",
+          "a": {
+            "entity": "",
+            "point": 0
+          },
+          "b": {
+            "entity": "",
+            "point": 0
+          },
+          "refs": [
+            "e45"
+          ],
+          "driving": true,
+          "pos": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        {
+          "id": "k50",
+          "kind": "horizontal",
+          "a": {
+            "entity": "",
+            "point": 0
+          },
+          "b": {
+            "entity": "",
+            "point": 0
+          },
+          "refs": [
+            "e46"
+          ],
+          "driving": true,
+          "pos": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        {
+          "id": "k51",
+          "kind": "vertical",
+          "a": {
+            "entity": "",
+            "point": 0
+          },
+          "b": {
+            "entity": "",
+            "point": 0
+          },
+          "refs": [
+            "e47"
+          ],
+          "driving": true,
+          "pos": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        {
+          "id": "k52",
+          "kind": "coincident",
+          "a": {
+            "entity": "e44",
+            "point": 1
+          },
+          "b": {
+            "entity": "e45",
+            "point": 0
+          },
+          "driving": true,
+          "pos": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        {
+          "id": "k53",
+          "kind": "coincident",
+          "a": {
+            "entity": "e45",
+            "point": 1
+          },
+          "b": {
+            "entity": "e46",
+            "point": 0
+          },
+          "driving": true,
+          "pos": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        {
+          "id": "k54",
+          "kind": "coincident",
+          "a": {
+            "entity": "e46",
+            "point": 1
+          },
+          "b": {
+            "entity": "e47",
+            "point": 0
+          },
+          "driving": true,
+          "pos": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        {
+          "id": "k55",
+          "kind": "coincident",
+          "a": {
+            "entity": "e47",
+            "point": 1
+          },
+          "b": {
+            "entity": "e44",
+            "point": 0
+          },
+          "driving": true,
+          "pos": {
+            "x": 0,
+            "y": 0
+          }
+        }
+      ],
+      "hidden": true
+    },
+    {
+      "id": "sk57",
+      "name": "草图7",
+      "support": "右视基准面 +43.97mm",
+      "plane": {
+        "origin": {
+          "x": 43.97,
+          "y": 0,
+          "z": 0
+        },
+        "xdir": {
+          "x": 0,
+          "y": 0,
+          "z": -1
+        },
+        "ydir": {
+          "x": 0,
+          "y": 1,
+          "z": 0
+        }
+      },
+      "entities": [
+        {
+          "id": "e58",
+          "kind": "line",
+          "pts": [
+            {
+              "x": -4.8,
+              "y": -5
+            },
+            {
+              "x": 4.8,
+              "y": -5
+            }
+          ]
+        },
+        {
+          "id": "e59",
+          "kind": "arc",
+          "pts": [
+            {
+              "x": 4.8,
+              "y": -3.8
+            },
+            {
+              "x": 4.8,
+              "y": -5
+            },
+            {
+              "x": 6,
+              "y": -3.8
+            }
+          ]
+        },
+        {
+          "id": "e60",
+          "kind": "line",
+          "pts": [
+            {
+              "x": 6,
+              "y": -3.8
+            },
+            {
+              "x": 6,
+              "y": 3.8
+            }
+          ]
+        },
+        {
+          "id": "e61",
+          "kind": "arc",
+          "pts": [
+            {
+              "x": 4.8,
+              "y": 3.8
+            },
+            {
+              "x": 6,
+              "y": 3.8
+            },
+            {
+              "x": 4.8,
+              "y": 5
+            }
+          ]
+        },
+        {
+          "id": "e62",
+          "kind": "line",
+          "pts": [
+            {
+              "x": 4.8,
+              "y": 5
+            },
+            {
+              "x": -4.8,
+              "y": 5
+            }
+          ]
+        },
+        {
+          "id": "e63",
+          "kind": "arc",
+          "pts": [
+            {
+              "x": -4.8,
+              "y": 3.8
+            },
+            {
+              "x": -4.8,
+              "y": 5
+            },
+            {
+              "x": -6,
+              "y": 3.8
+            }
+          ]
+        },
+        {
+          "id": "e64",
+          "kind": "line",
+          "pts": [
+            {
+              "x": -6,
+              "y": 3.8
+            },
+            {
+              "x": -6,
+              "y": -3.8
+            }
+          ]
+        },
+        {
+          "id": "e65",
+          "kind": "arc",
+          "pts": [
+            {
+              "x": -4.8,
+              "y": -3.8
+            },
+            {
+              "x": -6,
+              "y": -3.8
+            },
+            {
+              "x": -4.8,
+              "y": -5
+            }
+          ]
+        }
+      ],
+      "constraints": null,
+      "hidden": true
+    },
+    {
+      "id": "sk67",
+      "name": "草图8",
+      "support": "右视基准面 +51.97mm",
+      "plane": {
+        "origin": {
+          "x": 51.97,
+          "y": 0,
+          "z": 0
+        },
+        "xdir": {
+          "x": 0,
+          "y": 0,
+          "z": -1
+        },
+        "ydir": {
+          "x": 0,
+          "y": 1,
+          "z": 0
+        }
+      },
+      "entities": [
+        {
+          "id": "e68",
+          "kind": "line",
+          "pts": [
+            {
+              "x": -4.8,
+              "y": -5
+            },
+            {
+              "x": 4.8,
+              "y": -5
+            }
+          ]
+        },
+        {
+          "id": "e69",
+          "kind": "arc",
+          "pts": [
+            {
+              "x": 4.8,
+              "y": -3.8
+            },
+            {
+              "x": 4.8,
+              "y": -5
+            },
+            {
+              "x": 6,
+              "y": -3.8
+            }
+          ]
+        },
+        {
+          "id": "e70",
+          "kind": "line",
+          "pts": [
+            {
+              "x": 6,
+              "y": -3.8
+            },
+            {
+              "x": 6,
+              "y": 3.8
+            }
+          ]
+        },
+        {
+          "id": "e71",
+          "kind": "arc",
+          "pts": [
+            {
+              "x": 4.8,
+              "y": 3.8
+            },
+            {
+              "x": 6,
+              "y": 3.8
+            },
+            {
+              "x": 4.8,
+              "y": 5
+            }
+          ]
+        },
+        {
+          "id": "e72",
+          "kind": "line",
+          "pts": [
+            {
+              "x": 4.8,
+              "y": 5
+            },
+            {
+              "x": -4.8,
+              "y": 5
+            }
+          ]
+        },
+        {
+          "id": "e73",
+          "kind": "arc",
+          "pts": [
+            {
+              "x": -4.8,
+              "y": 3.8
+            },
+            {
+              "x": -4.8,
+              "y": 5
+            },
+            {
+              "x": -6,
+              "y": 3.8
+            }
+          ]
+        },
+        {
+          "id": "e74",
+          "kind": "line",
+          "pts": [
+            {
+              "x": -6,
+              "y": 3.8
+            },
+            {
+              "x": -6,
+              "y": -3.8
+            }
+          ]
+        },
+        {
+          "id": "e75",
+          "kind": "arc",
+          "pts": [
+            {
+              "x": -4.8,
+              "y": -3.8
+            },
+            {
+              "x": -6,
+              "y": -3.8
+            },
+            {
+              "x": -4.8,
+              "y": -5
+            }
+          ]
+        },
+        {
+          "id": "e76",
+          "kind": "circle",
+          "pts": [
+            {
+              "x": -4.5,
+              "y": 0
+            }
+          ],
+          "radius": 0.8
+        },
+        {
+          "id": "e77",
+          "kind": "circle",
+          "pts": [
+            {
+              "x": 4.5,
+              "y": 0
+            }
+          ],
+          "radius": 0.8
+        }
+      ],
+      "constraints": null,
+      "hidden": true
+    },
+    {
+      "id": "sk79",
+      "name": "草图9",
+      "support": "右视基准面 +44.97mm",
+      "plane": {
+        "origin": {
+          "x": 44.97,
+          "y": 0,
+          "z": 0
+        },
+        "xdir": {
+          "x": 0,
+          "y": 0,
+          "z": -1
+        },
+        "ydir": {
+          "x": 0,
+          "y": 1,
+          "z": 0
+        }
+      },
+      "entities": [
+        {
+          "id": "e80",
+          "kind": "circle",
+          "pts": [
+            {
+              "x": 4.2,
+              "y": -3
+            }
+          ],
+          "radius": 0.88
+        }
+      ],
+      "constraints": null,
+      "hidden": true
+    },
+    {
+      "id": "sk82",
+      "name": "草图10",
+      "support": "右视基准面 +44.97mm",
+      "plane": {
+        "origin": {
+          "x": 44.97,
+          "y": 0,
+          "z": 0
+        },
+        "xdir": {
+          "x": 0,
+          "y": 0,
+          "z": -1
+        },
+        "ydir": {
+          "x": 0,
+          "y": 1,
+          "z": 0
+        }
+      },
+      "entities": [
+        {
+          "id": "e83",
+          "kind": "circle",
+          "pts": [
+            {
+              "x": -4.2,
+              "y": 3
+            }
+          ],
+          "radius": 0.88
+        }
+      ],
+      "constraints": null,
+      "hidden": true
+    },
+    {
+      "id": "sk85",
+      "name": "草图11",
+      "support": "右视基准面 +44.97mm",
+      "plane": {
+        "origin": {
+          "x": 44.97,
+          "y": 0,
+          "z": 0
+        },
+        "xdir": {
+          "x": 0,
+          "y": 0,
+          "z": -1
+        },
+        "ydir": {
+          "x": 0,
+          "y": 1,
+          "z": 0
+        }
+      },
+      "entities": [
+        {
+          "id": "e86",
+          "kind": "circle",
+          "pts": [
+            {
+              "x": 0,
+              "y": 0
+            }
+          ],
+          "radius": 2.65
+        }
+      ],
+      "constraints": null,
+      "hidden": true
+    },
+    {
+      "id": "sk88",
+      "name": "草图12",
+      "support": "右视基准面 +46.70mm",
+      "plane": {
+        "origin": {
+          "x": 46.7,
+          "y": 0,
+          "z": 0
+        },
+        "xdir": {
+          "x": 0,
+          "y": 0,
+          "z": -1
+        },
+        "ydir": {
+          "x": 0,
+          "y": 1,
+          "z": 0
+        }
+      },
+      "entities": [
+        {
+          "id": "e89",
+          "kind": "circle",
+          "pts": [
+            {
+              "x": 0,
+              "y": 0
+            }
+          ],
+          "radius": 3.8
+        }
+      ],
+      "constraints": null,
+      "hidden": true
+    },
+    {
+      "id": "sk91",
+      "name": "草图13",
+      "support": "右视基准面 +48.10mm",
+      "plane": {
+        "origin": {
+          "x": 48.1,
+          "y": 0,
+          "z": 0
+        },
+        "xdir": {
+          "x": 0,
+          "y": 0,
+          "z": -1
+        },
+        "ydir": {
+          "x": 0,
+          "y": 1,
+          "z": 0
+        }
+      },
+      "entities": [
+        {
+          "id": "e92",
+          "kind": "circle",
+          "pts": [
+            {
+              "x": 0,
+              "y": 0
+            }
+          ],
+          "radius": 1.5
+        }
+      ],
+      "constraints": null,
+      "hidden": true
+    },
+    {
+      "id": "sk94",
+      "name": "草图14",
+      "support": "右视基准面 +50.40mm",
+      "plane": {
+        "origin": {
+          "x": 50.4,
+          "y": 0,
+          "z": 0
+        },
+        "xdir": {
+          "x": 0,
+          "y": 0,
+          "z": -1
+        },
+        "ydir": {
+          "x": 0,
+          "y": 1,
+          "z": 0
+        }
+      },
+      "entities": [
+        {
+          "id": "e95",
+          "kind": "circle",
+          "pts": [
+            {
+              "x": 0,
+              "y": 0
+            }
+          ],
+          "radius": 3.9
+        }
+      ],
+      "constraints": null,
+      "hidden": true
+    },
+    {
+      "id": "sk97",
+      "name": "草图15",
+      "support": "右视基准面 +52.97mm",
+      "plane": {
+        "origin": {
+          "x": 52.97,
+          "y": 0,
+          "z": 0
+        },
+        "xdir": {
+          "x": 0,
+          "y": 0,
+          "z": -1
+        },
+        "ydir": {
+          "x": 0,
+          "y": 1,
+          "z": 0
+        }
+      },
+      "entities": [
+        {
+          "id": "e98",
+          "kind": "circle",
+          "pts": [
+            {
+              "x": 0,
+              "y": 0
+            }
+          ],
+          "radius": 2.5
+        }
+      ],
+      "constraints": null,
+      "hidden": true
+    },
+    {
+      "id": "sk100",
+      "name": "草图16",
+      "support": "右视基准面 +53.77mm",
+      "plane": {
+        "origin": {
+          "x": 53.77,
+          "y": 0,
+          "z": 0
+        },
+        "xdir": {
+          "x": 0,
+          "y": 0,
+          "z": -1
+        },
+        "ydir": {
+          "x": 0,
+          "y": 1,
+          "z": 0
+        }
+      },
+      "entities": [
+        {
+          "id": "e101",
+          "kind": "circle",
+          "pts": [
+            {
+              "x": 0,
+              "y": 0
+            }
+          ],
+          "radius": 1
+        }
+      ],
+      "constraints": null,
+      "hidden": true
+    }
+  ],
+  "features": [
+    {
+      "profileNames": {
+        "3:sk2:arc:e10": "f11:side:0:0:7",
+        "3:sk2:arc:e4": "f11:side:0:0:1",
+        "3:sk2:arc:e6": "f11:side:0:0:3",
+        "3:sk2:arc:e8": "f11:side:0:0:5",
+        "3:sk2:line:e3": "f11:side:0:0:0",
+        "3:sk2:line:e5": "f11:side:0:0:2",
+        "3:sk2:line:e7": "f11:side:0:0:4",
+        "3:sk2:line:e9": "f11:side:0:0:6"
+      },
+      "id": "f11",
+      "name": "01  N30 机壳  20 × 10 × 12",
+      "kind": "extrude",
+      "sketchId": "sk2",
+      "op": "boss",
+      "depth": 20,
+      "reverse": false,
+      "midplane": false,
+      "both": false,
+      "angle": 0,
+      "axis": "",
+      "through": false,
+      "holeDiameter": 0,
+      "counterbore": 0,
+      "counterboreDepth": 0,
+      "countersink": 0,
+      "countersinkAngle": 0,
+      "sourceFeature": "",
+      "count": 0,
+      "spacing": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "spacing2": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "distance": 0,
+      "radius": 0,
+      "delta": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "rotOrigin": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "suppressed": false
+    },
+    {
+      "profileNames": {
+        "4:sk12:arc:e14": "f21:side:0:0:1",
+        "4:sk12:arc:e16": "f21:side:0:0:3",
+        "4:sk12:arc:e18": "f21:side:0:0:5",
+        "4:sk12:arc:e20": "f21:side:0:0:7",
+        "4:sk12:line:e13": "f21:side:0:0:0",
+        "4:sk12:line:e15": "f21:side:0:0:2",
+        "4:sk12:line:e17": "f21:side:0:0:4",
+        "4:sk12:line:e19": "f21:side:0:0:6"
+      },
+      "id": "f21",
+      "name": "02  电刷端盖",
+      "kind": "extrude",
+      "sketchId": "sk12",
+      "op": "boss",
+      "depth": 1.42,
+      "reverse": false,
+      "midplane": false,
+      "both": false,
+      "angle": 0,
+      "axis": "",
+      "through": false,
+      "holeDiameter": 0,
+      "counterbore": 0,
+      "counterboreDepth": 0,
+      "countersink": 0,
+      "countersinkAngle": 0,
+      "sourceFeature": "",
+      "count": 0,
+      "spacing": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "spacing2": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "distance": 0,
+      "radius": 0,
+      "delta": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "rotOrigin": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "suppressed": false
+    },
+    {
+      "profileNames": {
+        "4:sk22:circle:e23": "f24:side:0:0:0"
+      },
+      "id": "f24",
+      "name": "03  后出轴",
+      "kind": "extrude",
+      "sketchId": "sk22",
+      "op": "boss",
+      "depth": 2.5500000000000007,
+      "reverse": false,
+      "midplane": false,
+      "both": false,
+      "angle": 0,
+      "axis": "",
+      "through": false,
+      "holeDiameter": 0,
+      "counterbore": 0,
+      "counterboreDepth": 0,
+      "countersink": 0,
+      "countersinkAngle": 0,
+      "sourceFeature": "",
+      "count": 0,
+      "spacing": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "spacing2": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "distance": 0,
+      "radius": 0,
+      "delta": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "rotOrigin": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "suppressed": false
+    },
+    {
+      "profileNames": {
+        "4:sk25:circle:e26": "f28:side:0:0:0",
+        "4:sk25:circle:e27": "f28:side:0:1:0"
+      },
+      "id": "f28",
+      "name": "04  磁环",
+      "kind": "extrude",
+      "sketchId": "sk25",
+      "op": "boss",
+      "depth": 1.8,
+      "reverse": false,
+      "midplane": false,
+      "both": false,
+      "angle": 0,
+      "axis": "",
+      "through": false,
+      "holeDiameter": 0,
+      "counterbore": 0,
+      "counterboreDepth": 0,
+      "countersink": 0,
+      "countersinkAngle": 0,
+      "sourceFeature": "",
+      "count": 0,
+      "spacing": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "spacing2": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "distance": 0,
+      "radius": 0,
+      "delta": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "rotOrigin": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "suppressed": false
+    },
+    {
+      "profileNames": {
+        "4:sk29:line:e30": "f42:side:0:0:0",
+        "4:sk29:line:e31": "f42:side:0:0:1",
+        "4:sk29:line:e32": "f42:side:0:0:2",
+        "4:sk29:line:e33": "f42:side:0:0:3"
+      },
+      "id": "f42",
+      "name": "05  接线片 B",
+      "kind": "extrude",
+      "sketchId": "sk29",
+      "op": "boss",
+      "depth": 1.8,
+      "reverse": false,
+      "midplane": false,
+      "both": false,
+      "angle": 0,
+      "axis": "",
+      "through": false,
+      "holeDiameter": 0,
+      "counterbore": 0,
+      "counterboreDepth": 0,
+      "countersink": 0,
+      "countersinkAngle": 0,
+      "sourceFeature": "",
+      "count": 0,
+      "spacing": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "spacing2": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "distance": 0,
+      "radius": 0,
+      "delta": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "rotOrigin": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "suppressed": false
+    },
+    {
+      "profileNames": {
+        "4:sk43:line:e44": "f56:side:0:0:0",
+        "4:sk43:line:e45": "f56:side:0:0:1",
+        "4:sk43:line:e46": "f56:side:0:0:2",
+        "4:sk43:line:e47": "f56:side:0:0:3"
+      },
+      "id": "f56",
+      "name": "05  接线片 A",
+      "kind": "extrude",
+      "sketchId": "sk43",
+      "op": "boss",
+      "depth": 1.8,
+      "reverse": false,
+      "midplane": false,
+      "both": false,
+      "angle": 0,
+      "axis": "",
+      "through": false,
+      "holeDiameter": 0,
+      "counterbore": 0,
+      "counterboreDepth": 0,
+      "countersink": 0,
+      "countersinkAngle": 0,
+      "sourceFeature": "",
+      "count": 0,
+      "spacing": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "spacing2": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "distance": 0,
+      "radius": 0,
+      "delta": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "rotOrigin": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "suppressed": false
+    },
+    {
+      "profileNames": {
+        "4:sk57:arc:e59": "f66:side:0:0:1",
+        "4:sk57:arc:e61": "f66:side:0:0:3",
+        "4:sk57:arc:e63": "f66:side:0:0:5",
+        "4:sk57:arc:e65": "f66:side:0:0:7",
+        "4:sk57:line:e58": "f66:side:0:0:0",
+        "4:sk57:line:e60": "f66:side:0:0:2",
+        "4:sk57:line:e62": "f66:side:0:0:4",
+        "4:sk57:line:e64": "f66:side:0:0:6"
+      },
+      "id": "f66",
+      "name": "06  减速箱后板",
+      "kind": "extrude",
+      "sketchId": "sk57",
+      "op": "boss",
+      "depth": 1,
+      "reverse": false,
+      "midplane": false,
+      "both": false,
+      "angle": 0,
+      "axis": "",
+      "through": false,
+      "holeDiameter": 0,
+      "counterbore": 0,
+      "counterboreDepth": 0,
+      "countersink": 0,
+      "countersinkAngle": 0,
+      "sourceFeature": "",
+      "count": 0,
+      "spacing": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "spacing2": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "distance": 0,
+      "radius": 0,
+      "delta": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "rotOrigin": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "suppressed": false
+    },
+    {
+      "profileNames": {
+        "4:sk67:arc:e69": "f78:side:0:0:1",
+        "4:sk67:arc:e71": "f78:side:0:0:3",
+        "4:sk67:arc:e73": "f78:side:0:0:5",
+        "4:sk67:arc:e75": "f78:side:0:0:7",
+        "4:sk67:circle:e76": "f78:side:0:1:0",
+        "4:sk67:circle:e77": "f78:side:0:2:0",
+        "4:sk67:line:e68": "f78:side:0:0:0",
+        "4:sk67:line:e70": "f78:side:0:0:2",
+        "4:sk67:line:e72": "f78:side:0:0:4",
+        "4:sk67:line:e74": "f78:side:0:0:6"
+      },
+      "id": "f78",
+      "name": "07  减速箱前板",
+      "kind": "extrude",
+      "sketchId": "sk67",
+      "op": "boss",
+      "depth": 1,
+      "reverse": false,
+      "midplane": false,
+      "both": false,
+      "angle": 0,
+      "axis": "",
+      "through": false,
+      "holeDiameter": 0,
+      "counterbore": 0,
+      "counterboreDepth": 0,
+      "countersink": 0,
+      "countersinkAngle": 0,
+      "sourceFeature": "",
+      "count": 0,
+      "spacing": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "spacing2": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "distance": 0,
+      "radius": 0,
+      "delta": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "rotOrigin": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "suppressed": false
+    },
+    {
+      "profileNames": {
+        "4:sk79:circle:e80": "f81:side:0:0:0"
+      },
+      "id": "f81",
+      "name": "08  齿箱撑柱 B",
+      "kind": "extrude",
+      "sketchId": "sk79",
+      "op": "boss",
+      "depth": 7,
+      "reverse": false,
+      "midplane": false,
+      "both": false,
+      "angle": 0,
+      "axis": "",
+      "through": false,
+      "holeDiameter": 0,
+      "counterbore": 0,
+      "counterboreDepth": 0,
+      "countersink": 0,
+      "countersinkAngle": 0,
+      "sourceFeature": "",
+      "count": 0,
+      "spacing": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "spacing2": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "distance": 0,
+      "radius": 0,
+      "delta": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "rotOrigin": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "suppressed": false
+    },
+    {
+      "profileNames": {
+        "4:sk82:circle:e83": "f84:side:0:0:0"
+      },
+      "id": "f84",
+      "name": "08  齿箱撑柱 A",
+      "kind": "extrude",
+      "sketchId": "sk82",
+      "op": "boss",
+      "depth": 7,
+      "reverse": false,
+      "midplane": false,
+      "both": false,
+      "angle": 0,
+      "axis": "",
+      "through": false,
+      "holeDiameter": 0,
+      "counterbore": 0,
+      "counterboreDepth": 0,
+      "countersink": 0,
+      "countersinkAngle": 0,
+      "sourceFeature": "",
+      "count": 0,
+      "spacing": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "spacing2": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "distance": 0,
+      "radius": 0,
+      "delta": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "rotOrigin": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "suppressed": false
+    },
+    {
+      "profileNames": {
+        "4:sk85:circle:e86": "f87:side:0:0:0"
+      },
+      "id": "f87",
+      "name": "09  齿组输入",
+      "kind": "extrude",
+      "sketchId": "sk85",
+      "op": "boss",
+      "depth": 1.730000000000004,
+      "reverse": false,
+      "midplane": false,
+      "both": false,
+      "angle": 0,
+      "axis": "",
+      "through": false,
+      "holeDiameter": 0,
+      "counterbore": 0,
+      "counterboreDepth": 0,
+      "countersink": 0,
+      "countersinkAngle": 0,
+      "sourceFeature": "",
+      "count": 0,
+      "spacing": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "spacing2": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "distance": 0,
+      "radius": 0,
+      "delta": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "rotOrigin": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "suppressed": false
+    },
+    {
+      "profileNames": {
+        "4:sk88:circle:e89": "f90:side:0:0:0"
+      },
+      "id": "f90",
+      "name": "10  齿组中间级",
+      "kind": "extrude",
+      "sketchId": "sk88",
+      "op": "boss",
+      "depth": 1.3999999999999986,
+      "reverse": false,
+      "midplane": false,
+      "both": false,
+      "angle": 0,
+      "axis": "",
+      "through": false,
+      "holeDiameter": 0,
+      "counterbore": 0,
+      "counterboreDepth": 0,
+      "countersink": 0,
+      "countersinkAngle": 0,
+      "sourceFeature": "",
+      "count": 0,
+      "spacing": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "spacing2": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "distance": 0,
+      "radius": 0,
+      "delta": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "rotOrigin": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "suppressed": false
+    },
+    {
+      "profileNames": {
+        "4:sk91:circle:e92": "f93:side:0:0:0"
+      },
+      "id": "f93",
+      "name": "11  齿组轴套",
+      "kind": "extrude",
+      "sketchId": "sk91",
+      "op": "boss",
+      "depth": 2.299999999999997,
+      "reverse": false,
+      "midplane": false,
+      "both": false,
+      "angle": 0,
+      "axis": "",
+      "through": false,
+      "holeDiameter": 0,
+      "counterbore": 0,
+      "counterboreDepth": 0,
+      "countersink": 0,
+      "countersinkAngle": 0,
+      "sourceFeature": "",
+      "count": 0,
+      "spacing": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "spacing2": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "distance": 0,
+      "radius": 0,
+      "delta": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "rotOrigin": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "suppressed": false
+    },
+    {
+      "profileNames": {
+        "4:sk94:circle:e95": "f96:side:0:0:0"
+      },
+      "id": "f96",
+      "name": "12  输出齿盘",
+      "kind": "extrude",
+      "sketchId": "sk94",
+      "op": "boss",
+      "depth": 1.5700000000000003,
+      "reverse": false,
+      "midplane": false,
+      "both": false,
+      "angle": 0,
+      "axis": "",
+      "through": false,
+      "holeDiameter": 0,
+      "counterbore": 0,
+      "counterboreDepth": 0,
+      "countersink": 0,
+      "countersinkAngle": 0,
+      "sourceFeature": "",
+      "count": 0,
+      "spacing": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "spacing2": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "distance": 0,
+      "radius": 0,
+      "delta": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "rotOrigin": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "suppressed": false
+    },
+    {
+      "profileNames": {
+        "4:sk97:circle:e98": "f99:side:0:0:0"
+      },
+      "id": "f99",
+      "name": "13  轴承座",
+      "kind": "extrude",
+      "sketchId": "sk97",
+      "op": "boss",
+      "depth": 0.8000000000000043,
+      "reverse": false,
+      "midplane": false,
+      "both": false,
+      "angle": 0,
+      "axis": "",
+      "through": false,
+      "holeDiameter": 0,
+      "counterbore": 0,
+      "counterboreDepth": 0,
+      "countersink": 0,
+      "countersinkAngle": 0,
+      "sourceFeature": "",
+      "count": 0,
+      "spacing": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "spacing2": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "distance": 0,
+      "radius": 0,
+      "delta": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "rotOrigin": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "suppressed": false
+    },
+    {
+      "profileNames": {
+        "5:sk100:circle:e101": "f102:side:0:0:0"
+      },
+      "id": "f102",
+      "name": "14  输出轴  Ø2",
+      "kind": "extrude",
+      "sketchId": "sk100",
+      "op": "boss",
+      "depth": 9.199999999999996,
+      "reverse": false,
+      "midplane": false,
+      "both": false,
+      "angle": 0,
+      "axis": "",
+      "through": false,
+      "holeDiameter": 0,
+      "counterbore": 0,
+      "counterboreDepth": 0,
+      "countersink": 0,
+      "countersinkAngle": 0,
+      "sourceFeature": "",
+      "count": 0,
+      "spacing": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "spacing2": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "distance": 0,
+      "radius": 0,
+      "delta": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "rotOrigin": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "suppressed": false
+    }
+  ],
+  "nextId": 102,
+  "created": "2026-12-19T11:10:39.887115Z"
+}

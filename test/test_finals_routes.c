@@ -59,7 +59,7 @@ static void test_start_corner(void)
     assert(p.index == 2 && p.state == ROUTE_FOLLOW && !p.junctions_seen);
 }
 
-/* 两次停车末段实测是窄线 0x0D00 和 0x0078/0x00F8。新增分支为合成输入。 */
+/* 检查末段窄线。 */
 static void test_triangle_offset_entry(void)
 {
     const uint16_t lanes[] = {0x0D00, 0x00B0, 0x0078, 0x1E00, 0x00F8, 0x1F00};
@@ -68,7 +68,7 @@ static void test_triangle_offset_entry(void)
         route_init(&p, route, route_count, NULL, NULL);
         route_start(&p, 0, 0);
         p.index = 3;
-        p.origin_cm = 77.2f; /* 实测 U 入口到捕线里程 */
+        p.origin_cm = 77.2f; /* 跨 U 入口到捕线的距离。 */
         route_set_speed(&p, 69, 69);
         uint16_t lane = lanes[k], branch = lane & 0xFF00U ? 3U : 0xC000U;
         GrayObservation in = gray_classify(lane, false, 0);
@@ -131,8 +131,7 @@ static void test_return_tangent(void)
     }
 }
 
-/* DAP 的末弧触发段距、投影和提前量。按 60° 切线回推下环到角位置，
- * 用合成圆心重现外扩量。两侧均检查实际起弧半径、入口制动和目标航向。 */
+/* 从末弧切点沿切向回推下环出口。 */
 static void check_tight_return(float lead, float old_pos, float old_link, float expected)
 {
     const float dir = route[31].angle_deg > 0 ? 1 : -1;
@@ -182,7 +181,7 @@ static void test_tight_return(void)
     check_tight_return(5.63257170f, 139.971115f, 7.56115723f, 3.8f);
 }
 
-/* DAP 里程与掩码，补入 2 ms 合成帧，覆盖跨 U 到三角形的连续交棒。 */
+/* 以 2 ms 合成帧检查跨 U 到三角形的交接。 */
 static void test_u_split_exit(void)
 {
     RoutePlanner p;
@@ -254,7 +253,7 @@ static void test_triangle_gates(void)
     route_set_speed(&p, 69, 69);
     route_update_pose(&p, gap, 122, .01f, 62, 0, 0);
     assert(p.state == ROUTE_EXECUTING && !p.turn_approaching && p.entry_heading == 0);
-    /* DAP 的厘米桶曾出现 0x000F。分别回放两侧实线，验证纠偏与弧向隔离。 */
+    /* 分别检查两侧实线，灰度纠偏不得改变弧向。 */
     for (int sign = -1; sign <= 1; sign += 2) {
         RoutePlanner q = p;
         uint16_t edge = sign < 0 ? 0x000F : 0xF000;
@@ -274,7 +273,7 @@ static void test_triangle_gates(void)
         route_update_pose(&q, line, q.triangle_x_cm + route[3].turn_approach_cm, 0, 80, 0, 0);
         assert(q.hexagon.turning && !q.hexagon.use_line && q.entry_heading == 0);
     }
-    /* 遮掉整个 X，旧版 106 cm 的停车点也必须穿过。 */
+    /* 遮挡交叉点时继续按预计里程行驶。 */
     float tangent = TRIANGLE_X_FROM_GAP_CM + route[3].turn_approach_cm;
     route_update_pose(&p, gap, tangent - .1f, 0, 902, 0, 0);
     assert(p.hexagon.state == HEXAGON_ENTERING && !p.triangle_x_corrected);
@@ -450,8 +449,7 @@ static void test_grid_handoffs(void)
     }
 }
 
-/* A·138 DAP 在第 6 步到角时看到 0xFDFF，32 ms 后交棒已无线。
- * 补齐的轴位姿、连续帧、轮速和镜像为合成数据。 */
+/* 检查九宫格入口到角帧的横线交接。 */
 static void test_grid_first_cross(void)
 {
     RoutePlanner p;
@@ -549,8 +547,7 @@ static void test_grid_entry_y(void)
                  CORNER_ARC_CONFIRM_LAG_CM - GRID_ENTRY_SPLIT_LAG_CM)) < .001f);
 }
 
-/* DAP A·138 第 6 步。末 64 帧滤波后只有 0x0580、0x0500，S9 始终未见白。
- * 重复该窗口覆盖 30 cm 保护线，里程及镜像为合成输入。 */
+/* 检查屏蔽 S9 后的缺口窄带。 */
 static void test_grid_approach_split_lane(void)
 {
     OdometryCalibration cal = {
@@ -638,8 +635,7 @@ static void dash_frame(LineFollow *f, uint16_t mask, float h)
     line_follow_update_heading_sample(f, o, c, f->sample_ms + 2, .002f, false, HEADING_SAMPLE_OK, h);
 }
 
-/* A·138 第 17 步离口，现场见 0x0003 → 0x0007，内轮目标被压到零。
- * 合成 2 ms 轮速反馈，分别检查左缘与镜像右缘，随后注入真实反向故障。 */
+/* 模拟离口边线和反向故障，覆盖左右镜像。 */
 static void test_grid_edge_clear(void)
 {
     OdometryCalibration cal = {
@@ -650,7 +646,7 @@ static void test_grid_edge_clear(void)
     RouteStep replay[33];
     for (size_t i = 0; i < route_count; ++i) replay[i] = route[i];
     for (int old = 0; old < 2; ++old) {
-    /* 现场 55 cm/s 与现行速度各回放一次，原始边缘输入和反转注入不变。 */
+    /* 分别覆盖低速和表速。 */
     int target = old ? 55 : GRID_SPEED_CM_S;
     for (size_t i = 7; i <= 22; ++i) {
         replay[i].turn_speed = target;
@@ -717,7 +713,7 @@ static void finish_dash_braking(LineFollow *f, float h)
     assert(f->odometry.right_speed_cm_s <= route[f->route.index].turn_speed);
 }
 
-/* DAP 按厘米存的是掩码按位或。用每个桶合成多帧，不能当作现场逐帧数据。 */
+/* 每厘米掩码是按位或，桶内各帧由测试合成。 */
 static void test_dap_jog_and_return(void)
 {
     RoutePlanner p;
@@ -738,9 +734,7 @@ static void test_dap_jog_and_return(void)
     route_update_pose(&p, gray_classify(0, true, 0), 41, 0, 14, 41, 0);
     assert(p.state == ROUTE_EXECUTING && route_uses_corner_arc(&p));
 
-    /* DAP 为每厘米 OR，并非逐帧真值。合成 349 在 28～30 cm
-     * 收窄后见横臂、138 在 36～39 cm 收窄后见横臂，两侧镜像。
-     * 之前已持续多厘米的同形并线，以及孤立两帧，均不能抢转。 */
+    /* 模拟连续并线和短脉冲，防止提前转弯。 */
     for (unsigned k = 0; k < 3; ++k) {
         route_start(&p, 0, 0);
         p.index = 25;
@@ -751,8 +745,7 @@ static void test_dap_jog_and_return(void)
         for (unsigned i = 0; i < 160; ++i) {
             float d = 22 + .16f*i;
             uint16_t mask = d >= onset - 3 && d < onset ? center : arm;
-            /* 138 实车的 0x00F7 可选出四路质心，不能因此把随后
-             * 33 cm 处的 0x01FF 当作真弯。 */
+            /* 缺口带之后的宽线不得提前触发转弯。 */
             if (k == 1 && d >= 29 && d < 33) mask = ROUTE_SCHEME_IS_B ? 0xEF00 : 0x00F7;
             if (k == 2 && d >= 31.32f) mask = 0;
             route_update_pose(&p, gray_classify(mask, true, 0), d, 0, 2*i, d, 0);
@@ -796,8 +789,7 @@ static void test_dap_jog_and_return(void)
 
 }
 
-/* DAP 第三弯 110～113 cm 为分厘米 OR 掩码，114～126 cm 全空。
- * 用 0.16 cm/帧合成采样，不把 OR 掩码当作实车逐帧记录。 */
+/* 模拟末弯早到横臂及随后的连续失线。 */
 static void test_last_dash_dropout(void)
 {
     const uint16_t tail[] = {0x6D80, 0xFD80, 0xFDC0, 0xFD80};
@@ -850,8 +842,7 @@ static void test_last_dash_dropout(void)
     }
 }
 
-/* 12-16 DAP：九宫格后入口 0x0580，原始航向与锁定轴相差约 0.054 rad。
- * 其余点按已知直线合成，A/B 都不能把缺口当成入口。 */
+/* 检查从九宫格出口轴到八字入口轴的交接。 */
 static void test_grid_exit_axis_and_split(void)
 {
     RoutePlanner p;
@@ -879,7 +870,7 @@ static void test_grid_exit_axis_and_split(void)
     for (unsigned i = 1; i <= 435; ++i) {
         float d = .15f*i;
         uint16_t mask = i <= 424 ? 0x0180 : hole;
-        /* VID_20261217_092842 对应 DAP 在 47.35 cm 确认了 0xFD07。 */
+        /* 门禁前的斜带不得授权。 */
         if (i >= 313 && i <= 330) mask = ROUTE_SCHEME_IS_B ? 0xE0BF : 0xFD07;
         if (i >= 370 && i < 380) mask = 0xFFFF;
         route_update_pose(&p, gray_classify(mask, true, 0), d, 0, 2*i, d, 2*sign);
@@ -901,7 +892,7 @@ static void test_grid_exit_axis_and_split(void)
     route_update_pose(&p, gap, pivot + .1f, 0, 982, pivot + .1f, 4*sign);
     assert(!p.turn_approaching && p.state == ROUTE_EXECUTING);
 
-    /* 两次实测起弯点沿 60° 切向回推。分别验证投影下限与外扩兜底。 */
+    /* 按 60° 切向回推，验证投影下限与外扩兜底。 */
     const float lead[] = {5.083108f, 4.818349f};
     const float pos[] = {147.585f, 147.805f};
     const float link[] = {32.599f, 22.920f};
@@ -1024,8 +1015,7 @@ static void test_keep_ins_steering(void)
         assert(fabsf(f.hold_heading_rad) <= DASH_EXIT_MAX_RAD);
     }
 
-    /* 第 26 步 DAP 分厘米 OR 掩码回放，按约 0.2 cm/帧合成。
-     * 线上 5～6 路实线须恢复控制，不能让右侧虚线参与质心。 */
+    /* 按每帧约 0.2 cm 合成第 26 步的掩码序列。 */
     f = seed;
     f.route.index = 26;
     f.route.dash_ins_armed = true;
@@ -1073,8 +1063,7 @@ static void test_keep_ins_steering(void)
         assert(f.route.junctions_seen == 1);
     }
 
-    /* 第 25 步现场 DAP。确认时 0x007F，20/40 ms 后 0x0DF8、0xFC00。
-     * 记录没有中间帧，按 2 ms 补齐输入，入口速度和灰度取记录近似值。 */
+    /* 以 2 ms 间隔模拟首个守线弯的横臂和出口。 */
     f = seed;
     f.route.index = 25;
     f.route.have_approach_center = f.route.have_approach_center_heading = false;
@@ -1115,8 +1104,7 @@ static void test_keep_ins_steering(void)
     finish_dash_braking(&f, 0);
     assert(f.route.state == ROUTE_EXECUTING && f.route.junctions_seen == 1);
 
-    /* 第二段直线向虚线侧偏移。先合成最靠守线侧两路的可靠观测，再回放
-     * DAP 末 64 帧滤波掩码。保留失线计距，不能把反侧虚线当作新实线。 */
+    /* 向虚线侧偏移时保留失线计距，防止误跟虚线。 */
     f = seed;
     f.route.index = 26;
     f.odometry.distance_cm = 43;
@@ -1145,8 +1133,7 @@ static void test_keep_ins_steering(void)
     for (int i = 0; i < 3; ++i) dash_frame(&f, 0x0180, 0);
     assert(!f.abnormal && f.route.have_approach_center && f.state == LINE_TRACKING);
 
-    /* 第 26 步 DAP 在上一弯到角后约 44.8 cm 已用 0x00FF 起转。
-     * 段原点未保留，分别在通用门禁初开及探头到位前注入镜像宽带。 */
+    /* 在门禁初开和探头到位前分别注入镜像宽带。 */
     const float probe = route[26].segment_length_cm - GRAY_FORWARD_OFFSET_CM;
     const uint16_t band = right_dash ? 0x00FF : 0xFF00;
     f = seed;
@@ -1259,8 +1246,7 @@ static void test_keep_ins_steering(void)
     }
 }
 
-/* DAP step 27 -> 28: no tape at the 2 cm handoff, heading already on axis,
- * axle 3.91 cm outside. Use an exit-aligned frame for both track mirrors. */
+/* Check the transition into the figure eight without visible tape. */
 static void test_dashed_exit_gap(void)
 {
     OdometryCalibration cal = {
@@ -1377,9 +1363,7 @@ static void check_selected_scheme_table(void)
     assert(route[5].action == INS_EXIT && route[5].segment_length_cm == 18);
     assert(route[5].turn_speed == (ESC_ENABLED ? 90 : 71));
     assert(route[6].segment_length_cm == 100);
-    /* B-138 DAP: no confirmed return tape. Replay both mirrors at 80 cm/s.
-     * A short bar before 19 cm must not arm the exit. A missed tape must
-     * use the calibrated 34 cm fallback on the historical table. */
+    /* Check both mirrors without confirmed return tape. */
     const RouteStep legacy_return[] = {
         ROUTE_CUSTOM_TURN(34, 160, 80, route[31].angle_deg, false, 24),
         ROUTE_STOP_SPRINT(680, 240),
@@ -2517,14 +2501,7 @@ static void test_final_straight_sprint_stop_on_loss(void)
 
 static void test_sharp_120deg_pivot_accuracy_and_exit_heading(void)
 {
-    /* Regression (2026-12-09 DAP repro on Track B Step 5 +120° Apex->B):
-     * 1) Acute (>90 deg) pivots tighten exit tolerance to 0.008 rad (0.46 deg) so
-     *    they do not exit early at err = 0.015 rad while keeping <=90 deg pivot
-     *    settle dynamics untouched (preventing 45 deg overshoot before straight gap).
-     * 2) On exit, line_exit_heading_rad locks the exact target heading
-     *    (entry_heading + target) instead of the undershot exit sample h, so
-     *    ROUTE_CLEARING finishes the final fraction of a degree forward rather
-     *    than pulling backward. */
+    /* Check 120° pivot tolerance and the target exit heading. */
     const OdometryCalibration cal = {
         LEFT_WHEEL_DIAMETER_CM, RIGHT_WHEEL_DIAMETER_CM,
         LEFT_COUNTS_PER_WHEEL_REV, RIGHT_COUNTS_PER_WHEEL_REV, WHEEL_TRACK_CM,

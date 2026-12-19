@@ -44,9 +44,7 @@ body:
       label: 动机与现状差距
       description: 哪次现场/回放暴露的问题？当前源码怎么做的（附文件与函数名）？
       placeholder: |
-        现场：Q16 未标记时 Q22 段原点整体后移，出弯与 x=95 平行偏开（2026-11-12 Q16/Q22 证据）。
-        现状：src/route.c:425 用 d + TRANSISTOR_NODE_APPROACH_MAX_CM 定位枢轴，
-              src/route_table.c:332 的 close_corner 匹配把 Q16/Q18/Q22 纳入同一链。
+        说明赛道、方案、路段、预期行为和实际观测，附当前判断逻辑所在的文件和函数。
     validations:
       required: true
   - type: textarea
@@ -56,10 +54,7 @@ body:
       description: 会改哪些常量/函数/表行？是否影响其它方案、其它行、仿真器同名参数？
       render: text
       placeholder: |
-        常量：TRANSISTOR_NODE_APPROACH_MAX_CM / TRANSISTOR_PIVOT_LEAD_CM / SHORT_LINK_TURN_EARLY_CM
-        代码：src/route.c（约 3 处）、src/route_table.c 的特例匹配
-        表行：方案 1/4/5/8/9 的 45/95/245 cm 行（同一链，必须一起验证）
-        仿真器：/Users/zhendong/Documents/stm32car_simulator 有同名常量，需手工同步（不在本仓库）
+        列出受影响的参数、函数和路径表步骤，以及外部仿真器需要同步的配置。
     validations:
       required: true
   - type: checkboxes
@@ -93,8 +88,7 @@ body:
       description: 例如“加全局提前量会让 Q18 提前转”“扣出口投影会把 R19 拉进窗口”。
       render: text
       placeholder: |
-        方案 A：三极管行统一提前 6 cm → 否决，Q18 变成提前转（2026-11-12 实车）。
-        方案 B：把出口投影扣进普通行原点 → 否决，R19 被拉进窗口。
+        列出考虑过的方案、验证方法与取舍。
     validations:
       required: false
   - type: textarea

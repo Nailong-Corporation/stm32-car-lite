@@ -1,4 +1,4 @@
-/* Issue #20 regression: RouteStep.turn_speed must directly govern entry-speed
+/* regression: RouteStep.turn_speed must directly govern entry-speed
  * gates, pre-turn envelopes, transverse bar holds, turn-approaching straights,
  * pivot outer wheel targets, rolling corner arcs, and hexagon vertex/entry
  * speed without being clamped to a fixed 28 cm/s (or 45 cm/s) ceiling. */

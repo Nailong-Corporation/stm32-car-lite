@@ -481,8 +481,7 @@ static void test_fast_math_primitives(void)
 
 static void test_45deg_pivot_tight_settle_band(void)
 {
-    /* 实车 DAP 回归：45° 紧凑枢轴在 60~85 cm/s 下不得在转角仅 11° 时就提前抬起内轮，
-     * 至少在 20° (0.35 rad) 时仍保持满差速枢轴 (right_target == 0)，并在最后收敛带平滑收尾。 */
+    /* 45° 紧凑枢轴不得过早抬起内轮。 */
     const float speeds[2] = { 60.0f, 85.0f };
     for (int si = 0; si < 2; ++si) {
         RouteStep steps[] = {
@@ -595,12 +594,7 @@ static void test_pivot_angle_pid_no_overshoot_and_chamfer_pair(void)
     assert(out < -5.0f);
     assert(!steer_pivot_pid_update(&pid, NAN, 0.0f, 0.002f, 42.5f, &out));
 
-    /* 2. Full 2D closed-loop replay of real-car DAP geometry (Track B Turn 0 -> 15 cm chamfer -> Turn 1 -> U-step gap):
-     *    - Reproduces asymmetric 60 ms wheel spin-down from dap_dump2.txt;
-     *    - Verifies Turn 0 (-45 deg, ap=2.0 cm) does NOT crawl past the 15 cm chamfer and miss Turn 1;
-     *    - Verifies Turn 0 finishes around -45 deg (no -55 deg over-rotation) AND catches Turn 1 (-45 deg),
-     *      entering Step 2 (ROUTE_STRAIGHT_GAP) aligned within -90 deg +/- 2.5 deg;
-     *    - Also verifies ROUTE_CLEARING clamps over-rotation (>1.4 deg past target) via LINE_JUNCTION Angle PID. */
+    /* Closed-loop simulation of the chamfer and U-shaped gap. */
     const RouteStep steps[] = {
         ROUTE_CUSTOM_TURN(45.0f, 240, 85.0f, -45.0f, false, 0.5f),
         ROUTE_CUSTOM_TURN(20.0f, 200, 85.0f, -45.0f, false, 3.5f),

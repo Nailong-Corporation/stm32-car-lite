@@ -3,7 +3,7 @@ set -eu
 project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 test_binary=$(mktemp "${TMPDIR:-/tmp}/car_straight_gray.XXXXXX")
 trap 'rm -f "$test_binary"' EXIT HUP INT TERM
-# 2026-11-08 field regression: the pose-mode straight branch must steer with the
+# the pose-mode straight branch must steer with the
 # grey position PID (gyro only damps yaw), and pose drift must not veto a visible
 # narrow line. Host build needs a synthetic IMU heading, hence MPU6050_ENABLED=1.
 "${CC:-cc}" -std=c11 -Wall -Wextra -Wno-missing-field-initializers -Werror -pedantic -g -DPOSE_NAV_ENABLED=1 \

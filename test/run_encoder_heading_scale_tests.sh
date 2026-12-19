@@ -1,5 +1,5 @@
 #!/bin/sh
-# 2026-11-10 field regression: an IMU-fallback (encoder) 90 deg pivot must hand
+# an IMU-fallback (encoder) 90 deg pivot must hand
 # over at the same chassis angle as the IMU pivot.  Pins ODOMETRY_HEADING_SCALE
 # against the measured slip gain (0.641 handed over ~14 deg late -> 105 deg body).
 set -eu

@@ -1,5 +1,0 @@
-PASS: +/-110 degree turns hold entry heading for 14 cm across transistor strokes
-PASS: user 50 cm row stays straight beyond 80 cm until a grey junction, arc off/on
-PASS: pose=0 slow-feedback +/-1 grey jitter peak target difference 6.000 cm/s
-PASS: pose=1 slow-feedback +/-1 grey jitter peak target difference 6.000 cm/s
-PASS: blank bar arms the bounded loss window without pose help (stopped after 31.5 cm) and straight-line steering is owned by the grey position PID, pose drift cannot veto a visible line (11486 checks)

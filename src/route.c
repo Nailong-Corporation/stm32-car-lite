@@ -204,8 +204,7 @@ bool route_keep_lane(GrayObservation *o, int keep_dir)
 {
     if (o->region_count == 1U)
         return o->kind == GRAY_VALID && o->white_count >= 2U && o->white_count <= GRAY_CENTER_CLEAR_MAX_WIDTH;
-    /* 实车 S9 在横线 0xFDFF 和直线 0x0580 上均缺失。仅在控制副本内
-     * 连接两邻都亮的唯一中心缺口，再分离平行虚线。不能改路口掩码。 */
+    /* 仅在控制副本中连接两邻都亮的单个中心缺口，保留路口原始掩码。 */
     unsigned m = o->line_mask;
     if (!m) return false;
     unsigned hole = (m << 1) & (m >> 1) & ~m & GRAY_CENTER_MASK;
@@ -1962,8 +1961,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
 #endif
         /* 直线单路掉点不构成 U0。S9 漏采时真分叉会分成三区，
          * 探头到位且已见来线时，用独立转向侧斜臂恢复分叉证据。 */
-        /* 47 cm 起按原表减速。实车在 47.35 cm 读到 0xFD07，
-         * U0 窗口前任何形状都不积累候选，包括单区宽带。 */
+        /* 在八字入口窗口前禁止积累分叉候选。 */
         if (bend_angle == 150.0f && d - p->origin_cm < EIGHT_FORK_MIN_CM)
             kind = JUNCTION_EVIDENCE_NONE;
         else if (bend_angle == 150.0f && o.region_count >= 2U) {
@@ -1997,8 +1995,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
              * 以离口里程和航向确认，不依赖已经过期的中心线记忆。 */
             bool due = past >= 0.0f || (!first_lane && !across && o.kind == GRAY_NONE &&
                                          d - p->origin_cm >= DASH_INS_LAST_MIN_CM);
-            /* 末弯实车横臂有单路掉点。要求中心两路及转向侧外六路
-             * 同亮，排除平行虚线、全排和单独失线。 */
+            /* 提前确认末弯横臂时要求中心两路和转向侧外六路同时亮。 */
             bool last_arm_early = !first_lane && !across && gate_ready &&
                                   d - p->origin_cm >= DASH_LAST_ARM_CM &&
                                   !past_probe &&

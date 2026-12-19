@@ -19,7 +19,7 @@ source = project / ('docs/evidence/2026-11-11-two-left-turns/route-before.c'
 cases = ('pose-evidence', 'heading-chain', 'boundaries', 'controller', 'direct-exit')
 failures = []
 print('two_turn_short_link route=' + str(source), flush=True)
-print('Synthetic inputs; index-3 DAP snapshot is NOT Q13 evidence.', flush=True)
+print('Synthetic inputs for two consecutive turns.', flush=True)
 with tempfile.TemporaryDirectory(prefix='two_turn_short_link_') as temp:
     for polarity in (0, 1):
         binary = Path(temp) / ('pair_' + str(polarity))

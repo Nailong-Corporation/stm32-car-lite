@@ -34,7 +34,7 @@ static void clear_node(RoutePlanner *p)
 }
 static void no_blind_turn(bool arc,float angle,uint8_t mask)
 {
-    /* Exact user row, including short_link_cm=0; only angle/arc vary. */
+    /* Only the angle and arc mode vary. */
     RouteStep s[]={{ 50, 2, CUSTOM_TURN, 50, 20, angle, arc, 0.0f },
                    { 40, 3, STOP, 50, 20, 90, false, 0.0f }};
     RoutePlanner p;setup(&p,s);
@@ -56,8 +56,7 @@ static void distance_then_node(Action action,bool arc)
                    { 40, 3, STOP, 50, 20, 0, false, 0.0f }};
     if(action==STOP) {s[0]=s[1];s[0].segment_length_cm=50;}
     RoutePlanner p;setup(&p,s);
-    /* 2026-11-10：门禁按探头里程计，翻转点在 segment_length - ROUTE_GATE_LOOKAHEAD_CM。
-     * 夹具用同一个常量表达，保持“刚过门禁才 ready”的原意。 */
+    /* 段距门禁扣除探头前瞻。 */
     const float gate=50.0f-ROUTE_GATE_LOOKAHEAD_CM;
     CHECK(!route_target_ready(&p,gate-0.01f,true));
     CHECK(route_target_ready(&p,gate,false));
@@ -88,9 +87,7 @@ static void zero_distance_uses_count(void)
 }
 static void full_bar_without_center_history(void)
 {
-    /* 2026-11-13（方案 1 实车）：环岛出口后车体略偏，接近段只有偏边窄线，
-     * |position|<=2 的中心记忆始终没建立；段末整排横杠必须仍能授权本行动作，
-     * 否则会像现场一样直行出赛道（rejection=HISTORY）。 */
+    /* 环岛出口偏边窄线也应能建立来线证据。 */
     RouteStep s[]={{ 50, 1, CUSTOM_TURN, 50, 20, -90, false, 9 },
                    { 40, 1, STOP, 50, 20, 0, false, 0.0f }};
     RoutePlanner p;setup(&p,s);

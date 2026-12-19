@@ -41,20 +41,7 @@
 #error "PRESET_ROUTE_ENABLED requires ENCODER_CONTROL_ENABLED=1"
 #endif
 
-/* ==================== 2026 决赛正式赛道与九宫格编译期选择 ====================
- * 通过二轴开关选择正式赛道与 45° 九宫格走法（也支持直接 -DROUTE_SCHEME_SELECT=0..8 覆盖）：
- *   ROUTE_TRACK_SIDE:
- *     ROUTE_TRACK_A (0) = 赛道A（原图/上赛道，起点朝北 -π/2）
- *     ROUTE_TRACK_B (1) = 赛道B（上下对称/下赛道，起点朝南 +π/2，全路线左右与转角镜像）
- *   ROUTE_GRID_MODE:
- *     138 / 349 / 248 / 468 = 3×3 九宫格指定必经格走法
- * 映射到统一方案号 ROUTE_SCHEME_SELECT：
- *   0 = 纯巡线模式占位表
- *   1 = 赛道A · 九宫格138           4 = 赛道B · 九宫格138
- *   2 = 赛道A · 九宫格349           5 = 赛道B · 九宫格349
- *   3 = 赛道A · 九宫格248           6 = 赛道B · 九宫格248
- *   7 = 赛道A · 九宫格468           8 = 赛道B · 九宫格468
- */
+/* 决赛路线由赛道和必经格组合选择，也可直接指定 ROUTE_SCHEME_SELECT。 */
 #define ROUTE_TRACK_A                 0
 #define ROUTE_TRACK_B                 1
 #ifndef ROUTE_TRACK_SIDE
@@ -118,9 +105,7 @@
 
 /* AD0 接 GND 时 7-bit 地址 0x68；若 AD0 接 3.3 V 则改为 0x69。 */
 #define MPU6050_ADDRESS_7BIT           0x68U
-/* 2026-11-29：现场已用位翻转扫描验证 PB8/PB9 总线在 400 kHz 下可正常 ACK，
- * 保持原始 400 kHz（15 字节运行期 burst 约 0.34 ms，占 2 ms 控制周期的一小部分）。
- * 若以后换长线/弱上拉模块导致 NACK，可临时降到 100000U 排障。 */
+/* I²C1 重映射到 PB8/PB9，使用外部上拉。 */
 #ifndef MPU6050_I2C_CLOCK_HZ
 #define MPU6050_I2C_CLOCK_HZ         400000U
 #endif
@@ -131,20 +116,15 @@
 #define MPU6050_INIT_RETRY_MS           100U
 #define MPU6050_BUS_EDGE_MS               1U /* 仅启动总线恢复，开漏电平转换后等待。 */
 #define MPU6050_BUS_WAIT_MS               3U /* SCL/SDA 电平确认有界，不在运动中执行。 */
-/* ==================== MPU6050 安装轴映射（适配轻量化竖直安装） ====================
- * MPU6050 芯片 Z 轴始终垂直于 PCB 平面：
- *   - 旧版（水平倒置）：Z 轴竖直朝下 -> YAW_AXIS = Z(2), FWD_AXIS = X(0)
- *   - 新版（竖直立装，反面朝前、正面朝后）：Z 轴指向车体前后（用于测 Roll 与纵向加速度），
- *     竖直方向测水平偏航角（Yaw）的轴在 PCB 平面内（Y 轴或 X 轴，视丝印朝上方向而定）。
- * 上电后务必按 README 自查清单手持右转核对 g_diagnostics.imu_gyro_raw[0..2] 与 heading_rad！ */
+/* 按安装方向选择竖直偏航轴和车身前进轴。 */
 #define MPU6050_AXIS_X                 0U
 #define MPU6050_AXIS_Y                 1U
 #define MPU6050_AXIS_Z                 2U
 #ifndef MPU6050_YAW_AXIS
-#define MPU6050_YAW_AXIS               MPU6050_AXIS_X /* 实车竖装重力沿 X 轴（~0.97g）；若 Y/Z 轴竖直请改此处 */
+#define MPU6050_YAW_AXIS               MPU6050_AXIS_X /* 竖装时 X 轴竖直。 */
 #endif
 #ifndef MPU6050_YAW_SIGN
-#define MPU6050_YAW_SIGN               -1             /* 右转为正；实车左转时 X 轴原始角速度为正，故取 -1 */
+#define MPU6050_YAW_SIGN               -1             /* 偏航角速度右转为正。 */
 #endif
 #ifndef MPU6050_FWD_AXIS
 #define MPU6050_FWD_AXIS               MPU6050_AXIS_Z /* 竖装反面朝前/正面朝后时 Z 轴沿车体前后 */
@@ -224,13 +204,7 @@
 #define STARTUP_RAMP_TIME_S           0.30f /* 轻量化高推重比：0.3 s 快速爬升至巡航目标。 */
 #endif
 
-/* ==================== 无刷负压风扇启用开关与动态协同油门 ====================
- * 0：关闭负压风扇动态油门（PA15/TIM2_CH1 仍持续输出 ESC_IDLE_US 零油门脉宽
- *    [BLHeli_S 单向默认 1000 us / 双向 1500 us] 让已接电调解锁静音，
- *    强制锁定停转并跳过 START 后的预增压）；
- * 1：启用无刷负压风扇动态协同控制（可通过 -DESC_ENABLED=1 编译参数覆盖）。
- * 待机/停车/IMU 校准恒为 0；预增压计时结束即可起步，行驶中继续升至当前路段目标；
- * 行驶中随直道 / 弯前重刹 / 圆弧过弯动态调节负压，兼顾抓地力与电池压降。 */
+/* 启用时先预增压，再按路段调节油门。禁用时持续输出零油门。 */
 #ifndef ESC_ENABLED
 #define ESC_ENABLED                   1
 #endif
@@ -298,45 +272,18 @@
  * 每输出轮一圈计数必须已经包含减速比和 TI12 四倍频，不能重复乘入。
  * 若厂家只给电机轴单相每圈周期数，则输出轮计数约为该值 × 4 × 减速比。
  */
-#define ODOMETRY_CALIBRATION_CONFIRMED 1    /* 沿用软件标定门禁确认；换轮后距离比例与转角仍待实测重标。 */
-/* 历史：2026-10-23 独立 1 m 测试曾用 1.53 修正旧轮径；当前公共距离系数为 2.15。
- * 2026-11-02 更换 6.5 cm 轮后保留此系数和每圈计数 1560，均需按新轮重测。
- * 此系数只在每计数轮程处乘一次，里程、反馈轮速和编码器估计航向共用。
- * 2026-11-08 ST-Link 架空手转左轮 10 整圈实测：10641 计数（1064 计数/圈），
- * 而旧配置 780/1.5 等效 520 计数/圈，里程/轮速因此虚高 2.05 倍（表内 100 cm 实际只走 ~49 cm）。
- * 现改为计数 1064 + 系数 1.0：π×4.8/1064 = 0.01417 cm/计数，即每输出轮一圈 = 15.08 cm。
- * 轮径 4.8 cm 与贴地滚动周长仍需赛道实测复核。
- */
+#define ODOMETRY_CALIBRATION_CONFIRMED 1    /* 更换轮胎或编码器后重新标定。 */
+/* 每计数轮程乘此系数一次，供里程、速度和轮差估角共用。 */
 #define ODOMETRY_DISTANCE_SCALE       1.0f
-/* 编码器轮差 → 车体转角的比例（打滑增益）。只用于 IMU 不可用时的降级估角；
- * IMU 可用时直接用实测航向，不乘此系数。
- *
- * 2026-11-10 实车差分实测（同一份固件、同一段赛道、同一条 90° CUSTOM_TURN 行）：
- *   IMU 初始化成功 → 车体实际正好 90°；IMU 初始化失败（编码器降级）→ 车体约 105°。
- * 两个分支控制律完全相同，唯一差别是 `turn` 的来源，因此 15° 全部来自估角偏小：
- * 估角 90° 时车体已经转了 105°，即 估计/真值 = 90/105。
- * 修正后的系数 = 旧值 × 实测/命令 = 0.641 × 105/90 ≈ 0.748。
- * （历史的 0.641 来自 2026-11-07 一次单点目测“估角 90.05°、实际约 75°”，
- *  与本次差分实测互相矛盾；差分实测只切换航向来源、其余全同，可信度更高，
- *  且与 2026-11-08 稳定性审计“0.641 使降级转向角系统性偏小”的判断一致。）
- *
- * 现场标定方法（下次可直接算出准确值，不必再目测）：
- *   1. 让车跑一条 90° 行并用 SWD 读 `follow.turn_exit[i].handoff_turn_rad`
- *      （进入 CLEARING 时的估角，单位 rad）；
- *   2. 量车体实际转角 A（度）；
- *   3. 新系数 = 当前系数 × A / (handoff_turn_rad × 180/π)。
- * 打滑随地面、胎压、电池电压变化，单点标定只保证量级；要求更高就每次换场地重标，
- * 或者让 IMU 保持健康（IMU 正常时本系数完全不参与）。
- * 允许的合理区间约 0.65~0.85；落在区间外先怀疑 WHEEL_TRACK_CM /
- * ODOMETRY_DISTANCE_SCALE 标定，而不是继续拧这个系数。 */
+/* 轮差估角的比例系数。标定时按实际转角与估计转角之比修正。 */
 #ifndef ODOMETRY_HEADING_SCALE
 #define ODOMETRY_HEADING_SCALE        0.748f
 #endif
 #ifndef LEFT_WHEEL_DIAMETER_CM
-#define LEFT_WHEEL_DIAMETER_CM        2.5f  /* 轻量化新车轮胎直径 25 mm（2.5 cm），滚周 ~7.854 cm */
+#define LEFT_WHEEL_DIAMETER_CM        2.5f  /* 左轮有效直径（cm）。 */
 #endif
 #ifndef RIGHT_WHEEL_DIAMETER_CM
-#define RIGHT_WHEEL_DIAMETER_CM       2.5f  /* 右轮有效直径 25 mm，实车可独立微调补偿轮径差 */
+#define RIGHT_WHEEL_DIAMETER_CM       2.5f  /* 右轮有效直径（cm）。 */
 #endif
 /* 编码器接口模式：
  *   - ENCODER_MODE_PULSE_DIR (0, 默认)：步进 1000PPR 脉冲方波 + DIR 方向高低电平（WHEELTEC 6PIN 编码器）。
@@ -394,11 +341,11 @@
 #define ENCODER_INPUT_FILTER         2U     /* 适配 1000 线 × 1:10 高频脉冲，避免误滤 */
 #endif
 #ifndef VEHICLE_MAX_SPEED_CM_S
-#define VEHICLE_MAX_SPEED_CM_S       240.0f /* 新底盘 25 mm 轮实测满 PWM 轮速初值，须实车标定！ */
+#define VEHICLE_MAX_SPEED_CM_S       240.0f /* 按满 PWM 下的直线轮速标定（cm/s）。 */
 #endif
 #define ODOMETRY_MAX_SPEED_CM_S      650.0f /* 计数合理性检查轮速上界；超过按计数跳变故障。 */
 #ifndef SPEED_FILTER_TAU_S
-#define SPEED_FILTER_TAU_S           0.010f /* 1000 线高分辨率下 10 ms 轻滤波，延迟降为原来 1/3 */
+#define SPEED_FILTER_TAU_S           0.010f /* 轮速低通时间常数（s）。 */
 #endif
 #define WHEEL_TARGET_MAX_CM_S        500.0f /* 单轮瞬态目标速度天花板（供转向优先/差速压低内轮用）；路径表 cruise_speed 不得超过 VEHICLE_MAX_SPEED_CM_S。 */
 
@@ -416,8 +363,7 @@
 #define SPEED_KI                     8.0f  /* 速度积分系数，实际积分使用 dt。 */
 #define SPEED_KD                     0.0f  /* 速度微分系数初值，当前为 0。 */
 #define SPEED_INTEGRAL_LIMIT         10.0f /* 速度误差积分的绝对值上限，积分单位为 cm。 */
-/* 前馈 = 满 PWM 255 ÷ VEHICLE_MAX_SPEED_CM_S（25 mm 轮初值 255/240 ≈ 1.0625 PWM/(cm/s)；
- * 旧 48 mm 底盘曾实测 190 cm/s / 1.34，换新车模后须在直道实测 speed/(pwm/255) 外推校准）。 */
+/* 速度前馈按满 PWM 与标定轮速之比计算。 */
 #define SPEED_FEEDFORWARD             (255.0f / VEHICLE_MAX_SPEED_CM_S)
 
 /* ==================== 六、编码器反馈与堵转保护 ====================
@@ -590,7 +536,7 @@
 #error "Turn speed switches must be 0 or 1"
 #endif
 #ifndef TURN_EXIT_ACCEL_CM_S2
-#define TURN_EXIT_ACCEL_CM_S2        950.0f /* 轻量化+负压：出口确认对齐后全油门弹射提速斜率（匹配 0.60 负压抓地极限）。 */
+#define TURN_EXIT_ACCEL_CM_S2        950.0f /* 出弯对准后的提速斜率（cm/s²）。 */
 #endif
 /* 出弯对准缓冲：未完全对齐前保持稳健提速，避免出弯未回正即猛加速甩出赛道。 */
 #ifndef POST_TURN_SLOW_ACCEL_CM_S2
@@ -612,7 +558,7 @@
 #define REVERSE_BRAKE_KP              4.0f /* 超速差映射到反向PWM，非倒车目标。 */
 #define REVERSE_BRAKE_MAX_PWM        80.0f /* 255标尺下的反向指令上限（实车核对后启用）。 */
 
-/* 正常巡线外轮目标最多领先较快实测轮速 45 cm/s：释放 200g 轻量化高推重比直道爆发力。 */
+/* 限制外轮目标相对较快实测轮速的领先量。 */
 #ifndef TRACKING_SPEED_LEAD_CM_S
 #define TRACKING_SPEED_LEAD_CM_S     45.0f
 #endif
@@ -914,7 +860,7 @@
 #define PIVOT_ANGLE_PID_KI                 50.0f /* (cm/s)/(rad·s)：收尾带内积分增益，消除低速摩擦死区 */
 #endif
 #ifndef PIVOT_ANGLE_PID_KD
-#define PIVOT_ANGLE_PID_KD                  7.5f /* (cm/s)/(rad/s)：直接角速度测量微分阻尼（匹配 0.60 负压实车旋转阻尼，消除末段 60 ms 爬行） */
+#define PIVOT_ANGLE_PID_KD                  7.5f /* 按实测角速度施加微分阻尼。 */
 #endif
 #ifndef PIVOT_ANGLE_PID_INTEGRAL_BAND_RAD
 #define PIVOT_ANGLE_PID_INTEGRAL_BAND_RAD  0.25f /* 仅在 |err| < ~14.3° 收尾区内开启积分，防大转角积分饱和过转 */
@@ -934,16 +880,12 @@
 #define BRAKING_CALIBRATION_CONFIRMED 1
 #endif
 #ifndef BRAKING_SAFE_DECEL_CM_S2
-/* 轻量化 (<200g) + 0.60 无刷负压起调安全减速度（cm/s²）：
- * 滑行减速度在 200->100 cm/s 区间约 570->314 cm/s²，取 300 cm/s² + 6 cm 余量确保 240->70 cm/s 在锐角前稳妥降速。 */
+/* 弯前包络使用的减速度，换轮胎或调整负压后需重新标定。 */
 #define BRAKING_SAFE_DECEL_CM_S2 300.0f
 #endif
 #define BRAKING_DISTANCE_MARGIN_CM 6.0f
 #define BRAKING_TARGET_JERK_CM_S3 12000.0f /* 包络加速度爬升率：0.08 s 内达 1000 cm/s² 满斜率。 */
-/* 高速直行弯前减速前馈：实测滑行减速度（145~168 cm/s²）是在零正向驱动下标定的；
- * 当实测轮速贴近弯前减速包络（领先量 4 cm/s 覆盖 30 ms 轮速滤波滞后）时，
- * 在 overspeed ∈ [0, fade_band] 内连续线性撤除共模前馈，overspeed <= 0 时保持 100% 稳态前馈
- * （避免降速到 turn_speed 后在路口前发生阶跃/极限环抖动），并仅在超速超过死区时清正向积分。 */
+/* 接近包络时随超速量逐渐撤除共模前馈，超出死区后清正向积分。 */
 #define BRAKING_DECEL_ENGAGE_LEAD_CM_S    4.0f
 #define BRAKING_DECEL_FF_SCALE            0.22f /* 兼容保留常量（现采用 [0, fade_band] 连续线性衰减）。 */
 #define BRAKING_DECEL_STEER_MIN_CM_S      1.2f
@@ -994,24 +936,11 @@
 #define NAVIGATION_RECOVERY_CM 12.0f
 #define NAVIGATION_RECOVERY_SPEED_CM_S 16.0f
 
-/* ==================== 2026-11-07 pose (encoder/IMU) route navigation ====================
- * Mirrors /Users/zhendong/Documents/stm32car_simulator src/sim/config.ts.
- * The route table stores geometry lengths reduced by the 5 cm distance margin;
- * the absolute corner waypoint is recovered from the start pose plus the
- * cumulative (length, angle) chain. Ordinary positive-count rows require the
- * configured number of confirmed grey nodes; distance only plans speed and
- * drifting pose cannot authorize or veto these turns. Explicit short links,
- * HEXAGON and count-zero geometric rows retain their waypoint entry.
- * Straight symbol passage requires a confirmed narrow
- * exit before unlocking the count, including when pose navigation is enabled.
- * Host regression builds pass -DPOSE_NAV_ENABLED=0 to keep the legacy
- * grey-only contract; production keeps 1. */
+/* 位姿导航使用编码器里程和航向，普通路口仍需段距与灰度共同确认。 */
 #ifndef POSE_NAV_ENABLED
 #define POSE_NAV_ENABLED 1
 #endif
-/* 表内行数上限。路线表是绝对几何：位姿导航（滚动圆弧、弯前包络、环岛校验）
- * 只在 count<=ROUTE_MAX_STEPS 时启用，超限的行数会被 route_init 判定为非法，
- * 而不是静默退化成纯灰度。2026-11-10 由 32 提到 64（方案 1 已用 30 行）。 */
+/* 超过路径容量时 route_init 拒绝该表。 */
 #define ROUTE_MAX_STEPS 64U
 /* 2026 决赛正式赛道起点位姿锚点（840×280 cm 场地；赛道A 朝北 -π/2，赛道B 朝南 +π/2）。 */
 #ifndef ROUTE_START_X_CM

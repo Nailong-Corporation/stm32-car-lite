@@ -1,7 +1,4 @@
-/* Synthetic Q13 pair, not a replay of the index-3 DAP snapshot.
- * Real filter/node/approach/pivot/search/clearance transitions; no action or
- * exit flags are seeded. Wheel travel and IMU heading are prescribed inputs,
- * so this verifies the controller contract, not tyre grip or a complete lap. */
+/* Synthetic pair of closely spaced turns. */
 #include "line_follow.h"
 #include "gray_test_input.h"
 #include <math.h>

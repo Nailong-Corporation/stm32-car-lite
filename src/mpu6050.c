@@ -144,36 +144,20 @@ static Mpu6050Sample record_sample(Mpu6050 *imu, Mpu6050Sample result)
     }
     return result;
 }
-/* 2026-11-29 现场实测：本车芯片 WHO_AM_I 回 0x74（MPU-6515），不是 0x68。
- * 65xx 家族与 MPU6050 的寄存器映射和量程编码完全一致（SMPLRT_DIV/CONFIG/
- * GYRO_CONFIG/ACCEL_CONFIG/数据寄存器），±2000 dps = 0x18 且 16.4 LSB/(°/s)、
- * ±2 g = 0x00 且 16384 LSB/g，所以放行这些 ID 不需要改任何换算；
- * 未知 ID 仍然拒绝，避免拿错误的量程去做积分。 */
+/* 接受寄存器布局兼容的 IMU 标识。 */
 static bool who_am_i_supported(uint8_t who)
 {
     return who == 0x68U || /* MPU6050 */
            who == 0x70U || /* MPU6500 */
            who == 0x71U || /* MPU9250 */
            who == 0x73U || /* MPU9255 */
-           who == 0x74U;   /* MPU6515 —— 本车实测值 */
+           who == 0x74U;   /* MPU6515 */
 }
 #endif
 
-/* ================= 临时现场诊断：软件位翻转 I2C 总线扫描 =================
- * 目的：完全绕开 HAL 与外设，用最慢最鲁棒的方式确认 PB8/PB9 上到底有没有
- * 器件应答。结果写入全局 g_imu_scan（非 static，可用 SWD 按符号地址只读），
- * 不参与任何控制逻辑。
- * 排障结论确认后：把 MPU6050_BUS_SCAN 置 0，或整段删除。
- *
- * g_imu_scan 字段：
- *   bitmap[16]   bit N 置位 = 7-bit 地址 N 回了 ACK
- *   ack_count    本次扫到的 ACK 个数
- *   ack_addr[]/ack_who[]  前 8 个 ACK 地址及其 0x75 回读（读失败为 0xFF）
- *   scl_idle/sda_idle     空闲电平（1 = 3.3 V）
- *   done         扫描已执行
- */
+/* 可选的软件 I²C 扫描，仅用于上电诊断。 */
 #ifndef MPU6050_BUS_SCAN
-#define MPU6050_BUS_SCAN 0 /* 2026-11-29 排障时置 1；现场已确认芯片为 WHO_AM_I=0x74 的 MPU-6515 */
+#define MPU6050_BUS_SCAN 0 /* 置 1 启用地址扫描。 */
 #endif
 #if MPU6050_ENABLED && MPU6050_BUS_SCAN
 typedef struct {
@@ -420,8 +404,7 @@ static bool mpu6050_init_once(Mpu6050 *imu)
 #endif
         !write_reg(imu, MPU_REG_GYRO_CONFIG, MPU6050_GYRO_CONFIG_2000DPS)) return false;
 
-    /* Only during startup, with motors already disabled. User must keep the car still.
-     * HAL_Delay never runs inside the time-critical control task. */
+    /* Keep the vehicle still during startup calibration. */
     HAL_Delay(MPU6050_GYRO_SETTLE_MS);
     /* Never integrate with an assumed scale after a configuration mismatch. */
     imu->init_failure_stage = 6;

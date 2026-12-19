@@ -13,7 +13,7 @@ static unsigned samples, scenario;
 static unsigned probe_reads, delayed_ms;
 static unsigned deinit_count, write_failures;
 static bool runtime_phase;
-/* issue #10：运行期每个控制周期只允许一次 I2C 读事务（15 字节连读）。 */
+/* 运行期每个控制周期只允许一次 I2C 读事务（15 字节连读）。 */
 static unsigned runtime_read_transactions;
 static bool bus_unlocked;
 static unsigned bus_sequence, recovery_clocks;
@@ -62,7 +62,7 @@ HAL_StatusTypeDef HAL_I2C_Mem_Read(I2C_HandleTypeDef *i2c, uint16_t address, uin
     assert(timeout == (runtime_phase ? MPU6050_I2C_TIMEOUT_MS : MPU6050_INIT_I2C_TIMEOUT_MS));
     memset(data, 0, count);
     if (runtime_phase) {
-        /* issue #10：一个控制周期只允许一次读事务，且必须是
+        /* 一个控制周期只允许一次读事务，且必须是
          * INT_STATUS(0x3A) 起的 15 字节连读，不能拆回多次读。 */
         assert(reg == 0x3AU && count == 15U);
         ++runtime_read_transactions;
@@ -129,7 +129,7 @@ HAL_StatusTypeDef HAL_I2C_Mem_Read(I2C_HandleTypeDef *i2c, uint16_t address, uin
     return HAL_OK;
 }
 
-/* issue #10：每个控制周期只允许一次 I2C 读事务（15 字节连读）。
+/* 每个控制周期只允许一次 I2C 读事务（15 字节连读）。
  * 这里同时统计调用次数，末尾断言“事务数 == 周期数”，防止又拆回多次读。 */
 static unsigned update_calls;
 static bool update_one_burst(Mpu6050 *imu, float *heading)

@@ -1,5 +1,5 @@
 #!/bin/sh
-# 2026-11-11/12: PC13 blue LED = gyro health. Dark during init, steady on when healthy,
+# PC13 blue LED = gyro health. Dark during init, steady on when healthy,
 # blinks (250 ms on/off) when init failed or the controller fell back to encoder heading;
 # the runtime verdict is re-latched once per second.
 set -eu

@@ -1,4 +1,4 @@
-/* issue #9：区分“本轮没有新样本”和“IMU 数据不可信”。
+/* 区分“本轮没有新样本”和“IMU 数据不可信”。
  *
  * 1 kHz 陀螺输出 vs 200 Hz 控制周期：DATA_RDY 偶尔尚未置位属于正常采样相位，
  * 旧驱动把它与 I2C/数据故障都返回 false，控制器第一帧就永久锁定编码器估角。
@@ -59,7 +59,7 @@ HAL_StatusTypeDef HAL_I2C_Mem_Read(I2C_HandleTypeDef *i2c, uint16_t address, uin
         --fail_reads_remaining;
         return HAL_ERROR;
     }
-    /* issue #10：运行期只发一次 15 字节连读（0x3A..0x48），不再分两次读。 */
+    /* 运行期只发一次 15 字节连读（0x3A..0x48），不再分两次读。 */
     assert(reg == 0x3AU && count == 15U);
     memset(data, 0, count);
     data[0] = int_status_byte;
@@ -313,6 +313,6 @@ int main(void)
     test_controller_stale_and_i2c();
     test_controller_fault_not_cleared_by_stale();
     test_controller_data_fault_is_immediate();
-    puts("PASS: IMU sample stability (issue #9)");
+    puts("PASS: IMU sample stability");
     return 0;
 }

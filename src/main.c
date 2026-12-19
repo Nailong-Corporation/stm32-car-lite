@@ -114,9 +114,7 @@ static bool button_press(uint32_t now_ms)
     return false;
 }
 
-/* 控制周期耗时必须用 CPU 周期精度测量：HAL_GetTick() 只有 1 ms 分辨率，
- * 真实 4.x ms 的周期跨过 tick 边界就会被读成 5 ms 并误锁故障（2026-11-08 现场：
- * START 被接受的同一周期锁存 LINE_STOP_FAULT，之后所有 START 都是 REJECTED_FAULT）。 */
+/* 用 DWT 计数器测量控制耗时，避免毫秒时基的量化误差。 */
 static bool cycle_counter_init(void)
 {
     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
@@ -547,10 +545,7 @@ int main(void)
             g_diagnostics.route_final_segment_active = follow.route.final_segment_active;
             g_diagnostics.route_final_segment_progress_cm = follow.odometry.distance_cm-follow.route.final_segment_origin_cm;
 #if MPU6050_ENABLED
-            /* PC13 状态灯：每秒复查一次陀螺仪健康（初始化成功且仍在使用 IMU
-             * 航向），异常则闪烁。健康判定用 heading_source 而不是逐帧
-             * imu_valid：1 kHz/200 Hz 的正常 STALE 相位竞争不应让灯乱闪；
-             * SysTick 中断只提供 1 s 时基，不在这里之外读 I2C。 */
+            /* PC13 按当前航向来源指示 IMU 健康状态。 */
             status_led_update(now_ms, imu.ready && follow.heading_source == HEADING_IMU);
 #endif
             if (HAL_IWDG_Refresh(&watchdog) != HAL_OK) Error_Handler();

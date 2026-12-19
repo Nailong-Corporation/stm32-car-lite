@@ -1,9 +1,6 @@
 name: CI
 
-# 只验证固件可交叉编译（pio run）。主机回归暂不上 CI：
-# test/run_host_tests.sh 目前会在 run_pose_clear_anchor_tests.sh（controller_row6，
-# 两极性）、run_q22_turn_origin_tests.sh（4/6）与 run_hexagon_entry_tests.sh
-# 三处既有红测中断；修好后再把回归加进来。已知清单见 AGENTS.md §0。
+# CI 仅验证 PlatformIO 交叉构建，主机回归单独运行。
 on:
   push:
     branches: [main, dev]

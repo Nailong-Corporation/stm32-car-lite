@@ -1,14 +1,8 @@
-"""复算 finals_dynamics.h 的关扇现场模型。运行 python3 test/calibrate_finals_field.py [ram.bin]
+"""复算关扇时轮差到偏航的等效响应。用法为 python3 test/calibrate_finals_field.py [ram.bin]。
 
-2026-12-16 06:39 DAP，读取时 ELF SHA256
-e3577f9a3dbcf2e8141e9d59388b767b98c0fe60d295776f0003f4ac59165336
-Flash SHA256 2155bad617036b360ca0dbef5e164b5a46a5244869dbcb53e4eba1af3cb21bd4
-Flash 与读取时 ELF 不一致。依 ELF 的 follow.turn_trace 布局提取，
-时间、目标与阶段吻合。仅保留复算用的 ms、相对转角、左/右滤波轮速、
-右轮目标。传入原 RAM 时逐项核对。弧尾 [30] 和枢轴 [31] 之间不插值。
-每段留出末尾减速样本，不是独立实车圈。仅辨识轮差到陀螺的等效动态，
-无法分离滑移、轮速滤波、陀螺延迟或标定真实地面位移。启扇、其他
-速度与路段均未经验证。零目标拟合另假设内轮 PWM 为零，未记录 PWM。
+样本列为时间、相对转角、左右滤波轮速和右轮目标。传入原 RAM 可逐项核对。
+采样时 Flash 与解析用 ELF 不匹配。模型假设零目标时内轮 PWM 为零，
+仅供关扇仿真参考，不能据此推算实际位移。
 """
 import hashlib
 import math

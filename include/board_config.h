@@ -28,10 +28,10 @@
 #define GRAY_I2C_SCL_PIN GPIO_PIN_4
 #define GRAY_I2C_SDA_PIN GPIO_PIN_5
 #ifndef GRAY_I2C_ADDR_7BIT
-#define GRAY_I2C_ADDR_7BIT 0x12U /* 亚博智能 8 路巡线模块默认 7-bit I2C 地址（原 0x4C） */
+#define GRAY_I2C_ADDR_7BIT 0x12U /* 亚博智能 8 路巡线模块的 7 位地址 */
 #endif
 #ifndef GRAY_I2C_DIGITAL_REG
-#define GRAY_I2C_DIGITAL_REG 0x30U /* 亚博智能 8 路数字状态寄存器（原 0xDD） */
+#define GRAY_I2C_DIGITAL_REG 0x30U /* 8 路数字状态寄存器 */
 #endif
 #elif GRAY_BUS_MODE == GRAY_BUS_UART
 #define GRAY_UART_INSTANCE USART2
@@ -81,8 +81,7 @@
 #define MOTOR_RIGHT_IN2 GPIO_PIN_15
 #define MOTOR_STBY_PORT GPIOB
 #define MOTOR_STBY_PIN GPIO_PIN_5
-/* 2026-11-28 按实车两轮反转现象同步翻转电机极性：左（IN1 低）、右（IN1 高）。
- * 编码器符号（motion_config.h）随轮向同步翻转，保持“车头前进 → 正目标 → 正反馈”。 */
+/* 前进时左右 IN1 分别为低、高电平，编码器符号须与轮向一致。 */
 #define MOTOR_LEFT_FORWARD_IN1_HIGH 0
 #define MOTOR_RIGHT_FORWARD_IN1_HIGH 1
 #define MOTOR_PWM_PORT GPIOA
@@ -141,17 +140,8 @@
 #define IMU_I2C_SCL_PIN GPIO_PIN_8
 #define IMU_I2C_SDA_PIN GPIO_PIN_9
 
-/* 负压无刷风扇电调（1103 8500KV + 8 位 BLHeli_S 架构无刷电调，固定单向）：
- * 使用 PA15 (TIM2_CH1) 输出标准 PWM 信号（对应 A15 载板 J18 "PWM G" 焊盘与 R5 10 kΩ 下拉，亦引出至 J11.9）。
- * 接线（信号线）：
- * - 信号线（S，白/黄线）：接 PA15（因 PA15 复位默认呈 JTDI 内部弱上拉，必须保留 10 kΩ 下拉电阻到 GND [A15 载板 R5 已内置]，防止复位期间悬空误触发）；
- * - 地线（GND，黑/棕线）：必须接 STM32 GND 共地；
- * - 若电调带 BEC +5V 红线：不接（退针并热缩管/胶带绝缘），因 STM32 有独立电源，禁止并联反灌。
- * - 电机方向固定（单向运转）；若抽气方向反向，对调无刷电机任意两相线或使用 BLHeliSuite 改向。
- * 启用开关 ESC_ENABLED 在 include/motion_config.h 中配置（默认 1 启用动态油门；
- * 无论 0/1，上电均持续输出 ESC_IDLE_US 零油门脉宽防止已接电调无信号报警）。
- * 启用 PA15 须先配置 __HAL_AFIO_REMAP_TIM2_PARTIAL_1()（将 TIM2_CH1 映射到 PA15，不触碰 PB10 按键与 PB11），
- * 再配置 __HAL_AFIO_REMAP_SWJ_NOJTAG()（释放 PA15/JTDI 为普通 I/O 且保留 SWD PA13/PA14）。 */
+/* PA15 输出电调 PWM，R5 下拉 10 kΩ。电调共地，BEC 红线悬空绝缘。
+ * TIM2 部分重映射，关闭 JTAG 并保留 PA13/PA14 的 SWD。 */
 #define ESC_PWM_TIMER TIM2
 #define ESC_PWM_PORT GPIOA
 #define ESC_PWM_PIN GPIO_PIN_15

@@ -99,8 +99,7 @@ static void test_noise_and_straight(void)
 static void test_l_edges_and_confirmation(void)
 {
  RouteStep s[]={{1,12,LEFT,40,0,false,0, 0},{1,12,STOP,40,0,false,0, 0}};
- /* 2026-11-06 新赛道：印刷元件符号的 V 形臂/单侧外边不再是路口证据；
-  * 只有带中心两路的 T 形/转角（0xf8/0x1f 等）才计数。 */
+ /* 排除仅有外侧弱边的印刷图案。 */
  for(unsigned side=0;side<2;++side) {
   RoutePlanner p;init(&p,s,2);float d=0;uint32_t t=0;
   junction(&p,&d,&t,side?0xc0:0x03,0);

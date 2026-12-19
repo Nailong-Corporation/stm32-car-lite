@@ -1,5 +1,5 @@
 #!/bin/sh
-# Issue #20: 解锁转弯轮速上限，验证路径表 turn_speed 在入口门禁、弯前包络、
+# 验证路径表 turn_speed 在入口门禁、弯前包络、
 # 全排横线保持、转前直走、单轮枢轴、滚动圆弧与环岛中均直接生效。
 set -eu
 project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)

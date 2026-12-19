@@ -1,2 +1,0 @@
-Assertion failed: (fabsf(imu_angle - enc_angle) <= 4.0f * 0.0174532925f), function main, file test_encoder_heading_scale.c, line 173.
-turn=left imu body=82.0 deg (est=82.0) encoder body=95.8 deg (est=82.1)

@@ -1,4 +1,4 @@
-/* issue #8：控制周期固定节拍调度与 DWT 真实 dt 回归。
+/* 控制周期固定节拍调度与 DWT 真实 dt 回归。
  *
  * 验证：
  * 1) ControlSchedule 按 CONTROL_PERIOD_MS 固定递增并在落后超过一个周期时显式补跳，

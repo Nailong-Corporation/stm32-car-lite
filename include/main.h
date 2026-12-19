@@ -68,9 +68,7 @@ typedef struct {
     JunctionReject route_candidate_reject;
     uint8_t route_candidate_sides;
     uint32_t route_candidate_restarts, route_smooth_edge_rejections;
-    /* 2026-11-08：控制周期耗时改用 DWT 周期计数器精确测量（task_duration_ms 仍保留
-     * 兼容，但可能被 1 ms 量化；诊断以 task_duration_us 为准）。
-     * task_overrun_peak_us/task_timing_fault_us 只在复位或接受 START 时清零。 */
+    /* DWT 测得的控制周期耗时（µs）。 */
     uint32_t task_duration_us;
     uint32_t task_overrun_peak_us;
     uint32_t task_timing_fault_us;
@@ -78,7 +76,7 @@ typedef struct {
      * 没有这份快照就无法事后区分“超宽/两区/无线/单线但故障锁存”。 */
     GrayObservation start_observation;
     uint8_t start_valid_count;
-    /* issue #9 运行期 IMU 采样诊断：区分无新样本 / I2C 故障 / 数据非法。
+    /* 运行期 IMU 采样诊断：区分无新样本 / I2C 故障 / 数据非法。
      * imu_ready 仅表示“本周期拿到并使用了新样本”；STALE 时仍保持 HEADING_IMU。 */
     uint8_t imu_sample_state; /* Mpu6050Sample：0 OK / 1 STALE / 2 FAULT_I2C / 3 FAULT_DATA */
     uint8_t imu_fault_streak;

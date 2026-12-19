@@ -1,16 +1,4 @@
-/* 2026-11-08 现场回归：位姿导航的直行段必须用灰度位置 PID 纠偏。
- *
- * 旧实现把“位姿线段”当作控制对象，灰度只以 POSE_GRAY_TRIM=25% 的权重微调横偏，
- * 于是 position=3（约 2.2 cm 偏线）只产生约 0.16 cm/s 的轮速半差——等于不纠偏；
- * 位姿一旦漂移，gray_plausible() 还会把可见窄线判成“不可信”，车按航向直行直到丢线
- * （现场：route_index=0、pose_cross≈-16.5 cm、mask=0x04、state_before_stop=GAP_HOLD）。
- *
- * 本测试锁三件事：
- *  1. 直行段可见窄线的轮速半差由位置 PID 决定（>=3 cm/s），方向随 position 符号；
- *  2. 位姿横偏已经很大（> ROUTE_WAYPOINT_GATE_CM）时，可见窄线仍被采信并纠偏
- *     （位姿漂移不能否决真线；位姿仍在线段上时保留否决权，见 gray_plausible）；
- *  3. 只有灰度不可用（完全丢线）时才回到位姿/航向保持。
- */
+/* 位姿导航在直线段依靠灰度位置纠偏。 */
 #include "line_follow.h"
 #include "motion_config.h"
 #include <assert.h>
@@ -101,7 +89,7 @@ static void test_user_row_requires_grey_junction(void)
         CHECK(follow.route.state==ROUTE_EXECUTING);
         CHECK(!follow.route.passing_junction && follow.route.junctions_seen==1);
     }
-    puts("PASS: user 50 cm row stays straight beyond 80 cm until a grey junction, arc off/on");
+    puts("PASS: 50 cm row stays straight beyond 80 cm until a grey junction, arc off/on");
 }
 
 /* A transverse entry line authorizes the action; transistor strokes must not
@@ -157,7 +145,7 @@ int main(void)
 {
     test_transistor_approach_holds_heading();
     test_user_row_requires_grey_junction();
-    /* 1) 直行段：灰度位置 PID 必须真正纠偏（旧实现约 0.16 cm/s，几乎为 0）。 */
+    /* 直行时响应横向偏差。 */
     for (unsigned side = 0; side < 2; ++side) {
         start_driving();
         GrayObservation off = side ? gray_classify(0x04, true, 0)   /* S2, position -3 */
@@ -235,12 +223,7 @@ int main(void)
     for (unsigned i = 0; i < 3; ++i) feed(gray_classify(0, true, 0), false, 0.9f, 0.9f);
     CHECK(follow.state == LINE_GAP_HOLD);
 
-    /* 4) 全黑必须独立 arm 有界丢线窗口并停车，不能依赖位姿横偏超门限。
-     *    旧实现只在 |pose_cross| > ROUTE_WAYPOINT_GATE_CM 时置 abnormal，
-     *    于是位姿仍自认在线上（cross≈0）时 8 路全黑会一直按航向巡航，
-     *    永远不触发 gray_loss_expired —— 实车表现为直接开出赛道、比赛提前结束。
-     *    这里让位姿横偏保持 0（理想直行），只给全黑，验证窗口仍被 arm 并在
-     *    POSE_BOUNDED_LOSS_MS / POSE_BOUNDED_LOSS_CM 内停车。 */
+    /* 全黑时独立计量失线时距。 */
     start_driving();
     for (unsigned i = 0; i < 240; ++i) feed(gray_classify(0x18, true, 0), false, 0.9f, 0.9f);
     CHECK(follow.route.pose_mode && follow.route.state == ROUTE_FOLLOW);
@@ -264,10 +247,7 @@ int main(void)
     CHECK(black_travel < POSE_BOUNDED_LOSS_CM + 8.0f);
     CHECK(black_travel > 0.0f);
 
-    /* 5) 表内没有动作的折线：线滑到前视杆边沿（3 路、position ±5）时仍必须由
-     *    灰度位置 PID 纠偏。旧实现用“与位姿期望位置相差≤4 权重”否决窄线，
-     *    于是差速为 0、车按位姿航向直行，随后线离开探头在 35.1 cm 后停车
-     *    （换到有 45°/圆弧弯的赛道就是直线冲出）。 */
+    /* 检查折线边缘窄线跟踪。 */
     for (unsigned side = 0; side < 2; ++side) {
         start_driving();
         GrayObservation edge = gray_classify(side ? 0x07 : 0xE0, true, 0);

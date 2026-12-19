@@ -1,5 +1,5 @@
 #!/bin/sh
-# 2026-11-17: 转弯后灰度居中 + 实际航向对准门控加速回归（8 组配置 ASan/UBSan）。
+# 转弯后灰度居中 + 实际航向对准门控加速回归（8 组配置 ASan/UBSan）。
 set -eu
 project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 bin_dir=$(mktemp -d "${TMPDIR:-/tmp}/car_post_turn_align.XXXXXX")

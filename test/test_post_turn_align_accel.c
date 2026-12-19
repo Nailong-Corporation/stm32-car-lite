@@ -1,15 +1,4 @@
-/* Regression suite for post-turn alignment-gated acceleration:
- * 1. Centered narrow line AND aligned heading (<= POST_TURN_ALIGNED_HEADING_RAD):
- *    immediate fast acceleration (TURN_EXIT_ACCEL_CM_S2 = 400 cm/s^2).
- * 2. Aligned heading but off-center or lost line: slow acceleration
- *    (POST_TURN_SLOW_ACCEL_CM_S2 = 50 cm/s^2, capped at 60 cm/s) until 3 centered
- *    frames restore fast 400 cm/s^2 acceleration.
- * 3. Resistor horizontal bar trap (DAP Step 6->7 reproduction: 0x1c/0x18 looks
- *    centered while chassis heading is -5.55 deg = -0.097 rad off): stays in
- *    slow acceleration, ignores resistor side-branch bar_hold, and closed-loop
- *    plant recovers onto the main line, fixes heading, then accelerates to cruise.
- * 4. Multi-turn sequence: alignment sample count never leaks from turn 1 to turn 2.
- * 5. Multi-turn / HEXAGON +360 deg (+2*pi) wrapped heading alignment works. */
+/* Check acceleration after alignment and rejection of transverse bars. */
 #include "line_follow.h"
 #include "gray_test_input.h"
 #include <math.h>
@@ -251,8 +240,7 @@ static void test_case3a_resistor_bar_misaligned_trap(void)
 {
     case_name = "case3a_resistor_trap";
     SimRig r;
-    /* Replicate DAP Step 6->7: -0.097 rad (-5.55 deg) heading error while sensor
-     * sees centered 0x1c / 0x18 on a hollow resistor's horizontal bar! */
+    /* Check heading error while the sensor crosses a bar. */
     drive_to_turn_clearing(&r, -0.097f, 0x1cU);
     for (unsigned i = 0; i < 60U && r.car.route.index == 0U; ++i) {
         rig_feed_straight(&r, 0x1cU, 20.0f);

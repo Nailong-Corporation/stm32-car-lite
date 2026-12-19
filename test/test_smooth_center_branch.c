@@ -139,9 +139,7 @@ static void test_center_rearms_real_branches(void)
             CHECK(f.planner.smooth_edge_sides != 0);
             ticks(&f, 0x18, 1);
             CHECK(f.planner.smooth_edge_sides == 0);
-            /* A strong same-side L (center + branch) still counts. The weak
-             * outer-only edge was retired on the 2026-11-06 track because
-             * printed transistor V arms produce exactly that shape. */
+            /* Count a strong same-side branch, excluding isolated weak edges. */
             if (edge) {
                 ticks(&f, 0xc0, 4);
                 CHECK(f.planner.junctions_seen == 0);

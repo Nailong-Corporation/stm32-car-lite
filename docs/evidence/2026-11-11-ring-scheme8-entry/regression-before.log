@@ -1,2 +1,0 @@
-Assertion failed: (fabsf(pose->x_cm-345.0f)<0.01f), function main, file test_ring_test_start_pose.c, line 95.
-baseline exit=134

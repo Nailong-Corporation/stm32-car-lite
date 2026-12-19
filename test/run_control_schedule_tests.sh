@@ -1,5 +1,5 @@
 #!/bin/sh
-# issue #8：固定节拍调度 + DWT 真实 dt，防止 1 ms tick 量化导致 5/6 ms 摆动。
+# 固定节拍调度 + DWT 真实 dt，防止 1 ms tick 量化导致 5/6 ms 摆动。
 set -eu
 project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 test_binary=$(mktemp "${TMPDIR:-/tmp}/car_control_schedule.XXXXXX")

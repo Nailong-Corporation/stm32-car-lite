@@ -87,8 +87,7 @@ static void init(Action action,bool arc,bool short_link)
     gray_sensor_init(&sensor);counts=(EncoderCounts){30000,30000};now=0;heading=0;
     for(unsigned i=0;i<6;++i) tick(0x18,0,0,i==5);
     CHECK(car.start_result==LINE_START_ACCEPTED);
-    /* Checkpoint selects the user row; every subsequent state transition,
-     * junction count and centimetre is produced by the actual controller. */
+    /* Select the route row and exercise subsequent transitions. */
     car.route.index=active_index;
     car.route.start_x_cm=car.route.start_y_cm=10000;
 }
@@ -169,10 +168,7 @@ static void test_early_pass(void)
         CHECK(car.route.junctions_seen==4);unapproved();
     }
 }
-/* 实车方案 1 第 3 行（185 cm、+90°、三极管直走 19 cm）：角点三极管的横杠
- * 首帧在 152.4，段距门禁在 157.15，旧实现把该节点当“通过型”丢弃，19 cm 直走后
- * 再无节点，盲行 30 cm 停车。横杠离段末不超过本行直走距离时必须授权本行动作，
- * 直走起点仍是横杠首帧（不是确认时的位置）。 */
+/* 检查角点横杠期间的航向保持。 */
 static void test_corner_bar_target(void)
 {
     init(CUSTOM_TURN,false,false);three_passes();
@@ -620,9 +616,7 @@ static void test_side_heading_and_loss(void)
     CHECK(car.state==LINE_STOPPED && car.stop_reason==LINE_STOP_LOST);
     CHECK(!car.command.enabled && car.route.index==3);
 }
-/* Latest DAP: origin=310.967285, first full bar=463.053223, confirm=463.414612.
- * The bar is before the 468.117285 distance gate. Test current corner binding
- * both directly and after a partial leading edge of the same live candidate. */
+/* Check the first full bar and confirmation distance. */
 static void test_field_corner_bar(void)
 {
     for(unsigned partial=0;partial<2;++partial) {

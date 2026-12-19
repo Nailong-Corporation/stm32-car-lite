@@ -1,7 +1,0 @@
-FAIL fixture scheme=1 polarity=0 target:202: f.p.state == ROUTE_EXECUTING && f.p.turn_approaching && !f.p.passing_junction
-FAIL fixture scheme=1 polarity=1 target:202: f.p.state == ROUTE_EXECUTING && f.p.turn_approaching && !f.p.passing_junction
-FAIL fixture scheme=4 polarity=0 target:202: f.p.state == ROUTE_EXECUTING && f.p.turn_approaching && !f.p.passing_junction
-FAIL fixture scheme=4 polarity=1 target:202: f.p.state == ROUTE_EXECUTING && f.p.turn_approaching && !f.p.passing_junction
-FAIL fixture scheme=9 polarity=0 target:202: f.p.state == ROUTE_EXECUTING && f.p.turn_approaching && !f.p.passing_junction
-FAIL fixture scheme=9 polarity=1 target:202: f.p.state == ROUTE_EXECUTING && f.p.turn_approaching && !f.p.passing_junction
-RESULT Q18 origin current PASS=0 FAIL=6

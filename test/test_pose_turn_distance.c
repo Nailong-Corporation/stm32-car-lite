@@ -121,11 +121,7 @@ static void test_configured_pivot_approach(void)
         }
 }
 
-/* 2026-11-10 现场回归（方案 1 第 0 行，105 cm）：8 路杆在轮轴前 24 cm，角点节点
- * 总是在“车轴还差约 24 cm 到角点”时就确认。若门禁只按轮轴里程，这个节点会按
- * “通过型节点”计数丢弃，动作永不授权（实车：完全不转弯、直升出赛道）。
- * 本用例把节点放在旧门禁（105）前 1 cm：默认前瞻量下必须授权；
- * 提前 40 cm 的节点仍然只能计数（不能因前瞻而提前放行）。 */
+/* 探头到达角点时，轮轴仍在角点之前。 */
 static bool corner_node_authorizes(float node_before_gate_cm)
 {
     RouteStep s[]={{ 105, 2, CUSTOM_TURN, 50, 20, 90, false, 0 },
@@ -143,12 +139,7 @@ static bool corner_node_authorizes(float node_before_gate_cm)
     return false;
 }
 
-/* 2026-11-10 20:xx 实车（方案 1 第 2 行 `{ 135, 2, CUSTOM_TURN, 80, 28, -90, false, 9 }`）：
- * 角点节点在段距门禁前 1.37 cm 就被确认（探头杆在 d=620.28、门禁 621.65），
- * 被判“通过型节点”后 junctions_seen 只有 3、索引停在 2；随后 30 cm 全无线
- * → LINE_STOP_LOST，-90° 动作从未授权（turn_exit[2] 未写入）。
- * 只按 24 cm 前瞻时余量不足 1.5 cm；角点横杠还会由杆的最外通道先看到，
- * 所以门禁要再让出杆的半跨。 */
+/* 校验前置探头对动作门禁的影响。 */
 static bool corner_node_authorizes_at(float node_start_cm,float segment_cm)
 {
     RouteStep s[]={{ segment_cm, 2, CUSTOM_TURN, 50, 20, 90, false, 0 },
@@ -168,7 +159,7 @@ static bool corner_node_authorizes_at(float node_start_cm,float segment_cm)
 static void test_corner_node_authorizes_before_probe_gate(void)
 {
     CHECK(corner_node_authorizes(1.0f)); /* 角点落在探头门禁之后：授权 */
-    /* 实车实测：角点在段距 135 的行里于 109.6 cm 处被确认，必须授权 */
+    /* 检查前瞻范围内的角点授权。 */
     CHECK(corner_node_authorizes_at(109.2f,135.0f));
     /* 前瞻加长不等于放宽距离：比门禁再早 20 cm 的角点仍只能计数 */
     CHECK(!corner_node_authorizes_at(85.0f,135.0f));

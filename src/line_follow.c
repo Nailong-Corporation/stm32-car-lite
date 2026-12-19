@@ -828,10 +828,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         return;
     }
 #if MPU6050_ENABLED
-    /* issue #9：区分“本轮没有新样本”和“数据不可信”。
-     * - STALE：1 kHz 传感器 / 200 Hz 控制下的正常相位竞争，保持上一帧航向；
-     * - I2C 故障：先保持上一帧航向，连续 MPU6050_HEADING_FAULT_FRAMES 帧才降级；
-     * - 数据非法（NaN/越界角速度/俯仰保护）：立即降级，与既有授权规则一致。 */
+    /* 暂无新样本时保持航向。连续通信失败或数据非法时改用轮差估角。 */
     HeadingSample sample = imu_sample;
     if (sample == HEADING_SAMPLE_OK && !isfinite(imu_heading_rad))
         sample = HEADING_SAMPLE_FAULT_DATA;
@@ -961,11 +958,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             f->start_result = LINE_START_REJECTED_ROUTE;
             return;
         }
-        /* START 是位姿原点。旧的位姿导航假设「START 时相对航向 = 0、里程位姿 = 0」，
-         * 但上电后把车搬上赛道时会转动车体，IMU 相对航向在 START 已不是 0；此时
-         * world = h − π/2 的换算把本行 waypoint 算到车后（bar_proj<0 → passed），
-         * 位姿触发在 d≈0 立刻接受动作 —— 现场表现就是一按 START 就左转、不先直行。
-         * 这里在每次 START 重新对齐：航向零点取当前 IMU 读数，里程位姿清零。 */
+        /* 发车时重设航向零点，消除待机期间摆车产生的转角。 */
 #if MPU6050_ENABLED
         f->imu_heading_offset_rad = (f->heading_source == HEADING_IMU &&
                                      (sample == HEADING_SAMPLE_OK || sample == HEADING_SAMPLE_STALE) &&

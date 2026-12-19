@@ -10,10 +10,7 @@ typedef enum { LINE_IDLE, LINE_TRACKING, LINE_GAP_HOLD, LINE_JUNCTION, LINE_STOP
 typedef enum { HEADING_ENCODER, HEADING_IMU } HeadingSource;
 typedef enum { HEADING_FALLBACK_NONE, HEADING_FALLBACK_STARTUP,
                HEADING_FALLBACK_DATA, HEADING_FALLBACK_I2C } HeadingFallbackReason;
-/* IMU 采样状态（issue #9）：区分“本轮无新样本”与“数据不可信”。
- * 旧 bool 接口把两者混成 false，使正常的 1 kHz/200 Hz 采样相位竞争也会
- * 永久锁定编码器。STALE 保持上一帧航向；I2C 失败需连续多帧确认；
- * 数据非法（NaN/越界角速度/俯仰保护）仍立即降级。 */
+/* STALE 保持航向，I²C 连续失败才降级，数据非法立即降级。 */
 typedef enum {
     HEADING_SAMPLE_OK = 0,
     HEADING_SAMPLE_STALE = 1,
@@ -187,7 +184,7 @@ typedef struct {
     HeadingSource heading_source;
     HeadingFallbackReason heading_fallback_reason;
     uint32_t heading_fallback_ms; /* Sticky until line_follow_init / MCU reset. */
-    /* issue #9：IMU 采样状态与降级确认。
+    /* IMU 采样状态与降级确认。
      * imu_fault_streak 在 I2C 失败帧累计，只有 OK（新样本）清零；STALE
      * 既不计失败也不清零，避免“失败/无新样本”交替时永远不降级。
      * imu_heading_last_* 保存最近一次可用航向，短暂故障期间继续使用。 */
@@ -195,11 +192,11 @@ typedef struct {
     uint8_t imu_fault_streak; /* 连续 I2C 失败帧数。 */
     bool imu_heading_last_valid;
     float imu_heading_last_rad;
-    /* 灰度总线运行期健康状态（Issue #13）：默认 true，故障时屏蔽旧掩码并有界停车。 */
+    /* 灰度总线故障时屏蔽旧掩码，按自动停车配置处理。 */
     uint32_t gray_fault_count;
     uint32_t gray_fault_since_ms;
     float gray_fault_origin_cm;
-    /* 纯巡线模式（PRESET_ROUTE_ENABLED=0）急弯转弯搜索状态（Issue #2）。 */
+    /* 纯巡线模式（PRESET_ROUTE_ENABLED=0）急弯转弯搜索状态。 */
     int8_t pure_corner_dir;
     uint32_t pure_corner_armed_ms;
     float pure_corner_armed_cm;
@@ -208,10 +205,7 @@ typedef struct {
     float pure_corner_start_cm;
     float pure_corner_start_heading_rad;
     float pure_corner_start_speed_cm_s;
-    /* 2026-11-08 START 时对齐 IMU 相对航向的零点：位姿导航假设「START 瞬间车头朝向
-     * 赛道起点航向、里程位姿为零」。上电后被搬动/旋转过的车体会让相对航向不为 0，
-     * 旧换算 world = h − π/2 会把本行 waypoint 算到车后，位姿触发在 d≈0 就接受动作
-     * （现场表现为一按 START 就左转，而不是先直行）。 */
+    /* 以 START 时的 IMU 航向为相对零点。 */
     float imu_heading_offset_rad;
 #if BLACKBOX_LOG_ENABLED
     LineStopSnapshot stop_snapshot;
@@ -229,7 +223,7 @@ void line_follow_stop(LineFollow *follow, LineStopReason reason);
 void line_follow_set_braking_accel(LineFollow *follow, bool valid, float accel_cm_s2);
 /* A fresh IMU yaw-rate sample (rad/s, clockwise/right positive) for the 500 Hz inner steering loop. */
 void line_follow_set_imu_yaw_rate(LineFollow *follow, bool valid, float yaw_rate_rad_s);
-/* Grayscale bus runtime health (Issue #13): false masks stale sensor history and bounds fault stop. */
+/* Grayscale bus runtime health: false masks stale sensor history and bounds fault stop. */
 void line_follow_set_gray_health(LineFollow *follow, bool healthy);
 /* Caller has a fresh level IMU sample and an explicit START; preserves snapshot
  * until START is actually accepted. Other fault stops cannot be cleared here. */
