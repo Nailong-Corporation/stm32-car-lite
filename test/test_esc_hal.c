@@ -145,7 +145,7 @@ int main(void)
     esc_set_throttle(0.15f);
     assert(fake_tim2.compare[0] == 1150U);
     esc_set_throttle(ESC_PRECHARGE_THROTTLE);
-    assert(fake_tim2.compare[0] == 1200U);
+    assert(fake_tim2.compare[0] == 1100U);
     esc_set_throttle(ESC_CRUISE_THROTTLE);
     assert(fake_tim2.compare[0] == 1200U);
     esc_set_throttle(ESC_CORNER_THROTTLE);
@@ -154,15 +154,14 @@ int main(void)
 
     esc_set_throttle(0.5f);
 #if ESC_ENABLED
-    uint16_t expected_half = (uint16_t)(ESC_IDLE_US + (ESC_MAX_US - ESC_IDLE_US) / 2U);
-    assert(fake_tim2.compare[0] == expected_half);
+    assert(fake_tim2.compare[0] == (ESC_BIDIRECTIONAL ? 1700U : 1400U));
 #else
     assert(fake_tim2.compare[0] == ESC_IDLE_US);
 #endif
     esc_set_throttle(1.0f);
 #if ESC_ENABLED
-    /* 全局硬上限 ESC_MAX_THROTTLE (0.80f)：即使请求 1.0f 也必须截断至 80% 脉宽 */
-    uint16_t expected_cap = esc_throttle_to_pulse_us(ESC_MAX_THROTTLE, ESC_IDLE_US, ESC_MAX_US);
+    /* 即使请求满油门也只能输出 40%。 */
+    uint16_t expected_cap = ESC_BIDIRECTIONAL ? 1700U : 1400U;
     assert(fake_tim2.compare[0] == expected_cap);
 #else
     assert(fake_tim2.compare[0] == ESC_IDLE_US);

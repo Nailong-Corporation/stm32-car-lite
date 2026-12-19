@@ -267,7 +267,7 @@ int main(void)
             start_pending = false;
             esc_precharge_armed = false;
         } else if (start_request_filter_accept(&start_filter, request, can_accept_start)) {
-            /* 无线发车（g_control_request）立即启动，仅物理按键保留 5 s 延时。 */
+            /* 无线发车跳过按键倒计时，两种方式启扇时均先预增压。 */
             uint32_t delay_ms = from_button ? START_DELAY_MS : 0U;
             if (start_delay_arm(&start_delay, now_ms, delay_ms)) {
 #if ESC_ENABLED

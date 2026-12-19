@@ -244,6 +244,7 @@ typedef struct {
     float turn_approach_cm;
     bool post_turn_slow;
     uint8_t post_turn_samples;
+    /* 以下均为本次运行的临时数据，route_start() 从此处起统一清零。 */
     uint8_t ins_gap_samples; /* 普通直行跨缺口计数，八字出口不使用。 */
     /* 出八字授权现场，保留至下一次 START，供终点失线后 DAP 回读。 */
     float ins_trigger_progress_cm;
@@ -256,11 +257,15 @@ typedef struct {
     uint8_t survey_state;
     /* 八字入口横轴的单位向量、投影原点与回程进度，均不跨圈累计。 */
     bool return_axis_valid, return_line_visible, return_sweeping;
+    bool return_stripe_seen, return_inner_path; /* 仅用于离弧后的搜线基准。 */
     uint16_t return_scan_mask; /* 末弧回线窗口内滤波目标线掩码按位或 */
     float return_dx, return_dy, return_d, return_pos;
-    float return_cross_cm; /* 末弧到角后，车轴超出回程直线的法向距离 */
+    float return_cross_cm; /* 末弧收尾和捕线期间补偿后的横偏估计，向外为正 */
     float return_lead_cm; /* 下环实测外扩量折算的末弧提前量 */
+    float return_cut_cm;  /* 下环到角锁存，末弧半径缩减量的一半 */
     float triangle_x_cm; /* 预计探头扫到 X 分支时的累计里程，允许一次小范围校正。 */
+    float triangle_exit_x_cm, triangle_exit_y_cm; /* 首弧切点平移到出口直线 */
+    bool triangle_exit_valid;
     bool triangle_x_corrected;
     uint16_t triangle_lane_mask;
     HexagonNavigation hexagon;
@@ -290,12 +295,7 @@ float route_cruise_speed(const RoutePlanner *planner);
 /* Target maneuver's measured entry cap, also used before the target junction. */
 float route_entry_speed_limit(const RoutePlanner *planner);
 /* 回程轴横偏向外为正。末弧转向即车体系内侧方向，未进入捕线窗时返回 0。 */
-static inline float route_eight_return_inward(const RoutePlanner *p)
-{
-    if (!ESC_ENABLED || p->state != ROUTE_CLEARING || !p->return_axis_valid ||
-        !p->ins_trigger_by_distance) return 0.0f;
-    return p->steps[p->index].angle_deg > 0 ? 1.0f : -1.0f;
-}
+float route_eight_return_inward(const RoutePlanner *p);
 
 extern const RouteStep route[];
 extern const size_t route_count;
@@ -319,9 +319,14 @@ static inline void route_update(RoutePlanner *planner, GrayObservation obs, floa
 /* 返回有效方向：CUSTOM_TURN / HEXAGON 按符号映射 LEFT/RIGHT；非末轮 STOP 使用闭合动作。 */
 Action route_current_action(const RoutePlanner *planner);
 /* 判断动作是否为分叉选边巡线（FORK_LEFT / FORK_RIGHT）。 */
+#if ROUTE_FORK_ENABLED
 bool route_action_is_fork(Action action);
 /* 返回当前是否处于分叉选边高速巡线模式：-1 靠左、+1 靠右、0 普通巡线。 */
 int route_fork_bias_dir(const RoutePlanner *planner, float distance_cm);
+#else
+static inline bool route_action_is_fork(Action a) { (void)a; return false; }
+static inline int route_fork_bias_dir(const RoutePlanner *p, float d) { (void)p; (void)d; return 0; }
+#endif
 /* 返回旁侧平行虚线守实线方向：-1 守左(右侧虚线)、+1 守右(左侧虚线)、0 普通巡线。 */
 int route_side_dash_keep_dir(const RoutePlanner *planner);
 #if GRAY_CHANNEL_COUNT == 16U
@@ -331,10 +336,13 @@ bool route_keep_lane(GrayObservation *obs, int keep_dir);
 bool route_uses_corner_arc(const RoutePlanner *planner);
 bool route_is_ins_straight_push(const RoutePlanner *planner);
 bool route_is_ins_hexagon_arc(const RoutePlanner *planner);
+/* 路径已报错时传入报错前的阶段。弧间跟线仍由惯导控制。 */
+bool route_ins_active(const RoutePlanner *planner, RouteState phase);
 bool route_is_triangle_arc(const RoutePlanner *planner);
 bool route_is_stop_sprint(const RoutePlanner *planner);
 float route_step_arc_radius_cm(const RouteStep *step);
 float route_step_hexagon_radius_cm(const RouteStep *step);
+float route_hexagon_radius_cm(const RoutePlanner *p);
 float route_arc_radius_cm(const RoutePlanner *planner);
 float route_corner_arc_settle_rad(float target_rad, float axle_speed_cm_s);
 float route_corner_arc_settle_rad_r(float target_rad, float axle_speed_cm_s, float radius_cm);

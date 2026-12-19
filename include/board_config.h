@@ -148,7 +148,7 @@
  * - 地线（GND，黑/棕线）：必须接 STM32 GND 共地；
  * - 若电调带 BEC +5V 红线：不接（退针并热缩管/胶带绝缘），因 STM32 有独立电源，禁止并联反灌。
  * - 电机方向固定（单向运转）；若抽气方向反向，对调无刷电机任意两相线或使用 BLHeliSuite 改向。
- * 启用开关 ESC_ENABLED 在 include/motion_config.h 中配置（默认 0 关闭动态油门；
+ * 启用开关 ESC_ENABLED 在 include/motion_config.h 中配置（默认 1 启用动态油门；
  * 无论 0/1，上电均持续输出 ESC_IDLE_US 零油门脉宽防止已接电调无信号报警）。
  * 启用 PA15 须先配置 __HAL_AFIO_REMAP_TIM2_PARTIAL_1()（将 TIM2_CH1 映射到 PA15，不触碰 PB10 按键与 PB11），
  * 再配置 __HAL_AFIO_REMAP_SWJ_NOJTAG()（释放 PA15/JTDI 为普通 I/O 且保留 SWD PA13/PA14）。 */

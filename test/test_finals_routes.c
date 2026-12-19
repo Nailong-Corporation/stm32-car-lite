@@ -8,22 +8,27 @@
 #define PI_F 3.14159265359f
 
 #if ROUTE_SCHEME_SELECT != 0
-/* First pivot DAP: the car was yawed 0.089 rad away from the turn.
- * Replay the measured entry speeds from A and require fresh tape for pivot two. */
-static void test_start_chamfer_handoff(void)
+/* 在首段斜边用同侧多帧授权。前探头扫过第二折点后无需再次转弯。 */
+static void test_start_corner(void)
 {
     RoutePlanner p;
     route_init(&p, route, route_count, NULL, NULL);
     route_start(&p, 0, 0);
     const float sign = route[0].angle_deg > 0 ? 1 : -1;
     const float h = -sign * 0.089f;
-    const float target = sign * PI_F * 0.25f;
+    const float target = sign * PI_F * 0.5f;
     GrayObservation center = gray_classify(0x0180U, true, 0);
     GrayObservation edge = gray_classify(sign > 0 ? 0xC000U : 3U, true, 0);
     GrayObservation gap = gray_classify(0, true, 0);
-    const float limit = ESC_ENABLED ? 75 : 65;
+    const float limit = START_CORNER_SPEED_CM_S;
+    assert(route_uses_corner_arc(&p));
     assert(route_planning_entry_speed_limit(&p) == limit);
-    route_set_speed(&p, 96.68f, 96.91f);
+    RoutePlanner blind = p;
+    for (unsigned i = 1; i <= 12; ++i) {
+        route_update_pose(&blind, i <= 4 ? center : gap, 50 + .2f*i, h, 2*i, 0, 0);
+        assert(blind.state == ROUTE_FOLLOW && !blind.junctions_seen);
+    }
+    route_set_speed(&p, limit + 10, limit + 10);
     for (unsigned i = 1; i <= 5; ++i)
         route_update_pose(&p, i < 4 ? center : edge, 53.3f + i * 0.2f, h, 2*i, 0, 0);
     assert(p.state == ROUTE_BRAKING);
@@ -32,28 +37,26 @@ static void test_start_chamfer_handoff(void)
     assert(p.state == ROUTE_BRAKING);
     route_set_speed(&p, limit, limit);
     route_update_pose(&p, edge, 54.6f, h, 14, 0, 0);
-    assert(p.state == ROUTE_EXECUTING && p.turn_approaching);
+    assert(p.state == ROUTE_EXECUTING && !p.turn_approaching && route_uses_corner_arc(&p));
     assert(fabsf(route_turn_exit_heading_rad(&p) - target) < 0.001f);
-    assert(fabsf(p.action_start_heading - h) < 0.001f);
-    route_update_pose(&p, gap, 54.9f, h, 16, 0, 0);
-    route_update_pose(&p, gap, 69.25f, target, 300, 0, 0);
-    assert(p.state == ROUTE_CLEARING);
-    RoutePlanner no_line = p;
-    for (unsigned i = 1; i <= 25; ++i)
-        route_update_pose(&no_line, gap, 69.25f + 0.2f*i, target, 300+2*i, 0, 0);
-    assert(no_line.index == 1 && no_line.state == ROUTE_FOLLOW);
-    route_update_pose(&p, edge, 69.75f, target, 306, 0, 0);
-    assert(p.index == 1 && p.state == ROUTE_FOLLOW && !p.candidate_count);
-    assert(route_entry_speed_limit(&p) == 100);
-    route_update_pose(&p, edge, 69.95f, target, 308, 0, 0);
-    assert(p.state == ROUTE_CANDIDATE);
-    route_set_speed(&p, 101, 100);
-    route_update_pose(&p, edge, 70.15f, target, 310, 0, 0);
-    assert(p.state == ROUTE_BRAKING);
-    route_set_speed(&p, 100, 100);
-    route_update_pose(&p, edge, 70.35f, target, 312, 0, 0);
-    assert(p.state == ROUTE_EXECUTING && p.turn_approaching);
-    assert(fabsf(route_turn_exit_heading_rad(&p) - 2 * target) < 0.001f);
+    assert(fabsf(p.arc_confirm_raw_heading_rad - h) < 0.001f);
+    float r = route_arc_radius_cm(&p);
+    float lead = START_CORNER_LEAD_CM;
+    float d = p.arc_confirm_cm + lead - r;
+    route_update_pose(&p, gap, d, 0, 100, 0, -sign*(lead-r));
+    assert(p.arc_active);
+    d += r * .25f * PI_F;
+    route_update_pose(&p, gap, d, target/2, 200, r*.293f, -sign*(lead-.293f*r));
+    assert(p.state == ROUTE_EXECUTING && p.index == 0);
+    d += r * .25f * PI_F;
+    route_update_pose(&p, gap, d, target, 300, r, -sign*lead);
+    assert(p.state == ROUTE_CLEARING && p.line_exit_confirmed);
+    for (unsigned i = 1; i <= 4; ++i)
+        route_update_pose(&p, gap, d + 2 + .2f*i, target + .1f, 300+2*i, r+2+.2f*i, -sign*lead);
+    assert(p.index == 1 && p.state == ROUTE_FOLLOW && !p.exit_count);
+    for (unsigned i = 1; i <= LINE_CONFIRM_SAMPLES; ++i)
+        route_update_pose(&p, gap, d + 3 + .2f*i, target, 308+2*i, r+3+.2f*i, -sign*lead);
+    assert(p.index == 2 && p.state == ROUTE_FOLLOW && !p.junctions_seen);
 }
 
 /* 两次停车末段实测是窄线 0x0D00 和 0x0078/0x00F8。新增分支为合成输入。 */
@@ -88,9 +91,95 @@ static void test_triangle_offset_entry(void)
         for (unsigned i = 1; i <= 5; ++i)
             route_update_pose(&p, fork, 146 + .14f*i, 0, 14+2*i, 0, 0);
         assert(fabsf(p.triangle_x_cm - 145.56f) < 0.01f && !p.hexagon.turning);
-        route_start(&p, 0, 26);
+        /* 校正只移动 X 基准，各配置按表内距离切入。 */
+        float cut = p.triangle_x_cm + (ESC_ENABLED ? 39.5f : (GRAY_MASK_DISABLED ? 38.5f : 38.0f));
+        route_update_pose(&p, in, cut - .1f, 0, 440, 0, 0);
+        assert(!p.hexagon.turning);
+        route_update_pose(&p, in, cut + .1f, 0, 442, 0, 0);
+        assert(p.hexagon.turning && p.triangle_exit_valid);
+        assert(fabsf(hypotf(p.triangle_exit_x_cm, p.triangle_exit_y_cm) - 27.4f) < .01f);
+        route_start(&p, 0, 444);
+        assert(!p.triangle_exit_valid);
         assert(!p.node_mask_by_cm[4] && !p.triangle_x_corrected);
     }
+}
+
+/* 保持末弧里程、航向和圆心不变，仅改变出口轴。预测向外时提前收紧，
+ * 向内时不推向外侧，修正量到半轮距饱和。 */
+static void test_return_tangent(void)
+{
+    RoutePlanner p;
+    route_init(&p, route, route_count, NULL, NULL);
+    route_start(&p, 0, 0);
+    p.index = 31;
+    p.state = ROUTE_EXECUTING;
+    p.return_axis_valid = p.ins_trigger_by_distance = true;
+    p.return_dy = 1;
+    p.hexagon.state = HEXAGON_FOLLOWING;
+    const float dir = route[31].angle_deg > 0 ? 1 : -1;
+    float h = route_turn_target_rad(&p) - dir * .4f;
+    const float over[] = {-3, 0, 3, 6, 10};
+    float baseline = 0;
+    for (unsigned i = 0; i < sizeof over / sizeof over[0]; ++i) {
+        RoutePlanner q = p;
+        q.return_d = -(EIGHT_RETURN_AXIS_CM - 2.4f + over[i]);
+        route_update_pose(&q, gray_classify(0, false, 0), 19, h, 2, 0, 0);
+        assert(q.state == ROUTE_EXECUTING && q.hexagon.turning);
+        if (!i) baseline = q.hexagon.target_heading;
+        float expected = .04f * fminf(6, fmaxf(0, over[i]));
+        assert(fabsf(dir * (q.hexagon.target_heading - baseline) - expected) < .001f);
+    }
+}
+
+/* DAP 的末弧触发段距、投影和提前量。按 60° 切线回推下环到角位置，
+ * 用合成圆心重现外扩量。两侧均检查实际起弧半径、入口制动和目标航向。 */
+static void check_tight_return(float lead, float old_pos, float old_link, float expected)
+{
+    const float dir = route[31].angle_deg > 0 ? 1 : -1;
+    const float proj = old_pos - old_link * .8660254f;
+    const float radius = EIGHT_LOWER_RADIUS_CM + lead / EIGHT_RETURN_LEAD_GAIN;
+    const float h = dir * PI_F / 2;
+    GrayObservation gap = gray_classify(0, false, 0);
+    RoutePlanner p;
+    route_init(&p, route, route_count, NULL, NULL);
+    route_start(&p, 0, 0);
+    p.index = 30;
+    p.state = ROUTE_EXECUTING;
+    p.hexagon.state = HEXAGON_FOLLOWING;
+    p.hexagon.arc_progress_rad = PI_F / 2;
+    p.return_axis_valid = true;
+    p.return_dy = dir;
+    p.return_d = -proj;
+    RoutePlanner long_link = p;
+    long_link.return_d += 12;
+    route_update_pose(&long_link, gap, 50, h, 2, radius, 0);
+    assert(long_link.state == ROUTE_CLEARING && long_link.return_cut_cm == 0);
+    route_update_pose(&p, gap, 50, h, 2, radius, 0);
+    assert(p.state == ROUTE_CLEARING && fabsf(p.return_lead_cm - lead) < .001f);
+    assert(p.return_cut_cm == (ESC_ENABLED ? 6 : 0));
+    if (!ESC_ENABLED) return;
+    route_set_speed(&p, 170, 140);
+    for (unsigned i = 1; i <= 24 && p.state != ROUTE_BRAKING; ++i) {
+        float d = .2f * i;
+        route_update_pose(&p, gap, 50+d, h, 2+2*i, radius, dir*d*.8660254f);
+    }
+    assert(p.index == 31 && p.state == ROUTE_BRAKING && !p.hexagon.turning);
+    assert(fabsf(p.ins_trigger_progress_cm - expected) < .01f);
+    assert(p.return_pos >= 150-lead-7.8f && p.return_pos < 137);
+    route_set_speed(&p, 145, 140);
+    route_update_pose(&p, gap, 54.8f, h, 52, radius, dir*4.2f);
+    route_update_pose(&p, gap, 55, h, 54, radius, dir*4.3f);
+    assert(p.state == ROUTE_EXECUTING && p.hexagon.turning);
+    assert(fabsf(hypotf(p.hexagon.center_x_cm-radius, p.hexagon.center_y_cm-dir*4.3f)-18) < .01f);
+    assert(fabsf(route_turn_exit_heading_rad(&p) - h - dir*PI_F/3) < .001f);
+    route_start(&p, 0, 56);
+    assert(!p.return_cut_cm && !p.return_lead_cm);
+}
+
+static void test_tight_return(void)
+{
+    check_tight_return(6.51771259f, 143.601379f, 11.1958008f, 3.0f);
+    check_tight_return(5.63257170f, 139.971115f, 7.56115723f, 3.8f);
 }
 
 /* DAP 里程与掩码，补入 2 ms 合成帧，覆盖跨 U 到三角形的连续交棒。 */
@@ -804,6 +893,13 @@ static void test_grid_exit_axis_and_split(void)
     assert(p.return_axis_valid && p.state == ROUTE_EXECUTING);
     assert(fabsf(p.entry_heading) < .001f && fabsf(p.return_d - 2) < .01f);
     assert(fabsf(p.arc_confirm_raw_heading_rad + .054f*sign) < .001f);
+    /* U0 的授权位置不变，缩短的是授权后的直走距离。 */
+    float pivot = p.turn_approach_origin_cm + (ESC_ENABLED ? 7.0f : 6.0f);
+    GrayObservation gap = gray_classify(0, false, 0);
+    route_update_pose(&p, gap, pivot - .1f, 0, 980, pivot - .1f, 4*sign);
+    assert(p.turn_approaching);
+    route_update_pose(&p, gap, pivot + .1f, 0, 982, pivot + .1f, 4*sign);
+    assert(!p.turn_approaching && p.state == ROUTE_EXECUTING);
 
     /* 两次实测起弯点沿 60° 切向回推。分别验证投影下限与外扩兜底。 */
     const float lead[] = {5.083108f, 4.818349f};
@@ -866,7 +962,8 @@ static void test_keep_ins_steering(void)
             dash_frame(&straight, k ? merged : dash, 0);
             assert(fabsf(straight.outer_omega_ref_rad_s) < .001f);
             assert(straight.last_reliable_ms == last && straight.abnormal);
-            assert(line_follow_recommended_esc_throttle(&straight) == ESC_CRUISE_THROTTLE);
+            assert(line_follow_recommended_esc_throttle(&straight) ==
+                   (ESC_ENABLED ? ESC_FAST_ARC_THROTTLE : ESC_CRUISE_THROTTLE));
         }
     }
     for (int i = 0; i < 12; ++i) {
@@ -1266,15 +1363,19 @@ static void check_selected_scheme_table(void)
     }
     /* Row 2 is the high-speed straight sprint across the 60 cm U-step gap;
      * all 16 9-grid steps (rows 7..22) use small-radius rolling arcs cleanly;
-     * rows 25..27 run up to 195 between R=14.0 cm corners, with a strict measured entry gate;
+     * rows 25..27 have independent cruise and corner speeds, with a strict measured entry gate;
      * rows 29..31 use three INS arcs through the crossing and onto the straight;
      * row 31 uses the return-axis projection or the segment distance;
      * all other rows keep arc_radius_cm == 0.0f. */
-    assert(route[0].turn_speed == START_CHAMFER_SPEED_CM_S && route[1].turn_speed == 100);
+    assert(route[0].turn_speed == START_CORNER_SPEED_CM_S && fabsf(route[0].angle_deg) == 90);
+    assert(route[1].action == INS_EXIT && route[1].angle_deg == 0);
+    assert(route[28].turn_approach_cm == (ESC_ENABLED ? 7 : 6));
+    assert(route[32].segment_length_cm == 675 && route[32].turn_approach_cm == 5);
     assert(route[3].junction_count == 1 && route[4].junction_count == 0);
     assert(route[3].turn_approach_cm == TRIANGLE_APPROACH_CM && route[4].segment_length_cm == TRIANGLE_LINK_CM);
     assert(route[4].angle_deg == route[3].angle_deg * .5f);
     assert(route[5].action == INS_EXIT && route[5].segment_length_cm == 18);
+    assert(route[5].turn_speed == (ESC_ENABLED ? 90 : 71));
     assert(route[6].segment_length_cm == 100);
     /* B-138 DAP: no confirmed return tape. Replay both mirrors at 80 cm/s.
      * A short bar before 19 cm must not arm the exit. A missed tape must
@@ -1342,7 +1443,9 @@ static void check_selected_scheme_table(void)
     assert(route[25].segment_length_cm == 53 && route[26].segment_length_cm == 76);
     assert(route[27].segment_length_cm == 130 && route[31].segment_length_cm == EIGHT_RETURN_CM);
     for (size_t i = 0U; i < route_count; ++i) {
-        if (i == 2U) {
+        if (i == 0U) {
+            assert(route[i].corner_arc_enabled && route[i].arc_radius_cm == START_CORNER_RADIUS_CM);
+        } else if (i == 2U) {
             assert(route[i].action == STRAIGHT && !route[i].corner_arc_enabled);
             assert(route[i].cruise_speed == GAP_CROSS_SPEED_CM_S && route[i].turn_speed == GAP_CROSS_SPEED_CM_S);
             assert(route[i].arc_radius_cm == 0.0f);
@@ -1364,10 +1467,10 @@ static void check_selected_scheme_table(void)
         } else if (i >= 25U && i <= 27U) {
             assert((route[i].action == LEFT || route[i].action == RIGHT) &&
                    route[i].corner_arc_enabled);
-            const float speeds[] = {DASH_FIRST_SPEED_CM_S, DASH_CORNER_SPEED_CM_S, DASH_EXIT_SPEED_CM_S};
+            const float speeds[] = {ESC_ENABLED ? 105 : 73, ESC_ENABLED ? 132 : 96, ESC_ENABLED ? 126 : 96};
             assert(route[i].turn_speed == speeds[i - 25U]);
             assert(fabsf(route[i].arc_radius_cm - 14.0f) < 1e-4f);
-            assert(route[i].cruise_speed == 195 && route[i].turn_speed < route[i].cruise_speed);
+            assert(route[i].cruise_speed == (i == 25 ? 195 : 234) && route[i].turn_speed < route[i].cruise_speed);
             assert(route[i].angle_deg == -1.0f || route[i].angle_deg == 1.0f);
         } else if (i >= 29U && i <= 31U) {
             assert(route[i].action == HEXAGON && !route[i].corner_arc_enabled);
@@ -2721,8 +2824,10 @@ int main(void)
 {
     check_selected_scheme_table();
 #if ROUTE_SCHEME_SELECT != 0
-    test_start_chamfer_handoff();
+    test_start_corner();
     test_triangle_offset_entry();
+    test_return_tangent();
+    test_tight_return();
     test_u_split_exit();
     test_triangle_gates();
     test_grid_first_cross();

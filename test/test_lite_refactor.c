@@ -26,40 +26,46 @@ static void test_esc_ramp_and_interlock(void)
     EscRamp ramp;
     esc_ramp_init(&ramp);
 
-    assert(nearf(ESC_PRECHARGE_TIME_S, 3.0f, 1e-4f));
+    assert(nearf(ESC_PRECHARGE_TIME_S, 1.0f, 1e-4f));
 
     /* 待机与非法输入恒为 0 */
     assert(esc_ramp_update(&ramp, false, 0.8f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, ESC_SLEW_PER_S, 0.002f) == 0.0f);
     assert(!ramp.active && !ramp.precharge_done);
 
-    /* START 预增压：3.0 s 内按 ESC_PRECHARGE_THROTTLE 爬升，未满时间 precharge_done=false */
+    /* 模拟 2 ms 控制周期，浮点累计到 1 s 最多允许多一个周期。 */
     float out = 0.0f;
-    for (int i = 0; i < 1499; ++i) { /* 2998 ms */
-        out = esc_ramp_update(&ramp, true, 0.90f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, ESC_PRECHARGE_SLEW_PER_S, 0.002f);
-        if (i == 499) assert(nearf(out, 0.10f, 0.001f));
-        if (i == 999) assert(nearf(out, 0.20f, 0.001f));
-        assert(out <= 0.20f);
+    for (int ms = 2; ms <= 1002 && !ramp.precharge_done; ms += 2) {
+        out = esc_ramp_update(&ramp, true, ESC_CRUISE_THROTTLE, ESC_PRECHARGE_THROTTLE,
+                              ESC_PRECHARGE_TIME_S, ESC_PRECHARGE_SLEW_PER_S, 0.002f);
+        if (ms < 1000) assert(!ramp.precharge_done);
+        if (ms == 500) assert(nearf(out, 0.05f, 0.001f));
     }
-    assert(ramp.active && !ramp.precharge_done);
-    assert(nearf(out, ESC_PRECHARGE_THROTTLE, 0.01f));
+    assert(ramp.active && ramp.precharge_done);
+    assert(nearf(out, 0.10f, 0.001f));
 
-    /* 再跑 4 ms（累计 3.002 s）-> 完成预增压并向目标爬升（目标 0.90 须受 ESC_MAX_THROTTLE=0.80 硬上限截断） */
-    for (int i = 0; i < 2; ++i) {
-        out = esc_ramp_update(&ramp, true, 0.90f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, ESC_SLEW_PER_S, 0.002f);
+    /* 发车框内直行捕线，沿用预增压末值，约 168 ms 平滑升至巡航油门。 */
+    LineFollow follow = {.state = LINE_GAP_HOLD, .start_line_seeking = true};
+    float target = line_follow_recommended_esc_throttle(&follow);
+    assert(target == ESC_CRUISE_THROTTLE);
+    for (int ms = 2; ms <= 168; ms += 2) {
+        float previous = out;
+        out = esc_ramp_update(&ramp, true, target, ESC_PRECHARGE_THROTTLE,
+                              ESC_PRECHARGE_TIME_S, ESC_SLEW_PER_S, 0.002f);
+        assert(out > previous && out - previous <= 0.00121f);
+        if (ms == 100) assert(nearf(out, 0.16f, 0.001f));
     }
-    assert(ramp.precharge_done);
-    assert(out > ESC_PRECHARGE_THROTTLE && out <= ESC_MAX_THROTTLE);
+    assert(out == ESC_CRUISE_THROTTLE);
 
-    /* 继续推进至稳态 -> 必须严格钳死在 ESC_MAX_THROTTLE (0.80f)，不得到达 0.90；再验证直道回落到 0.40 */
+    /* 超额请求每帧都受 40% 上限约束，随后回落到直道油门。 */
     for (int i = 0; i < 520; ++i) {
         out = esc_ramp_update(&ramp, true, 0.90f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, ESC_SLEW_PER_S, 0.002f);
+        assert(out <= 0.40f);
     }
     assert(nearf(out, ESC_MAX_THROTTLE, 0.005f));
-    assert(out <= 0.8001f);
     for (int i = 0; i < 350; ++i) {
-        out = esc_ramp_update(&ramp, true, 0.40f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, ESC_SLEW_PER_S, 0.002f);
+        out = esc_ramp_update(&ramp, true, ESC_CRUISE_THROTTLE, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, ESC_SLEW_PER_S, 0.002f);
     }
-    assert(nearf(out, 0.40f, 0.005f));
+    assert(nearf(out, ESC_CRUISE_THROTTLE, 0.005f));
 
     /* 急停/失能立即归零（无慢降延迟） */
     out = esc_ramp_update(&ramp, false, 0.85f, ESC_PRECHARGE_THROTTLE, ESC_PRECHARGE_TIME_S, ESC_SLEW_PER_S, 0.002f);
@@ -80,10 +86,10 @@ static void test_esc_ramp_and_interlock(void)
     assert(esc_throttle_to_pulse_us(NAN, 1500U, 2000U) == 1500U);
     assert(esc_throttle_to_pulse_us(1.5f, 1500U, 2000U) == 2000U);
     assert(esc_throttle_to_pulse_us(0.5f, 1500U, 1500U) == 1500U);
-    assert(nearf(ESC_MAX_THROTTLE, 0.80f, 1e-4f));
+    assert(nearf(ESC_MAX_THROTTLE, 0.40f, 1e-4f));
     assert(nearf(ESC_BRAKE_THROTTLE, 0.30f, 1e-4f));
     assert(nearf(ESC_CORNER_THROTTLE, 0.30f, 1e-4f));
-    assert(esc_throttle_to_pulse_us(ESC_PRECHARGE_THROTTLE, 1000U, 2000U) == 1200U);
+    assert(esc_throttle_to_pulse_us(ESC_PRECHARGE_THROTTLE, 1000U, 2000U) == 1100U);
     assert(esc_throttle_to_pulse_us(ESC_CRUISE_THROTTLE, 1000U, 2000U) == 1200U);
     assert(esc_throttle_to_pulse_us(ESC_BRAKE_THROTTLE, 1000U, 2000U) == 1300U);
     assert(esc_throttle_to_pulse_us(ESC_CORNER_THROTTLE, 1000U, 2000U) == 1300U);

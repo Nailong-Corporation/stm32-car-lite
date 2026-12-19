@@ -151,13 +151,16 @@ typedef struct {
     bool early_corner, shifted_corner, slow_eight_yaw;
     int obstruction; /* [25] 门禁至授权期间的传感器遮挡场景，0 为原图。 */
     double width, offset, yaw;
-    double gap_shift, phase, return_offset, exit_slip;
+    double gap_shift, phase, return_offset, exit_slip, exit_bias;
+    double lower_slip; /* 下环结束时轮轴向外平移，保留原始里程计和惯导航向。 */
+    bool wide_lower, second_run;
+    bool check_direct;
     double scale, lag, bias, mismatch;
 } Trial;
 
 typedef struct {
     unsigned count, failures, slowest, fastest, fallback;
-    double time, grid_ms, jog_ms, eight_ms, max_grid, max_jog, max_cross, max_exit;
+    double time, grid_ms, jog_ms, eight_ms, max_grid, max_jog, max_cross, max_exit, max_outer, max_capture;
 } Scores;
 
 static double grid_distance(int point, double x, double y)
@@ -171,10 +174,10 @@ static void simulate(Trial trial, Scores *scores)
     int model = trial.model, seed = trial.seed;
     double finish_y = FY + trial.return_offset;
     layout(trial.gap_shift, trial.phase, finish_y);
-    const double cruise = ESC_ENABLED ? ESC_CRUISE_THROTTLE : 0;
-    EscRamp fan = {.active = true, .precharge_done = true, .throttle = cruise};
+    const float launch = ESC_ENABLED ? ESC_PRECHARGE_THROTTLE : 0.0f;
+    EscRamp fan = {.active = true, .precharge_done = true, .throttle = launch};
     Body b = {.x = 51.8128 + trial.offset, .y = 158.2066 + 23, .h = -PI / 2 + trial.yaw};
-    prepare(&b, cruise, seed);
+    prepare(&b, launch, seed);
     double vl = 0, vr = 0, dl = 0, dr = 0;
     OdometryCalibration cal = {LEFT_WHEEL_DIAMETER_CM,
                                RIGHT_WHEEL_DIAMETER_CM,
@@ -212,6 +215,7 @@ static void simulate(Trial trial, Scores *scores)
     LineFollow shadow;
     bool checking_return = false;
     unsigned ins_steps = 0;
+    double outer = 0, capture = INFINITY;
     const bool trace = getenv("EIGHT_TRACE") && trial.width == 2.5 && !trial.offset && !trial.yaw && seed <= 1;
     uint16_t mask = 0;
     for (t = 12; t <= 60010; t += 2) {
@@ -228,9 +232,18 @@ static void simulate(Trial trial, Scores *scores)
             b.y = 88;
             shifted = true;
         }
+        if (trial.wide_lower && !shifted && p->index == 31) {
+            b.y += trial.lower_slip;
+            shifted = true;
+        }
         /* 只偏移物理车轴，模拟末弧已在长直线外侧而惯导仍报内侧。 */
         if (trial.exit_slip && !shifted && p->index == 31 && p->state == ROUTE_CLEARING) {
             b.y += trial.exit_slip;
+            shifted = true;
+        }
+        /* 独立于惯导，在末弧到角时将车轴置于长直线两侧半轮距处。 */
+        if (trial.exit_bias && !shifted && p->index == 31 && p->state == ROUTE_CLEARING) {
+            b.y = finish_y + trial.exit_bias;
             shifted = true;
         }
         mask = read_tape(b.x, b.y, b.h, trial.width);
@@ -272,9 +285,9 @@ static void simulate(Trial trial, Scores *scores)
                 checking_return = true;
             }
             const uint16_t stripes[] = {0, 0xFFFF, 0x0180, 0x0030, 0x0C00};
-            bool capture_window = ESC_ENABLED && p->index == 31 &&
-                                  p->state == ROUTE_CLEARING &&
-                                  f.odometry.distance_cm - p->clear_cm >= EIGHT_RETURN_STEER_MIN_CM - 1.0f;
+            bool capture_window = p->index == 31 && p->state == ROUTE_CLEARING;
+            /* 弧内一直对比两车的轮速和 PWM。到角以后给对照车相同的搜线依据。 */
+            if (capture_window) shadow.route.return_inner_path = p->return_inner_path;
             GrayObservation alt = capture_window ? o : gray_classify(stripes[(t / 20) % 5], true, 0);
             line_follow_set_imu_yaw_rate(&shadow, true, gyro * M);
             line_follow_update_heading_sample(&shadow, alt, counts, t, DT, false, HEADING_SAMPLE_OK, imu * M);
@@ -288,6 +301,14 @@ static void simulate(Trial trial, Scores *scores)
                    p->return_pos, p->ins_trigger_progress_cm);
 
         assert(i >= 0 && i < 33);
+        /* 按物理车轴连续检查出口，不能在越线后绕回再以交接点冒充直达。 */
+        if (i == 31 && (p->state == ROUTE_EXECUTING || p->state == ROUTE_CLEARING)) {
+            outer = fmax(outer, b.y - finish_y);
+            if (trial.check_direct && p->state == ROUTE_CLEARING)
+                assert(fabs(b.y - finish_y) <= WHEEL_TRACK_CM * .5);
+            if (p->return_line_visible)
+                capture = fmin(capture, f.odometry.distance_cm - p->clear_cm);
+        }
         if (checking_return) {
             assert(shadow.route.index == p->index && shadow.route.state == p->state);
             if (i >= 28 && i <= 31) {
@@ -301,19 +322,38 @@ static void simulate(Trial trial, Scores *scores)
             } else {
                 if (trial.exit_slip)
                     assert(shifted && p->return_sweeping && p->return_scan_mask && p->return_line_visible);
+                if (trial.wide_lower) {
+                    assert(shifted && p->return_lead_cm > (trial.second_run ? 5.5 : 6) && p->return_cut_cm > 5);
+                    assert(p->ins_trigger_progress_cm < 7 && p->return_line_visible);
+                    if (trial.lower_slip >= 21) {
+                        /* 宽线可能在搜线门槛附近已被捕获。此时直接对准。 */
+                        assert(!p->return_inner_path && (p->return_sweeping || capture < 3));
+                        assert(outer < trial.lower_slip - 11 && capture < 32);
+                    }
+                } else if (trial.check_direct || trial.slow_eight_yaw) {
+                    assert(p->return_cut_cm == 0);
+                }
                 assert(i == 32 && !p->return_axis_valid && ins_steps == 15 && p->ins_trigger_by_distance &&
-                       p->ins_trigger_progress_cm >= EIGHT_RETURN_MIN_CM &&
+                       p->ins_trigger_progress_cm >= EIGHT_RETURN_MIN_CM - p->return_cut_cm &&
                        p->ins_trigger_progress_cm < EIGHT_RETURN_CM &&
-                       (p->return_pos >= EIGHT_RETURN_PROJECTION_CM - p->return_lead_cm ||
+                       (p->return_pos >= EIGHT_RETURN_PROJECTION_CM - p->return_lead_cm -
+                                        EIGHT_TIGHT_ADVANCE_GAIN * p->return_cut_cm ||
                         (!ESC_ENABLED && p->ins_trigger_progress_cm >= EIGHT_LINK_MIN_CM &&
                          p->ins_trigger_progress_cm >= EIGHT_RETURN_CM -
                             (p->return_pos >= EIGHT_LINK_MIN_PROJ_CM ? EIGHT_LINK_LEAD_GAIN : EIGHT_LINK_BASE_GAIN) * p->return_lead_cm)) &&
                        p->return_lead_cm >= 0 && p->return_lead_cm <= 7 &&
                        f.odometry.distance_cm - p->clear_cm >= EIGHT_ALIGN_CM &&
                        fabs(f.odometry.heading_rad - p->line_exit_heading_rad) <=
-                           (ESC_ENABLED ? EIGHT_RETURN_CAPTURE_ANGLE_RAD : POST_TURN_ALIGNED_HEADING_RAD) &&
-                       (!ESC_ENABLED || route_centered(&o)) &&
+                           EIGHT_RETURN_CAPTURE_ANGLE_RAD && route_centered(&o) &&
                        shadow.route.ins_trigger_progress_cm == p->ins_trigger_progress_cm);
+                if (trial.check_direct || trial.exit_bias) {
+                    scores->max_outer = fmax(scores->max_outer, outer);
+                    scores->max_capture = fmax(scores->max_capture, capture);
+                    if (trial.check_direct)
+                        assert(!p->return_sweeping && outer <= 6 && capture <= 6);
+                    else
+                        assert(shifted && isfinite(capture) && fabs(b.y - finish_y) < 3);
+                }
                 checking_return = false;
             }
         }
@@ -370,8 +410,9 @@ static void simulate(Trial trial, Scores *scores)
             const double px[] = {JX, JX, TX, TX}, py[] = {125, 205, 205, 65};
             jog[i - 24] = fmin(jog[i - 24], hypot(b.x - px[i - 24], b.y - py[i - 24]));
         }
+        /* 实体分叉和探头输入不变，枢轴目标沿入环直线提前 5 cm。 */
         if (i == 28)
-            branch = fmin(branch, hypot(b.x - U0X, b.y - 65));
+            branch = fmin(branch, hypot(b.x - (U0X - 5), b.y - 65));
         if (i == 30 || i == 29)
             cross = fmin(cross, hypot(b.x - CX, b.y - CY));
         if (f.state == LINE_STOPPED || p->state == ROUTE_RECOVERING || p->failure ||
@@ -396,7 +437,11 @@ static void simulate(Trial trial, Scores *scores)
             double speed = .5 * (l + r) / DT;
             double roll = M * (l - r) / (DT * WHEEL_TRACK_CM) * (model == ROLLING ? 1 : ODOMETRY_HEADING_SCALE);
             /* 假设八字三弧偏航响应只有正常的七成，另加 40 ms 滞后。 */
-            if (trial.slow_eight_yaw && i >= 29 && i <= 31)
+            if (trial.second_run && i >= 29 && i <= 31)
+                roll = omega + (roll * .592 - omega) * DT / (DT + .017);
+            else if (trial.wide_lower && i >= 29 && i <= 31)
+                roll = omega + (roll * .563 - omega) * DT / (DT + .0235);
+            else if (trial.slow_eight_yaw && i >= 29 && i <= 31)
                 roll = omega + (roll * .70 - omega) * DT / (DT + .040);
             omega = roll;
             b.x += speed * DT * cos(b.h + omega * .5 * DT);
@@ -447,6 +492,49 @@ static void simulate(Trial trial, Scores *scores)
     scores->max_jog = fmax(scores->max_jog, jog_error);
     scores->max_cross = fmax(scores->max_cross, cross);
     scores->max_exit = fmax(scores->max_exit, exit_err);
+}
+
+/* 第二次 DAP 离弧后 56 cm 全空。在已回正、角速度为零时直接检查差速方向，
+ * 既覆盖现场收紧量，也覆盖重新规划的最大收紧量。 */
+static void check_blind_return_direction(void)
+{
+#if !ROUTE_FORK_ENABLED
+    RoutePlanner disabled;
+    const RouteStep fork[] = {ROUTE_FORK_RIGHT(30, 50, 40), ROUTE_STOP(50, 50, 40)};
+    route_init(&disabled, fork, 2, NULL, NULL);
+    assert(!disabled.valid && disabled.failure == ROUTE_FAILURE_INVALID);
+#endif
+    OdometryCalibration cal = {LEFT_WHEEL_DIAMETER_CM, RIGHT_WHEEL_DIAMETER_CM,
+        LEFT_COUNTS_PER_WHEEL_REV, RIGHT_COUNTS_PER_WHEEL_REV, WHEEL_TRACK_CM,
+        ENCODER_LEFT_SIGN, ENCODER_RIGHT_SIGN, true};
+    LineFollow seed;
+    line_follow_init(&seed, cal, route, route_count, NULL, NULL);
+    EncoderCounts counts = {30000, 30000};
+    for (unsigned i = 1; i <= 5; i++)
+        line_follow_update_heading_sample(&seed, gray_classify(0x0180, true, 0), counts,
+                                          2*i, DT, i == 5, HEADING_SAMPLE_OK, 0);
+    seed.startup_elapsed_s = STARTUP_RAMP_TIME_S;
+    seed.route.index = 31;
+    seed.route.state = ROUTE_CLEARING;
+    seed.route.return_axis_valid = seed.route.ins_trigger_by_distance = true;
+    seed.route.ins_trigger_mask = M > 0 ? 0x00f8 : 0x1f00;
+    seed.route.return_lead_cm = 5.6325717f;
+    seed.route.line_exit_confirmed = true;
+    seed.route.hexagon.state = HEXAGON_DONE;
+    seed.base = EIGHT_SPEED_CM_S;
+    for (int k = 0; k < 2; k++) {
+        for (int d = 3; d <= (LINE_LOSS_STOP_ACTIVE ? 32 : 56); ++d) {
+            LineFollow f = seed;
+            f.route.return_cut_cm = k ? EIGHT_TIGHT_MAX_CM : 3.397715f;
+            f.route.return_d = -(EIGHT_RETURN_AXIS_CM - 2*f.route.return_cut_cm + 5.8284f);
+            f.route.clear_cm = -d;
+            line_follow_set_imu_yaw_rate(&f, true, 0);
+            line_follow_update_heading_sample(&f, gray_classify(0, false, 0), counts,
+                                              12, DT, false, HEADING_SAMPLE_OK, 0);
+            assert(f.route.index == 31 && f.route.return_sweeping && !f.route.return_scan_mask);
+            assert(M * (f.left_target_cm_s - f.right_target_cm_s) > 0);
+        }
+    }
 }
 
 /* DAP：出弯 12 cm 时开始正常巡线，但缺少回程白线。 */
@@ -600,6 +688,8 @@ static void check_triangle_exit_loss_switch(void)
     assert(p.index == 6 && p.state == ROUTE_FOLLOW && p.origin_cm == captured);
 }
 
+void test_triangle_exit_recovery(void);
+
 int main(int argc, char **argv)
 {
     bool blind = argc > 1 && !strcmp(argv[1], "blind");
@@ -614,8 +704,38 @@ int main(int argc, char **argv)
     if (field && ESC_ENABLED) return 2;
     full |= field;
     bool eight_exit = argc > 1 && !strcmp(argv[1], "eight_exit");
-    if (eight_exit) {
+    bool triangle = argc > 1 && !strcmp(argv[1], "triangle");
+    if (triangle || eight_exit) {
+        test_triangle_exit_recovery();
+        if (triangle) {
+            printf("PASS triangle link and exit scheme=%d fan=%d ignore_s9=%d\n",
+                   ROUTE_SCHEME_SELECT, ESC_ENABLED, GRAY_IGNORE_S9);
+            return 0;
+        }
+        Scores recovery = {0};
+        for (int model = SCALED; model <= FRICTION; ++model)
+            for (int w = 0; w < 3; ++w)
+                for (int side = -1; side <= 1; side += 2)
+                    simulate((Trial){.model = model, .width = 2 + .5*w, .scale = 1,
+                                     .exit_bias = side * 6.0}, &recovery);
+        printf("half-track scheme=%d fan=%d laps=%u/%u max_exit=%.2f outer=%.2f capture=%.2f\n",
+               ROUTE_SCHEME_SELECT, ESC_ENABLED, recovery.count - recovery.failures, recovery.count,
+               recovery.max_exit, recovery.max_outer, recovery.max_capture);
+        if (recovery.failures) return 1;
         if (!ESC_ENABLED) return 0;
+        check_blind_return_direction();
+        /* 近似 DAP 的下环外扩和短接距离。横移取假设值，检查整个出口和首次见线。
+         * 无横移时另验现用固件能找回外侧的线，不拿超窗交接冒充捕线。 */
+        Scores wide = {0};
+        for (int run = 0; run <= 1; run++)
+            for (int w = 0; w < 3; w++)
+                for (int slip = LINE_LOSS_STOP_ACTIVE ? 12 : 0; slip <= (LINE_LOSS_STOP_ACTIVE ? 18 : 27); slip++)
+                    simulate((Trial){.model = ROLLING, .width = 2 + .5*w, .scale = 1, .wide_lower = true,
+                                     .second_run = run, .lower_slip = slip,
+                                     .check_direct = slip >= 12 && slip <= 18}, &wide);
+        printf("wide lower scheme=%d laps=%u/%u outer=%.2f capture=%.2f\n", ROUTE_SCHEME_SELECT,
+               wide.count-wide.failures, wide.count, wide.max_outer, wide.max_capture);
+        if (wide.failures) return 1;
         for (int i = 29; i <= 31; ++i)
             assert(route[i].cruise_speed == 150 && route[i].turn_speed == 150);
         check_eight_return_capture();
@@ -653,6 +773,8 @@ int main(int argc, char **argv)
                     for (int yaw = -n; yaw <= n; yaw++)
                         for (int j = 0; j <= (eight_exit ? (LINE_LOSS_STOP_ACTIVE ? 4 : 7) : full && model >= FRICTION ? 2 : 0); j++) {
                             Trial t = {.model = model,
+                                       .check_direct = argc <= 1 || !strcmp(argv[1], "full") ||
+                                                       !strcmp(argv[1], "smoke"),
                                        .last_gap = last_gap, .last_arm = last_arm,
                                        .glare = glare,
                                        .slow_eight_yaw = eight_exit,
@@ -678,10 +800,10 @@ int main(int argc, char **argv)
             failed = 1;
         double n = ok ? ok * 1000. : 1.;
         printf("%s suite=%s scheme=%d fan=%d model=%d laps=%u/%u mean=%.3f range=%.3f..%.3f grid=%.3f "
-               "jog=%.3f eight=%.3f fallback=%u max_grid=%.2f max_jog=%.2f max_cross=%.2f max_exit=%.2f\n",
+               "jog=%.3f eight=%.3f fallback=%u max_grid=%.2f max_jog=%.2f max_cross=%.2f max_exit=%.2f outer=%.2f capture=%.2f\n",
                a.failures ? "FAIL" : "PASS", argc > 1 ? argv[1] : "smoke", ROUTE_SCHEME_SELECT, ESC_ENABLED,
                model, ok, a.count, a.time / n, a.fastest * .001, a.slowest * .001, a.grid_ms / n,
-               a.jog_ms / n, a.eight_ms / n, a.fallback, a.max_grid, a.max_jog, a.max_cross, a.max_exit);
+               a.jog_ms / n, a.eight_ms / n, a.fallback, a.max_grid, a.max_jog, a.max_cross, a.max_exit, a.max_outer, a.max_capture);
     }
     return failed;
 }
