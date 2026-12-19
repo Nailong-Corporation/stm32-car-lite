@@ -65,7 +65,7 @@
 #endif
 
 #ifndef ROUTE_GRID_MODE
-#define ROUTE_GRID_MODE               138
+#define ROUTE_GRID_MODE               349
 #endif
 #if ROUTE_GRID_MODE != 138 && ROUTE_GRID_MODE != 349 && ROUTE_GRID_MODE != 248 && ROUTE_GRID_MODE != 468
 #error "ROUTE_GRID_MODE must be 138, 349, 248, or 468"
@@ -1036,7 +1036,7 @@
 #define ROUTE_GATE_LOOKAHEAD_CM           (GRAY_FORWARD_OFFSET_CM + GRAY_SENSOR_HALF_SPAN_CM)
 #endif
 /* 15 cm 斜边投影到入弯方向为 10.61 cm。探头见斜边时已过第一个折点。 */
-#define START_CORNER_SPEED_CM_S (ESC_ENABLED ? 95 : 80)
+#define START_CORNER_SPEED_CM_S (ESC_ENABLED ? 105 : 80)
 #define START_CORNER_RADIUS_CM (ESC_ENABLED ? 14.0f : 17.0f)
 #define START_CORNER_LEAD_CM (ESC_ENABLED ? 22.0f : (GRAY_MASK_DISABLED ? 23.0f : 24.0f))
 #define GAP_CROSS_SPEED_CM_S (ESC_ENABLED ? 240 : 200)
@@ -1048,7 +1048,7 @@
 #define TRIANGLE_RADIUS_CM (ESC_ENABLED ? 14.9f : 15.2f)
 #define TRIANGLE_HEADING_KP (ESC_ENABLED ? 26.0f : 20.0f)
 #define TRIANGLE_X_FROM_GAP_CM 144.4f
-#define TRIANGLE_SPEED_CM_S (ESC_ENABLED ? 90 : 71)
+#define TRIANGLE_SPEED_CM_S (ESC_ENABLED ? 100 : 71)
 #ifndef ESC_FAST_ARC_THROTTLE
 #define ESC_FAST_ARC_THROTTLE ESC_MAX_THROTTLE /* 三角形及连续 KEEP 的后两段，沿用风扇斜坡 */
 #endif
@@ -1071,7 +1071,7 @@
 #define EIGHT_ADVANCE_CM            5.0f
 #define EIGHT_ENTRY_APPROACH_CM     ((ESC_ENABLED ? 12.0f : 11.0f) - EIGHT_ADVANCE_CM)
 #define GRID_ENTRY_SPEED_CM_S       (ESC_ENABLED ? 100 : 94)
-#define GRID_SPEED_CM_S             (ESC_ENABLED ? 92 : 67)
+#define GRID_SPEED_CM_S             (ESC_ENABLED ? 96 : 67)
 #define JOG_ENTRY_SPEED_CM_S        (ESC_ENABLED ? 90 : 80)
 /* [24] → [25] 两角间距 80 cm，上一弯原点已扣半轮距。按 R14 切点触发，
  * 无横臂时留 1.6 cm 里程余量，开扇另提前 2 cm。与灰度前置距、枢轴接近距独立。 */
@@ -1088,7 +1088,7 @@
 #define DASH_FIRST_SPEED_CM_S       (ESC_ENABLED ? 105 : 73)
 #define DASH_LATE_CRUISE_CM_S       234
 #define DASH_CORNER_SPEED_CM_S      (ESC_ENABLED ? 132 : 96)
-#define DASH_EXIT_SPEED_CM_S        (ESC_ENABLED ? 126 : 96)
+#define DASH_EXIT_SPEED_CM_S        (ESC_ENABLED ? 130 : 96)
 #define EIGHT_FORK_MIN_CM          57.0f
 #define EIGHT_SPEED_CM_S            (ESC_ENABLED ? 150 : 106)
 #define EIGHT_ENTRY_SPEED_CM_S      (ESC_ENABLED ? 95 : 75)
