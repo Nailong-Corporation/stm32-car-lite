@@ -7,8 +7,8 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 if [ "$#" -eq 0 ]; then set -- smoke; fi
 for suite do
     case "$suite" in
-        smoke|full|blind|early|shifted|field|last_arm|last_gap|glare|drift|stress|eight_exit) ;;
-        *) echo "用法 $0 [smoke] [full] [blind] [early] [shifted] [field] [last_arm] [last_gap] [glare] [drift] [stress] [eight_exit]" >&2; exit 2 ;;
+        smoke|full|blind|early|shifted|field|last_arm|last_gap|glare|drift|stress|triangle|eight_exit) ;;
+        *) echo "用法 $0 [smoke] [full] [blind] [early] [shifted] [field] [last_arm] [last_gap] [glare] [drift] [stress] [triangle] [eight_exit]" >&2; exit 2 ;;
     esac
 done
 # -DSTM32F1 使用固件同款近似三角函数，物理真值仍用 double 和宿主机 libm。
@@ -43,15 +43,20 @@ run_matrix() {
     done
 }
 status=0
+firmware_flags="-DGRAY_IGNORE_S9=1 -DAUTO_STOP_ENABLED=0 -DLOST_LINE_STOP_ENABLED=0 -DROUTE_FORK_ENABLED=0"
+if [ "${LAP_FIRMWARE:-0}" = 1 ]; then
+    lap_flags="$firmware_flags"
+    run_matrix "$@"
+    exit "$status"
+fi
 lap_flags=""
 run_matrix "$@"
 # S9 屏蔽在车体系固定，镜像后对回程航向的影响不同。保留主机诊断用于断言。
 for suite do
-    if [ "$suite" = eight_exit ]; then
-        lap_flags="-DGRAY_IGNORE_S9=1 -DAUTO_STOP_ENABLED=0 -DLOST_LINE_STOP_ENABLED=0 -DROUTE_FORK_ENABLED=0"
+    if [ "$suite" = eight_exit ] || [ "$suite" = triangle ]; then
+        lap_flags="$firmware_flags"
         echo "All 8 routes, both fan modes, S9 masked and automatic stops off"
-        run_matrix eight_exit
-        break
+        run_matrix "$suite"
     fi
 done
 exit "$status"

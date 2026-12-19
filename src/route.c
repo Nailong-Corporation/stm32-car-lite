@@ -7,7 +7,7 @@
 
 /* stm32-car-lite 通用路径规划器：
  * - 用路径动作和相邻几何选择识别方式，不依赖固定地图坐标。
- * - 保留硬授权链路（正段距门禁 -> 灰度节点确认 -> 实测轮速门禁 -> 动作）、
+ * - 保留段距和节点授权。关闭自动停车时，惯导动作不等待实测轮速达标。
  *   主模式局部 INS 滚动圆弧、紧凑切点枢轴、动态锚定 INS 圆弧环岛、全排横线保持与通用位姿段跟踪。 */
 
 /* 起点斜边首端授权一次，出口沿另一条直边回正。 */
@@ -599,6 +599,19 @@ bool route_is_ins_hexagon_arc(const RoutePlanner *p)
     return step_is_ins_hexagon_arc(&p->steps[p->index]);
 }
 
+bool route_ins_active(const RoutePlanner *p, RouteState phase)
+{
+    if (!p || !p->steps || p->index >= p->count) return false;
+    const RouteStep *s = &p->steps[p->index];
+    if (s->action == STOP || route_action_is_fork(s->action)) return false;
+    return phase == ROUTE_BRAKING || phase == ROUTE_EXECUTING || phase == ROUTE_CLEARING ||
+           p->return_axis_valid || p->dash_ins_armed || p->arc_just_exited ||
+           (p->bar_hold_state != ROUTE_BAR_HOLD_NONE && p->bar_hold_index == p->index) ||
+           s->action == HEXAGON || s->action == INS_EXIT ||
+           (s->action == STRAIGHT && s->turn_approach_cm >= 20.0f) ||
+           route_is_ins_straight_push(p);
+}
+
 bool route_is_stop_sprint(const RoutePlanner *p)
 {
     if (!p || p->index >= p->count) return false;
@@ -661,6 +674,8 @@ float route_entry_speed_limit(const RoutePlanner *p)
 
 static bool entry_speed_ready(const RoutePlanner *p)
 {
+    /* 已授权的转弯直接按表速执行。普通 STOP 行仍检查实测轮速。 */
+    if (!AUTO_STOP_ENABLED && p->index < p->count && p->steps[p->index].action != STOP) return true;
     float limit = route_entry_speed_limit(p);
     if (p->index < p->count) {
         const RouteStep *s = &p->steps[p->index];
@@ -755,7 +770,7 @@ static void begin_action(RoutePlanner *p, float d, float h, uint32_t now)
                                      GRAY_FORWARD_OFFSET_CM - CORNER_ARC_CONFIRM_LAG_CM);
         if (start_corner(p)) corner_lead_cm = START_CORNER_LEAD_CM;
 #if GRAY_CHANNEL_COUNT == 16U
-        /* 仅对已分至两侧外区的 Y 口补偿迟确认。保留真实确认里程与轮速门禁。 */
+        /* 仅对已分至两侧外区的 Y 口补偿迟确认。保留真实确认里程。 */
         if (p->last_confirmed_kind == JUNCTION_EVIDENCE_SEPARATED &&
             branch_sides(p->previous_line_mask) == 3U && route_is_grid_entry(p))
             corner_lead_cm -= GRID_ENTRY_SPLIT_LAG_CM;
@@ -768,7 +783,7 @@ static void begin_action(RoutePlanner *p, float d, float h, uint32_t now)
         float e_confirm_cm = base_confirm_cm + corner_lead_cm - tan_len;
         float k_confirm_cm = base_confirm_cm + corner_lead_cm;
         float overrun_cm = d - e_confirm_cm;
-        if (was_braking && have_confirm && overrun_cm > 0.0f) {
+        if (AUTO_STOP_ENABLED && was_braking && have_confirm && overrun_cm > 0.0f) {
             if (d > k_confirm_cm + enter_tol) {
                 fail(p, ROUTE_FAILURE_ENTRY_SPEED);
                 return;
@@ -1009,7 +1024,8 @@ static void hexagon_update(RoutePlanner *p, const GrayObservation *o, float d, f
                 if (x->branch_samples < JUNCTION_EDGE_CONFIRM_SAMPLES) ++x->branch_samples;
                 if (x->branch_samples >= JUNCTION_EDGE_CONFIRM_SAMPLES &&
                     d - x->branch_cm >= JUNCTION_EDGE_CONFIRM_CM) {
-                    p->triangle_x_cm = d;
+                    /* 失效通道可能漏掉前半条横臂，晚确认只微调预计点。 */
+                    p->triangle_x_cm = GRAY_MASK_DISABLED ? fminf(d, p->triangle_x_cm + TRIANGLE_X_LATE_CM) : d;
                     p->triangle_x_corrected = true;
                 }
             }
@@ -1018,21 +1034,21 @@ static void hexagon_update(RoutePlanner *p, const GrayObservation *o, float d, f
     /* 紧凑连续弧不沿用大环岛的 400 cm 盲行余量。失去转角反馈时禁止在弧中重新搜口。 */
     float ref_cm = first_arc ? p->triangle_x_cm : p->turn_approach_origin_cm;
     const float R = route_hexagon_radius_cm(p);
-    if ((route_is_triangle_arc(p) || p->return_axis_valid) &&
+    if (AUTO_STOP_ENABLED && (route_is_triangle_arc(p) || p->return_axis_valid) &&
         (d - ref_cm >= step->turn_approach_cm +
              R * target_rad + POSE_BOUNDED_LOSS_CM ||
          (uint32_t)(now - x->action_ms) >= JUNCTION_ACTION_TIMEOUT_MS)) {
         fail(p, ROUTE_FAILURE_WINDOW);
         return;
     }
-    if ((uint32_t)(now - x->action_ms) >= HEXAGON_ACTION_TIMEOUT_MS ||
-        fabsf(d - p->entry_cm) >= HEXAGON_ACTION_MAX_CM) {
+    if (AUTO_STOP_ENABLED && ((uint32_t)(now - x->action_ms) >= HEXAGON_ACTION_TIMEOUT_MS ||
+        fabsf(d - p->entry_cm) >= HEXAGON_ACTION_MAX_CM)) {
         fail(p, ROUTE_FAILURE_ACTION_TIMEOUT);
         return;
     }
     float net = (h - h0) * (float)dir;
-    if (net < -JUNCTION_WRONG_WAY_RAD) { fail(p, ROUTE_FAILURE_WRONG_WAY); return; }
-    if (net > target_rad + HEXAGON_OVERANGLE_RAD) { fail(p, ROUTE_FAILURE_TURN_LIMIT); return; }
+    if (AUTO_STOP_ENABLED && net < -JUNCTION_WRONG_WAY_RAD) { fail(p, ROUTE_FAILURE_WRONG_WAY); return; }
+    if (AUTO_STOP_ENABLED && net > target_rad + HEXAGON_OVERANGLE_RAD) { fail(p, ROUTE_FAILURE_TURN_LIMIT); return; }
 
     if (x->state == HEXAGON_ENTERING) {
         bool ins_arc = step_is_ins_hexagon_arc(step);
@@ -1496,7 +1512,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
 
     bool ins_link = (step_is_ins_hexagon_arc(s) && (follows_line_arc(p) || p->return_axis_valid)) ||
                     (p->return_axis_valid && route_is_ins_straight_push(p));
-    if (ins_link && (p->state == ROUTE_FOLLOW || p->state == ROUTE_CANDIDATE || p->state == ROUTE_BRAKING) &&
+    if (AUTO_STOP_ENABLED && ins_link && (p->state == ROUTE_FOLLOW || p->state == ROUTE_CANDIDATE || p->state == ROUTE_BRAKING) &&
         ((uint32_t)(now - p->segment_ms) >= POSE_BOUNDED_LOSS_MS ||
          d - p->origin_cm >= s->segment_length_cm + INS_NODE_OVERRUN_CM)) {
         fail(p, ROUTE_FAILURE_WINDOW);
@@ -1624,7 +1640,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         if (step_is_line_arc(s)) {
             /* 跨 U 后先巡直线。门禁后连续窄带确认，切换到局部航向保持，不等分叉。 */
             float progress = d - p->origin_cm;
-            if (progress > s->segment_length_cm || now - p->segment_ms >= POSE_BOUNDED_LOSS_MS) {
+            if (AUTO_STOP_ENABLED && (progress > s->segment_length_cm || now - p->segment_ms >= POSE_BOUNDED_LOSS_MS)) {
                 fail(p, ROUTE_FAILURE_WINDOW);
                 return;
             }
@@ -1656,8 +1672,8 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
                 d - p->approach_center_cm < confirm_cm) return;
             /* U 入口到 X 共 60+88.4 cm，探头约提前 4 cm 扫到斜边。
              * 上一步的 entry_cm 保留了缺口入口里程，避免晚捕线推迟起弧。 */
-            if (p->origin_cm - p->entry_cm < p->steps[p->index - 1U].turn_approach_cm ||
-                d >= p->entry_cm + TRIANGLE_X_FROM_GAP_CM) {
+            if (AUTO_STOP_ENABLED && (p->origin_cm - p->entry_cm < p->steps[p->index - 1U].turn_approach_cm ||
+                d >= p->entry_cm + TRIANGLE_X_FROM_GAP_CM)) {
                 fail(p, ROUTE_FAILURE_WINDOW);
                 return;
             }
@@ -1934,7 +1950,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
                 return;
             }
             /* 偏心扫到完整左外六路后，下一帧中间掉一路仍可续证。
-             * 单独五路不能起候选，继续检查相邻采样、位移和实测轮速。 */
+             * 单独五路不能起候选，继续检查相邻采样和位移。 */
             bool fading = p->state == ROUTE_CANDIDATE && previous_mask == GRAY_LEFT_OUTER_MASK &&
                           o.region_count == 2U && o.white_count == 5U &&
                           !(o.line_mask & ~GRAY_LEFT_OUTER_MASK);
@@ -1989,11 +2005,11 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
                                   (o.line_mask & (outer | GRAY_CENTER_INNER_MASK)) == (outer | GRAY_CENTER_INNER_MASK) &&
                                   o.white_count <= 10U;
             if (p->dash_ins_armed && (first_lane || due || last_arm_early)) {
-                if (past > DASH_INS_WINDOW_CM) {
+                if (AUTO_STOP_ENABLED && past > DASH_INS_WINDOW_CM) {
                     fail(p, ROUTE_FAILURE_WINDOW);
                     return;
                 }
-                /* 里程兜底与横臂授权独立，二者共用姿态、总线和轮速保护。 */
+                /* 里程兜底与横臂授权独立，二者共用姿态和总线判据。 */
                 early_arm = last_arm_early || (first_lane && d - p->origin_cm < DASH_FIRST_NORMAL_CM);
                 bool arm = gate_ready && dash_first_arm(&o, outer, early_arm, recent_center,
                                                         p->candidate_count != 0);
@@ -2093,7 +2109,8 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             p->candidate_sides &= sides;
             if (kind != JUNCTION_EVIDENCE_CENTER_BRANCH) p->candidate_kind = kind;
         }
-        if ((uint32_t)(now - p->phase_ms) >= JUNCTION_CONFIRM_TIMEOUT_MS) {
+        if ((uint32_t)(now - p->phase_ms) >= JUNCTION_CONFIRM_TIMEOUT_MS &&
+            (AUTO_STOP_ENABLED || !route_ins_active(p, p->state))) {
             fail(p, ROUTE_FAILURE_CONFIRM_TIMEOUT);
             return;
         }
@@ -2160,8 +2177,12 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
         float brake_h = confirm_h;
 #if GRAY_CHANNEL_COUNT == 16U
         bool surveyed = p->survey_state == 2 && fabsf(h - p->survey_h) < 0.2f;
-        if (surveyed)
+        if (surveyed) {
             confirm_h = p->survey_h;
+            /* 屏蔽 S9 时起点窄线质心可能偏移，避免跨 U 放大切向误差。 */
+            if (GRAY_MASK_DISABLED && start_bend && fabsf(h - confirm_h) > POST_TURN_ALIGNED_HEADING_RAD)
+                confirm_h += 0.5f * (h - confirm_h);
+        }
         /* 相接圆弧用上一出口轴消除入角瞬间的偏摆。长直边另用两个
          * 相距至少 30 cm 的实线点校正累计漂移，绝不据此授权路口。 */
         float axis_tol = (p->grid_angle == 0 && p->grid_position == 0) ? GRID_AXIS_TOL_RAD : 0.40f;
@@ -2219,6 +2240,10 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
     }
 
     if (p->state == ROUTE_BRAKING) {
+        if (!AUTO_STOP_ENABLED && route_ins_active(p, p->state)) {
+            accept_target(p, d, h, now);
+            return;
+        }
         if ((uint32_t)(now - p->phase_ms) >= JUNCTION_ENTRY_BRAKE_TIMEOUT_MS ||
             fabsf(d - p->entry_cm) > JUNCTION_ENTRY_BRAKE_MAX_CM ||
             fabsf(h - p->entry_heading) > JUNCTION_WRONG_WAY_RAD) {
@@ -2236,7 +2261,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
     }
 
     if (p->state == ROUTE_EXECUTING && p->turn_approaching) {
-        if ((uint32_t)(now - p->phase_ms) >= JUNCTION_APPROACH_TIMEOUT_MS) {
+        if (AUTO_STOP_ENABLED && (uint32_t)(now - p->phase_ms) >= JUNCTION_APPROACH_TIMEOUT_MS) {
             fail(p, ROUTE_FAILURE_ACTION_TIMEOUT);
             return;
         }
@@ -2257,7 +2282,7 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
     float target = fabsf(signed_target);
     bool arc_row = is_turn && !p->passing_junction && route_uses_corner_arc(p);
 
-    if (is_turn && (turn < -JUNCTION_WRONG_WAY_RAD ||
+    if (AUTO_STOP_ENABLED && is_turn && (turn < -JUNCTION_WRONG_WAY_RAD ||
                     turn > route_turn_threshold_rad(p, JUNCTION_TURN_MAX_RAD))) {
         fail(p, turn < 0.0f ? ROUTE_FAILURE_WRONG_WAY : ROUTE_FAILURE_TURN_LIMIT);
         return;
@@ -2265,7 +2290,8 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
 
     bool executing = p->state == ROUTE_EXECUTING;
     if (executing) {
-        if ((uint32_t)(now - p->phase_ms) >= route_action_timeout_ms(p)) {
+        if ((AUTO_STOP_ENABLED || !route_ins_active(p, p->state)) &&
+            (uint32_t)(now - p->phase_ms) >= route_action_timeout_ms(p)) {
             fail(p, ROUTE_FAILURE_ACTION_TIMEOUT);
             return;
         }
@@ -2402,7 +2428,8 @@ void route_update_pose(RoutePlanner *p, GrayObservation o, float d, float h, uin
             p->return_line_visible && p->exit_candidate_pending)
             clear_limit = EIGHT_RETURN_SWEEP_ALIGN_CM;
     }
-    if ((uint32_t)(now - p->phase_ms) >= JUNCTION_CLEAR_TIMEOUT_MS || travel > clear_limit) {
+    if ((return_capture || AUTO_STOP_ENABLED || !route_ins_active(p, p->state)) &&
+        ((uint32_t)(now - p->phase_ms) >= JUNCTION_CLEAR_TIMEOUT_MS || travel > clear_limit)) {
         if (return_capture && !LINE_LOSS_STOP_ACTIVE) {
             /* 维持原回程里程和出口航向，交给长直线捕线及对准逻辑。 */
             p->return_axis_valid = false;

@@ -336,6 +336,8 @@ bool route_keep_lane(GrayObservation *obs, int keep_dir);
 bool route_uses_corner_arc(const RoutePlanner *planner);
 bool route_is_ins_straight_push(const RoutePlanner *planner);
 bool route_is_ins_hexagon_arc(const RoutePlanner *planner);
+/* 路径已报错时传入报错前的阶段。弧间跟线仍由惯导控制。 */
+bool route_ins_active(const RoutePlanner *planner, RouteState phase);
 bool route_is_triangle_arc(const RoutePlanner *planner);
 bool route_is_stop_sprint(const RoutePlanner *planner);
 float route_step_arc_radius_cm(const RouteStep *step);

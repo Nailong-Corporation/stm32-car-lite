@@ -91,8 +91,8 @@ static void test_triangle_offset_entry(void)
         for (unsigned i = 1; i <= 5; ++i)
             route_update_pose(&p, fork, 146 + .14f*i, 0, 14+2*i, 0, 0);
         assert(fabsf(p.triangle_x_cm - 145.56f) < 0.01f && !p.hexagon.turning);
-        /* 校正只移动 X 基准。两种风扇配置均从校正点提前 4 cm 切入。 */
-        float cut = p.triangle_x_cm + (ESC_ENABLED ? 39.5f : 37.5f);
+        /* 校正只移动 X 基准，各配置按表内距离切入。 */
+        float cut = p.triangle_x_cm + (ESC_ENABLED ? 39.5f : (GRAY_MASK_DISABLED ? 38.5f : 38.0f));
         route_update_pose(&p, in, cut - .1f, 0, 440, 0, 0);
         assert(!p.hexagon.turning);
         route_update_pose(&p, in, cut + .1f, 0, 442, 0, 0);

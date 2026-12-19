@@ -23,6 +23,8 @@ try {
         await import(pathToFileURL(modulePath));
     for (let scheme = 1; scheme <= 8; ++scheme) {
         execFileSync(process.env.CC || 'cc', ['-O2', '-std=c11', '-Iinclude', '-DTRIANGLE_FRICTION', '-DHOST_UNIT_TEST',
+            ...(process.env.TRIANGLE_FIRMWARE === '1' ? ['-DAUTO_STOP_ENABLED=0', '-DLOST_LINE_STOP_ENABLED=0',
+                '-DGRAY_IGNORE_S9=1', '-DROUTE_FORK_ENABLED=0'] : []),
             ...(['0', '1'].includes(process.env.TRIANGLE_ESC) ? ['-DESC_ENABLED=' + process.env.TRIANGLE_ESC] : []),
             '-DROUTE_SCHEME_SELECT=' + scheme, 'test/test_triangle_sim.c',
             ...sources.map(name => 'src/' + name + '.c'), '-lm', '-o', binary], { cwd: root });

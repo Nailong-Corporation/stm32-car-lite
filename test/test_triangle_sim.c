@@ -282,7 +282,7 @@ static void simulate(double model, double width, double y, Scenario scene, doubl
 #endif
             arcs |= 1U << (p->index - 3);
             double axle = (f.left_target_cm_s + f.right_target_cm_s) * .5;
-            double target = ESC_ENABLED ? 163.8 : 129.22;
+            double target = ESC_ENABLED ? 126.0 : 99.4;
             assert(axle <= target + .01);
             if (fabs(axle - target) < .01) fast_arcs |= 1U << (p->index - 3);
         }
@@ -499,8 +499,240 @@ int main(void)
     return 0;
 }
 #else
+/* 弧间低速压线，固定实际航向和轮速，只改变灰度。用真实的 3 帧滤波。 */
+static void test_triangle_link_tracking(void)
+{
+    OdometryCalibration cal = {
+        LEFT_WHEEL_DIAMETER_CM, RIGHT_WHEEL_DIAMETER_CM,
+        LEFT_COUNTS_PER_WHEEL_REV, RIGHT_COUNTS_PER_WHEEL_REV, WHEEL_TRACK_CM,
+        ENCODER_LEFT_SIGN, ENCODER_RIGHT_SIGN, true
+    };
+    LineFollow seed;
+    line_follow_init(&seed, cal, route, route_count, NULL, NULL);
+    for (unsigned i = 1; i <= 5; ++i)
+        line_follow_update_heading_sample(&seed, gray_classify(0x0180, true, 0),
+                                          (EncoderCounts){0}, 2*i, DT, i == 5, HEADING_SAMPLE_OK, 0);
+    seed.route.index = 4;
+    seed.braking_active = false; /* 首弧执行期间已退出起点的制动包络。 */
+    seed.startup_elapsed_s = STARTUP_RAMP_TIME_S;
+    seed.left_target_cm_s = seed.right_target_cm_s = seed.base = 24;
+    const float axis = route[3].angle_deg * .0174532925f;
+    seed.odometry.heading_rad = seed.route.line_exit_heading_rad = axis;
+    const uint16_t masks[] = {0x0038, 0x1C00, 0x0180, 0, 0xFFFF, 0xC183, 0x00FC, 0x0038};
+    for (unsigned k = 0; k < sizeof masks / sizeof masks[0]; ++k) {
+        LineFollow f = seed;
+        GraySensor gray;
+        gray_sensor_init(&gray);
+        bool fault = k == sizeof masks / sizeof masks[0] - 1;
+        line_follow_set_gray_health(&f, !fault);
+        EncoderCounts c = {0};
+        for (unsigned i = 1; i <= 100; ++i) {
+            uint16_t mask = i <= 40 ? 0 : i <= 80 ? masks[k] : 0x0180;
+            GrayObservation o = gray_sensor_update(&gray, GRAY_INVERT_ENABLED ? (uint16_t)~mask : mask,
+                                                    true, f.reliable_position);
+            /* 约 24 cm/s，保持在弧间里程门槛以内。 */
+            c.left += 61 * ENCODER_LEFT_SIGN;
+            c.right += 61 * ENCODER_RIGHT_SIGN;
+            line_follow_set_imu_yaw_rate(&f, true, 0);
+            line_follow_update_heading_sample(&f, o, c, 10+2*i, DT, false, HEADING_SAMPLE_OK, axis);
+            assert(f.route.index == 4 && f.route.state == ROUTE_FOLLOW && !f.route.junctions_seen);
+            assert(f.route.line_exit_heading_rad == axis && f.bypassed_stop_reason == LINE_STOP_NONE);
+            float diff = f.left_target_cm_s - f.right_target_cm_s;
+            /* 第 42 帧滤波后首次见线，不能借用失线前的计数。 */
+            if (i < 44) {
+                assert(fabsf(diff) < .01f);
+                continue;
+            }
+            if (k < 2 && i <= 80) {
+                assert((k ? diff : -diff) > 5 && f.state == LINE_TRACKING);
+                assert(f.reliable_position == o.position);
+            } else if (i <= 80 || i >= 85) assert(fabsf(diff) < .01f);
+            if (i >= 50) assert(fminf(f.left_target_cm_s, f.right_target_cm_s) >= .5f * route[4].turn_speed);
+            assert(fmaxf(f.left_target_cm_s, f.right_target_cm_s) <= route[4].turn_speed + .01f);
+        }
+    }
+
+    /* 离弧仍有残余偏航时，内轮也要保持正转。 */
+    LineFollow turning = seed;
+    turning.base = turning.left_target_cm_s = turning.right_target_cm_s = route[4].turn_speed;
+    line_follow_set_imu_yaw_rate(&turning, true, 4.0f);
+    line_follow_update_heading_sample(&turning, gray_classify(0, false, 0), (EncoderCounts){0},
+                                      12, DT, false, HEADING_SAMPLE_OK, axis + .25f);
+    assert(turning.left_target_cm_s >= .5f * route[4].turn_speed);
+    assert(turning.left_target_cm_s < turning.right_target_cm_s);
+
+    /* 同一组超速输入，对照自动停车开启与关闭时的入口行为。 */
+    LineFollow braking = seed;
+    braking.odometry.distance_cm = route[4].segment_length_cm - .1f;
+    braking.odometry.left_speed_cm_s = braking.odometry.right_speed_cm_s = 118;
+    EncoderCounts counts = {300 * ENCODER_LEFT_SIGN, 300 * ENCODER_RIGHT_SIGN};
+    GrayObservation right = gray_classify(0x1C00, true, 0);
+    line_follow_update_heading_sample(&braking, right, counts, 12, DT, false, HEADING_SAMPLE_OK, axis + .06f);
+#if AUTO_STOP_ENABLED
+    assert(braking.route.state == ROUTE_BRAKING && !braking.left_target_cm_s && !braking.right_target_cm_s);
+    LineFollow slow = braking;
+    for (unsigned i = 1; i <= 100 && slow.route.state == ROUTE_BRAKING; ++i) {
+        counts.left += 61 * ENCODER_LEFT_SIGN;
+        counts.right += 61 * ENCODER_RIGHT_SIGN;
+        line_follow_update_heading_sample(&slow, right, counts, 12+2*i, DT, false, HEADING_SAMPLE_OK, axis + .06f);
+    }
+    assert(slow.route.state == ROUTE_EXECUTING && slow.route.entry_heading == axis);
+    assert(slow.bypassed_stop_reason == LINE_STOP_NONE && slow.route.junctions_seen == 1);
+    /* 开启自动停车时保留原超窗故障。 */
+    counts = braking.odometry.previous;
+    for (unsigned i = 1; i <= 50 && braking.state != LINE_STOPPED; ++i) {
+        counts.left += 300 * ENCODER_LEFT_SIGN;
+        counts.right += 300 * ENCODER_RIGHT_SIGN;
+        line_follow_update_heading_sample(&braking, right, counts, 12+2*i, DT, false, HEADING_SAMPLE_OK, axis);
+        assert(braking.bypassed_stop_reason == LINE_STOP_NONE);
+    }
+    assert(braking.route.state == ROUTE_FAILED && braking.route.failure == ROUTE_FAILURE_WINDOW);
+    assert(braking.state == LINE_STOPPED && braking.stop_reason == LINE_STOP_ROUTE);
+    line_follow_update_heading_sample(&braking, right, counts, 114, DT, false, HEADING_SAMPLE_OK, axis);
+    assert(braking.state == LINE_STOPPED && !braking.command.enabled && !braking.base);
+
+#else
+    assert(braking.route.state == ROUTE_EXECUTING && braking.route.entry_heading == axis);
+    assert(braking.route.junctions_seen == 1 && braking.route.index == 4);
+    assert(braking.left_target_cm_s > 0 && braking.right_target_cm_s > 0);
+    assert(braking.bypassed_stop_reason == LINE_STOP_NONE);
+    /* 首弧入口等到迟来的实线，保留三帧授权。迟来的 X 分支不能推迟整组圆弧。 */
+    RoutePlanner first = seed.route;
+    first.index = 3;
+    first.origin_cm = 63;
+    first.entry_cm = 0;
+    route_set_speed(&first, 180, 180);
+    GrayObservation center = gray_classify(0x0180, false, 0);
+    GrayObservation fork = gray_classify(0xE180, false, 0);
+    route_update_pose(&first, center, 137, 0, 3000, 0, 0);
+    for (unsigned i = 1; i <= 3; ++i) {
+        route_update_pose(&first, center, 137 + .15f*i, 0, 3000+2*i, 0, 0);
+        assert(first.state == (i == 3 ? ROUTE_EXECUTING : ROUTE_FOLLOW));
+    }
+    float expected_x = first.triangle_x_cm;
+    for (unsigned i = 1; i <= 4; ++i)
+        route_update_pose(&first, fork, expected_x + 5 + .15f*i, 0, 3006+2*i, 0, 0);
+    assert(first.triangle_x_corrected);
+    assert(fabsf(first.triangle_x_cm - expected_x - (GRAY_MASK_DISABLED ? 1.5f : 5.6f)) < .01f);
+
+    /* 真实节点仍需连续确认，确认后直接入弧。 */
+    RoutePlanner start = seed.route;
+    route_start(&start, 0, 0);
+    start.survey_state = 2;
+    start.survey_h = 0.1f;
+    route_set_speed(&start, 200, 200);
+    GrayObservation edge = gray_classify(route[0].angle_deg > 0 ? 0xC000U : 3U, true, 0);
+    for (unsigned i = 1; i <= 5; ++i)
+        route_update_pose(&start, i < 4 ? center : edge, 53.3f + .2f*i, 0, 2*i, 0, 0);
+    assert(start.state == ROUTE_EXECUTING && start.junctions_seen == 1 && route_uses_corner_arc(&start));
+    assert(fabsf(start.entry_heading - (GRAY_MASK_DISABLED ? .05f : .1f)) < .001f);
+
+    /* 已武装的虚线段越过原先的确认窗口，仍等健康总线、多帧和位移。 */
+    const float dash_gate[] = {DASH_INS_TRIGGER_CM, DASH_INS_MIDDLE_CM, DASH_INS_LAST_CM};
+    for (unsigned i = 0; i < 3; ++i) {
+        RoutePlanner dash = seed.route;
+        dash.index = 25 + i;
+        dash.dash_ins_armed = true;
+        route_set_speed(&dash, 200, 200);
+        float d = dash_gate[i] + DASH_INS_WINDOW_CM + 1;
+        route_update_pose(&dash, (GrayObservation){.kind = GRAY_AMBIGUOUS}, d, axis, 12, 0, 0);
+        assert(dash.state == ROUTE_FOLLOW && !dash.junctions_seen);
+        route_update_pose(&dash, center, d, axis, 14, 0, 0);
+        assert(dash.state == ROUTE_CANDIDATE && !dash.junctions_seen);
+        route_update_pose(&dash, center, d + .15f, axis, 16, 0, 0);
+        assert(dash.state == ROUTE_EXECUTING && dash.last_confirmed_kind == JUNCTION_EVIDENCE_INS);
+    }
+    /* 慢走超过 2 秒仍须走满弧间距离。跨过原窗口后也直接按出口轴入弧。 */
+    RoutePlanner late = seed.route;
+    route_set_speed(&late, 150, 150);
+    const float gate = route[4].segment_length_cm;
+    route_update_pose(&late, right, gate - .1f, axis, 3000, 0, 0);
+    assert(late.state == ROUTE_FOLLOW && !late.junctions_seen);
+    route_update_pose(&late, right, gate + INS_NODE_OVERRUN_CM + 1, axis, 3002, 0, 0);
+    assert(late.state == ROUTE_EXECUTING && late.entry_heading == axis && late.junctions_seen == 1);
+    float dir = route[4].angle_deg > 0 ? 1 : -1;
+    route_update_pose(&late, right, gate + 12, axis - dir, 23000, 0, 0);
+    assert(late.state == ROUTE_EXECUTING && late.hexagon.turning);
+    route_update_pose(&late, right, gate + 13, axis + dir * 4, 23002, 0, 0);
+    assert(late.state == ROUTE_EXECUTING && late.failure == ROUTE_FAILURE_NONE);
+    route_update_pose(&late, right, gate + 500, axis, 43000, 0, 0);
+    assert(late.state == ROUTE_EXECUTING && late.failure == ROUTE_FAILURE_NONE);
+
+    /* 起点、格内、虚线与八字入口已授权时，旧制动阶段也立即恢复动作。 */
+    const unsigned corners[] = {0, 7, 25, 26, 27, 28, 29, 30, 31};
+    for (unsigned i = 0; i < sizeof corners / sizeof corners[0]; ++i) {
+        RoutePlanner p = seed.route;
+        p.index = corners[i];
+        p.state = ROUTE_BRAKING;
+        route_set_speed(&p, 230, 230);
+        route_update_pose(&p, right, 35, 0, 5000, 0, 0);
+        assert(p.state == ROUTE_EXECUTING && p.failure == ROUTE_FAILURE_NONE);
+        float sign = route_turn_target_rad(&p) > 0 ? 1 : -1;
+        route_update_pose(&p, right, 36, p.entry_heading - sign, 25000, 0, 0);
+        assert(p.state == ROUTE_EXECUTING && p.failure == ROUTE_FAILURE_NONE);
+    }
+    /* 丢一帧控制输入后，沿用原段距和出口轴继续。 */
+    LineFollow interrupted = seed;
+    interrupted.command.enabled = true;
+    line_follow_update_heading_sample(&interrupted, right, (EncoderCounts){0}, 20, .01f, false,
+                                      HEADING_SAMPLE_OK, axis);
+    assert(!interrupted.command.enabled && interrupted.bypassed_stop_reason == LINE_STOP_NONE);
+    assert(interrupted.route.index == 4 && interrupted.route.state == ROUTE_FOLLOW);
+    interrupted.bypassed_stop_reason = LINE_STOP_FAULT; /* 注入过期接管请求。 */
+    counts = (EncoderCounts){0};
+    for (unsigned i = 1; i <= 70; ++i) {
+        counts.left += 61 * ENCODER_LEFT_SIGN;
+        counts.right += 61 * ENCODER_RIGHT_SIGN;
+        line_follow_update_heading_sample(&interrupted, right, counts, 20+2*i, DT, false, HEADING_SAMPLE_OK, axis);
+    }
+    assert(interrupted.command.enabled && interrupted.base > 40 && interrupted.correction > 0);
+    assert(interrupted.route.index == 4 && interrupted.route.line_exit_heading_rad == axis);
+    assert(interrupted.bypassed_stop_reason == LINE_STOP_NONE);
+
+    /* 包括局部圆弧、跨 U、三角形、已武装虚线段、八字枢轴和三弧。 */
+    const unsigned steps[] = {0, 1, 2, 3, 4, 5, 7, 25, 26, 27, 28, 29, 30, 31};
+    for (unsigned i = 0; i < sizeof steps / sizeof steps[0]; ++i) {
+        LineFollow f = seed;
+        unsigned step = steps[i];
+        f.route.index = step;
+        f.route.dash_ins_armed = step >= 25 && step <= 27;
+        f.route.return_axis_valid = step >= 28;
+        if (step == 0 || step == 7) f.route.state = ROUTE_EXECUTING;
+        if (step == 28) f.route.state = ROUTE_BRAKING;
+        if (step == 31) f.route.state = ROUTE_CLEARING;
+        line_follow_stop(&f, LINE_STOP_ENCODER);
+        assert(!f.command.enabled && f.state != LINE_STOPPED && f.bypassed_stop_reason == LINE_STOP_NONE);
+        /* 无效路径表仍不可执行。 */
+        f.route_state_before_update = f.route.state;
+        f.route.failure = ROUTE_FAILURE_INVALID;
+        f.route.state = ROUTE_FAILED;
+        line_follow_stop(&f, LINE_STOP_ROUTE);
+        assert(f.state == LINE_STOPPED && !f.command.enabled && f.bypassed_stop_reason == LINE_STOP_NONE);
+    }
+    LineFollow ordinary = seed;
+    ordinary.route.index = 7;
+    LineFollow hold = ordinary;
+    hold.route.bar_hold_state = ROUTE_BAR_HOLD_PASS;
+    hold.route.bar_hold_index = hold.route.index;
+    line_follow_stop(&hold, LINE_STOP_FAULT);
+    assert(!hold.command.enabled && hold.state != LINE_STOPPED && hold.bypassed_stop_reason == LINE_STOP_NONE);
+    hold.route.bar_hold_state = ROUTE_BAR_HOLD_NONE;
+    hold.post_turn_aligning = true;
+    line_follow_stop(&hold, LINE_STOP_FAULT);
+    assert(hold.state != LINE_STOPPED && hold.bypassed_stop_reason == LINE_STOP_NONE);
+    line_follow_stop(&ordinary, LINE_STOP_FAULT);
+    assert(ordinary.bypassed_stop_reason == LINE_STOP_FAULT);
+    line_follow_stop(&seed, LINE_STOP_REQUEST);
+    assert(seed.state == LINE_STOPPED && seed.stop_reason == LINE_STOP_REQUEST);
+    braking.speed.fault = SPEED_FAULT_STALL;
+    line_follow_stop(&braking, LINE_STOP_ENCODER);
+    assert(braking.state == LINE_STOPPED && braking.stop_reason == LINE_STOP_ENCODER);
+#endif
+}
+
 void test_triangle_exit_recovery(void)
 {
+    test_triangle_link_tracking();
     simulate(ODOMETRY_HEADING_SCALE, 2.5, 0, TRIANGLE_EXIT_LEFT, 0);
     simulate(ODOMETRY_HEADING_SCALE, 2.5, 0, TRIANGLE_EXIT_RIGHT, 0);
 }

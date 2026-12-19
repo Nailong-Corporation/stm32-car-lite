@@ -10,7 +10,8 @@
 #error "GRAY_INVERT_ENABLED must be 0 or 1"
 #endif
 
-/* 关闭运行期自动停车后，有效反馈下继续巡线或进入低速接管。
+/* 关闭运行期自动停车后，惯导阶段禁止低速接管。短暂输入异常撤输出，无法恢复的路径故障停车。
+ * 其他阶段在有效反馈下继续巡线或进入低速接管。
  * 末圈冲刺全丢线和堵转仍锁存，人工 STOP 仍可停车。上电与硬件无法运行时继续撤输出。 */
 #ifndef AUTO_STOP_ENABLED
 #define AUTO_STOP_ENABLED 1

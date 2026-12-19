@@ -3,7 +3,7 @@
 #if defined(__arm__) && defined(__GNUC__) && !defined(__clang__)
 #pragma GCC optimize ("Os","no-gcse","no-tree-tail-merge","no-expensive-optimizations", \
                       "tree-sra","no-ipa-sra","no-reorder-blocks","no-tree-dominator-opts", \
-                      "no-tree-vrp","no-move-loop-invariants","caller-saves","no-guess-branch-probability","no-tree-fre")
+                      "no-tree-vrp","no-move-loop-invariants","caller-saves","no-tree-fre")
 #endif
 #include "braking_planner.h"
 #include "fast_math.h"
@@ -97,6 +97,13 @@ static void heading_history_reset(LineFollow *f)
     f->heading_history_last_ms = 0U;
 }
 
+static void __attribute__((noinline)) reset_steering_history(LineFollow *f)
+{
+    heading_history_reset(f);
+    pid_reset(&f->pid);
+    pid_reset(&f->pivot_pid);
+}
+
 #if ENCODER_CONTROL_ENABLED
 static void heading_history_push(LineFollow *f, uint32_t now_ms, float heading_rad)
 {
@@ -171,6 +178,22 @@ static float lateral_cross_err_cm(const RoutePlanner *r, float ref_h, float ax, 
     return (r->pose_axle_x_cm - ax) * (-oy) + (r->pose_axle_y_cm - ay) * ox;
 }
 
+/* 直线段共用航向反馈与角速度阻尼，避免重复展开软浮点运算。 */
+static float __attribute__((noinline)) axis_steering(const LineFollow *f, float heading, float kp)
+{
+    return kp * (heading - f->odometry.heading_rad) - 3.0f * f->yaw_rate_rad_s;
+}
+
+/* 两类圆弧收尾都要在尚未到角、偏航过慢时保留同向轮差。 */
+static float __attribute__((noinline)) arc_min_steering(float diff, float dir, float axle, float yaw)
+{
+    if (dir * yaw < 0.8f) {
+        float minimum = fminf(CORNER_ARC_SETTLE_MIN_DIFF_CM_S, 0.4f * axle);
+        if (dir * diff < minimum) return dir * minimum;
+    }
+    return diff;
+}
+
 static float __attribute__((noinline)) triangle_exit_steering(const LineFollow *f, const GrayObservation *obs)
 {
     float ins_h = f->route.line_exit_heading_rad;
@@ -184,7 +207,7 @@ static float __attribute__((noinline)) triangle_exit_steering(const LineFollow *
     /* 前置探头的位置换算到轮轴。捕线窗末段回到出口切向。 */
     if (f->route.triangle_exit_valid && f->odometry.distance_cm - f->route.origin_cm < 22.0f && fabsf(offset) > 3.0f)
         ins_h += 0.075f * limit_symmetric(offset, INS_EXIT_HALF_TRACK_CM);
-    return 140.0f * (ins_h - f->odometry.heading_rad) - 3.0f * f->yaw_rate_rad_s;
+    return axis_steering(f, ins_h, 140.0f);
 }
 #endif
 
@@ -261,6 +284,21 @@ void line_follow_init(LineFollow *f, OdometryCalibration calibration,
 #endif
 }
 
+#if !AUTO_STOP_ENABLED
+/* 路径报错时 state 已是 FAILED，须按报错前的阶段判断是否正在执行惯导动作。 */
+static bool ins_in_control(const LineFollow *f)
+{
+#if PRESET_ROUTE_ENABLED && ENCODER_CONTROL_ENABLED
+    const RoutePlanner *p = &f->route;
+    RouteState phase = p->state == ROUTE_FAILED ? f->route_state_before_update : p->state;
+    return !f->start_line_seeking && (f->post_turn_aligning || route_ins_active(p, phase));
+#else
+    (void)f;
+    return false;
+#endif
+}
+#endif
+
 /**
  * @brief 清空控制输出与 PID 历史，进入 STOPPED，并保留已锁定的故障原因。
  * 本函数仅更新软件状态，实际电机停车由调用者下发；非路径完成会取消待分派回调。
@@ -272,7 +310,15 @@ void line_follow_stop(LineFollow *f, LineStopReason reason)
         !(f->route.sprint_loss_confirmed &&
           (reason == LINE_STOP_LOST || reason == LINE_STOP_ROUTE_COMPLETE)) &&
         !(reason == LINE_STOP_ENCODER && f->speed.fault == SPEED_FAULT_STALL)) {
-        if (f->state != LINE_IDLE && f->state != LINE_STOPPED) {
+        if (f->state == LINE_IDLE || f->state == LINE_STOPPED) return;
+        if (ins_in_control(f)) {
+            /* 瞬时无效采样只撤本帧输出。不可恢复的路径故障走正常锁停。 */
+            if (f->route.state != ROUTE_FAILED && (reason == LINE_STOP_FAULT || reason == LINE_STOP_ENCODER)) {
+                f->command = (MotorCommand){0};
+                f->valid_count = 0;
+                return;
+            }
+        } else {
             if (f->bypassed_stop_reason == LINE_STOP_NONE) {
                 f->bypassed_stop_reason = reason;
                 f->hold_heading_rad = f->odometry.heading_rad;
@@ -282,8 +328,8 @@ void line_follow_stop(LineFollow *f, LineStopReason reason)
             }
             /* 无效周期撤输出，下一次有效采样恢复速度环和堵转检测。 */
             f->command = (MotorCommand){0};
+            return;
         }
-        return;
     }
 #endif
     f->bypassed_stop_reason = LINE_STOP_NONE;
@@ -356,9 +402,7 @@ void line_follow_stop(LineFollow *f, LineStopReason reason)
     f->pure_corner_dir = 0;
     f->pure_corner_searching = false;
     f->pure_corner_start_speed_cm_s = 0.0f;
-    heading_history_reset(f);
-    pid_reset(&f->pid);
-    pid_reset(&f->pivot_pid);
+    reset_steering_history(f);
 #if ENCODER_CONTROL_ENABLED
     steer_inner_reset(&f->inner_yaw);
     speed_control_reset(&f->speed);
@@ -832,6 +876,9 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         return;
     }
 #if !AUTO_STOP_ENABLED
+    /* 消费锁存前复核，旧的低速请求也不能抢占当前惯导阶段。 */
+    if (f->bypassed_stop_reason != LINE_STOP_NONE && ins_in_control(f))
+        f->bypassed_stop_reason = LINE_STOP_NONE;
     if (f->bypassed_stop_reason != LINE_STOP_NONE) {
         bool narrow = route_narrow(&obs);
         float error = narrow ? obs.position * 0.04f :
@@ -979,9 +1026,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         f->pure_corner_armed_ms = now_ms;
         f->pure_corner_armed_cm = f->odometry.distance_cm;
         f->pure_corner_searching = false;
-        heading_history_reset(f);
-        pid_reset(&f->pid);
-        pid_reset(&f->pivot_pid);
+        reset_steering_history(f);
         steer_inner_reset(&f->inner_yaw);
         speed_control_reset(&f->speed);
     }
@@ -997,9 +1042,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             f->braking_speed_primed = false;
             f->braking_reverse_ms = 0;
             f->braking_reverse_active = false;
-            heading_history_reset(f);
-            pid_reset(&f->pid);
-            pid_reset(&f->pivot_pid);
+            reset_steering_history(f);
 #if PRESET_ROUTE_ENABLED
             route_start(&f->route, f->odometry.distance_cm, now_ms);
 #endif
@@ -1371,9 +1414,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         f->braking_required_cm_s2=decision.required_decel;
         f->braking_reverse_active=false;
         if(decision.distance_exhausted && speed>planning_entry_speed+REVERSE_BRAKE_MARGIN_CM_S) {
-            /* Distance is an arming threshold, not a physical stopping boundary.
-             * Keep braking toward the entry cap; the next real junction still
-             * requires measured entry-speed readiness before any turn. */
+            /* 余量不足只记诊断，弯前仍按表速包络减速。 */
             f->route.navigation_warning=ROUTE_FAILURE_BRAKE_DISTANCE;
         }
 #if BRAKING_REVERSE_HARDWARE_CONFIRMED && MOTOR_REVERSE_BRAKE_ENABLED
@@ -1413,7 +1454,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
        (f->route.state!=ROUTE_CLEARING || f->route.passing_junction)) {
         float arc_cap=(f->route.arc_just_exited && f->route.arc_exit_speed_cm_s>0.0f)
             ? f->route.arc_exit_speed_cm_s
-            : fminf(step->turn_speed,WHEEL_TARGET_MAX_CM_S);
+            : entry_speed_limit;
         float unaligned_cap=rolled_corner
             ? fmaxf(POST_TURN_UNALIGNED_SPEED_CM_S,arc_cap)
             : POST_TURN_UNALIGNED_SPEED_CM_S;
@@ -1424,7 +1465,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
      * a rolling corner keeps turn_speed instead; fork/straight keep base_speed. */
     if(f->route.state==ROUTE_CLEARING && active_is_turn)
         base_speed=fminf(base_speed,rolled_corner
-            ? fminf(step->turn_speed,WHEEL_TARGET_MAX_CM_S)
+            ? entry_speed_limit
             : fminf(step->turn_speed,JUNCTION_EXIT_SPEED_CM_S));
     if (f->route.state==ROUTE_CANDIDATE &&
         route_target_ready(&f->route,f->odometry.distance_cm,true))
@@ -1434,10 +1475,8 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
          * phase (zero targets, time/distance/yaw guards). Do not let a stale
          * CANDIDATE ambiguity preempt its abort into navigation recovery. */
         f->abnormal=false;
-        pid_reset(&f->pid);
-        pid_reset(&f->pivot_pid);
+        reset_steering_history(f);
         steer_inner_reset(&f->inner_yaw);
-        heading_history_reset(f);
         targets(f,0,0,dt);
         f->state=LINE_JUNCTION;
         if(!speed_control_update(&f->speed,0,0,f->odometry.left_speed_cm_s,
@@ -1476,7 +1515,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         bool cap_to_turn=f->route.state==ROUTE_EXECUTING ||
             route_bar_hold_caps_speed(&f->route,f->odometry.distance_cm);
         float cap=f->route.state==ROUTE_EXECUTING
-            ? fminf(step->turn_speed,WHEEL_TARGET_MAX_CM_S)
+            ? entry_speed_limit
             : (cap_to_turn ? fminf(base_speed,step->turn_speed) : base_speed);
         float correction=HEADING_KP_CM_S_PER_RAD*
             wrap_angle_rad(f->route.bar_hold_heading_rad-f->odometry.heading_rad)-
@@ -1485,23 +1524,37 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         cap_wheel_targets(f, cap);
     } else if((f->route.state==ROUTE_FOLLOW || f->route.state==ROUTE_CANDIDATE) &&
               (step->action==INS_EXIT || route_is_ins_straight_push(&f->route) || route_is_ins_hexagon_arc(&f->route))) {
-        /* 弧间直穿、三角形出口捕线和八字回程均锁定上一动作的出口航向。 */
+        /* 直穿段沿用上一动作的出口轴。灰度修正只作用于当前帧。 */
         f->state=LINE_JUNCTION;
         f->abnormal=false;
-        f->have_reliable=true;
-        f->last_reliable_ms=now_ms;
         pid_reset(&f->pid);
-        float ins_speed=fminf(base_speed,fminf(step->turn_speed,WHEEL_TARGET_MAX_CM_S));
+        float ins_speed=fminf(base_speed,entry_speed_limit);
         float correction=0.0f;
         float ins_h=f->route.line_exit_heading_rad;
-        if (step->action == INS_EXIT) {
-            correction = triangle_exit_steering(f, &obs);
-        } else if(!compute_heading_hold_steering(f,ins_h,0.0f,ins_speed,dt,&correction)) {
-            line_follow_stop(f,LINE_STOP_FAULT);return;
-        }
-        if (route_is_ins_straight_push(&f->route)) {
-            correction=58.0f*(f->route.line_exit_heading_rad-f->odometry.heading_rad)-
-                3.0f*f->yaw_rate_rad_s;
+        if (route_is_triangle_arc(&f->route)) {
+            /* 两弧之间穿过 X。只跟连续窄带，禁止分支改变第二弧的起点和转角。 */
+            if (previous_index != f->route.index || !narrow || branch || obs.white_count > 4U)
+                f->valid_count = 0;
+            else if (stable) {
+                f->state = LINE_TRACKING;
+                f->have_reliable = true;
+                f->last_reliable_ms = now_ms;
+                f->reliable_position = obs.position;
+                ins_h += limit_symmetric(TRIANGLE_LINK_TRIM_RAD * obs.position, 0.20f);
+            }
+            /* 首弧残留角速度较大时也保留内轮驱动，外轮仍受入口包络约束。 */
+            correction = limit_symmetric(axis_steering(f, ins_h, 100.0f), 0.25f * ins_speed);
+        } else {
+            f->have_reliable=true;
+            f->last_reliable_ms=now_ms;
+            if (step->action == INS_EXIT) {
+                correction = triangle_exit_steering(f, &obs);
+            } else if(!compute_heading_hold_steering(f,ins_h,0.0f,ins_speed,dt,&correction)) {
+                line_follow_stop(f,LINE_STOP_FAULT);return;
+            }
+            if (route_is_ins_straight_push(&f->route)) {
+                correction=axis_steering(f, ins_h, 58.0f);
+            }
         }
         straight_targets(f,ins_speed,correction,dt);
     } else if(fork_track_ok) {
@@ -1575,7 +1628,6 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             float boost_at = TRIANGLE_ACCEL_START_RATIO * fabsf(target);
             if (x->arc_progress_rad >= boost_at) requested *= TRIANGLE_ARC_SPEED_SCALE;
             else if (!ESC_ENABLED) requested = fminf(requested, TRIANGLE_FAN_OFF_ENTRY_CM_S);
-            requested *= TRIANGLE_TURN_SCALE;
         }
         /* 仅八字的连续三段 INS 弧使用大半径收尾和专用差速斜坡。 */
         bool eight = !triangle && route_is_ins_hexagon_arc(&f->route);
@@ -1610,10 +1662,8 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
                 triangle ? TRIANGLE_YAW_DAMPING : eight_esc ? EIGHT_ESC_YAW_DAMPING : HEXAGON_ARC_YAW_DAMPING;
             diff=(ff+(triangle ? TRIANGLE_HEADING_KP : eight ? 60.0f : HEXAGON_ARC_HEADING_KP)*err-
                   damping*(f->yaw_rate_rad_s-omega_ref))/yaw_scale;
-            if(settle_enabled && rem_err>0.0f && dir*f->yaw_rate_rad_s<0.8f) {
-                float min_diff=fminf(CORNER_ARC_SETTLE_MIN_DIFF_CM_S, 0.4f*axle);
-                if(dir*diff<min_diff) diff=dir*min_diff;
-            }
+            if (settle_enabled && rem_err > 0.0f)
+                diff = arc_min_steering(diff, dir, axle, f->yaw_rate_rad_s);
             if (triangle || eight) {
                 /* 限制两轮半差的变化率，避免瞬间施加全曲率造成横滑。 */
                 float last=f->route.arc_diff_slew_cm_s;
@@ -1660,10 +1710,8 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         f->exit_accelerating=false;
         bool arc_exec=route_uses_corner_arc(&f->route);
         if(previous_route!=ROUTE_EXECUTING) {
-            pid_reset(&f->pid);
-            pid_reset(&f->pivot_pid);
+            reset_steering_history(f);
             steer_inner_reset(&f->inner_yaw);
-            heading_history_reset(f);
             if(!(arc_exec && previous_route!=ROUTE_BRAKING &&
                  f->odometry.left_speed_cm_s>5.0f &&
                  f->odometry.right_speed_cm_s>5.0f))
@@ -1672,7 +1720,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
         f->abnormal=false; f->state=LINE_JUNCTION;
         float direction=route_current_action(&f->route)==LEFT?-1.0f:1.0f;
         float target=route_turn_target_rad(&f->route);
-        float outer=fminf(step->turn_speed,WHEEL_TARGET_MAX_CM_S);
+        float outer=entry_speed_limit;
         float base=.5f*outer;
         if(f->route.turn_approaching) {
             pid_reset(&f->pid);
@@ -1714,7 +1762,7 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             f->have_reliable=true;
             f->last_reliable_ms=now_ms;
             float arc_r=route_arc_radius_cm(&f->route);
-            float v_nom=fminf(step->turn_speed,WHEEL_TARGET_MAX_CM_S);
+            float v_nom=entry_speed_limit;
             float axle=v_nom;
             if(f->route.arc_active && f->route.arc_radius_err_cm>0.5f) {
                 axle=fmaxf(0.55f*v_nom,
@@ -1752,11 +1800,8 @@ static void line_follow_update_heading_impl(LineFollow *f, GrayObservation obs, 
             float damping=in_settle ? CORNER_ARC_SETTLE_DAMPING : CORNER_ARC_EXIT_DAMPING;
             float differential=(ff+CORNER_ARC_HEADING_KP*err-
                 damping*(f->yaw_rate_rad_s-omega_ref))/yaw_scale;
-            if(f->route.arc_active && rem_err>0.0f &&
-               direction*f->yaw_rate_rad_s<0.8f) {
-                float min_diff=fminf(CORNER_ARC_SETTLE_MIN_DIFF_CM_S,0.4f*axle);
-                if(direction*differential<min_diff) differential=direction*min_diff;
-            }
+            if (f->route.arc_active && rem_err > 0.0f)
+                differential = arc_min_steering(differential, direction, axle, f->yaw_rate_rad_s);
             float nom_ff=(axle*WHEEL_TRACK_CM)/(2.0f*arc_r*yaw_scale);
             float max_diff_ratio=(arc_r<CORNER_ARC_RADIUS_CM-0.05f)
                 ? fmaxf(CORNER_ARC_MAX_DIFF_RATIO,

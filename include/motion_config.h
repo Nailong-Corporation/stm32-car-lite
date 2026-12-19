@@ -51,7 +51,7 @@
  * 映射到统一方案号 ROUTE_SCHEME_SELECT：
  *   0 = 纯巡线模式占位表
  *   1 = 赛道A · 九宫格138           4 = 赛道B · 九宫格138
- *   2 = 赛道A · 九宫格349（默认）   5 = 赛道B · 九宫格349
+ *   2 = 赛道A · 九宫格349           5 = 赛道B · 九宫格349
  *   3 = 赛道A · 九宫格248           6 = 赛道B · 九宫格248
  *   7 = 赛道A · 九宫格468           8 = 赛道B · 九宫格468
  */
@@ -65,7 +65,7 @@
 #endif
 
 #ifndef ROUTE_GRID_MODE
-#define ROUTE_GRID_MODE               248
+#define ROUTE_GRID_MODE               138
 #endif
 #if ROUTE_GRID_MODE != 138 && ROUTE_GRID_MODE != 349 && ROUTE_GRID_MODE != 248 && ROUTE_GRID_MODE != 468
 #error "ROUTE_GRID_MODE must be 138, 349, 248, or 468"
@@ -1038,17 +1038,17 @@
 /* 15 cm 斜边投影到入弯方向为 10.61 cm。探头见斜边时已过第一个折点。 */
 #define START_CORNER_SPEED_CM_S (ESC_ENABLED ? 95 : 80)
 #define START_CORNER_RADIUS_CM (ESC_ENABLED ? 14.0f : 17.0f)
-#define START_CORNER_LEAD_CM (ESC_ENABLED ? 22.0f : 24.0f)
+#define START_CORNER_LEAD_CM (ESC_ENABLED ? 22.0f : (GRAY_MASK_DISABLED ? 23.0f : 24.0f))
 #define GAP_CROSS_SPEED_CM_S (ESC_ENABLED ? 240 : 200)
 #define GAP_CROSS_RISE_CM_S2 (1.5f * (ESC_ENABLED ? TARGET_RISE_CM_S2 : 550.0f))
 /* 三角形直道预接管。仅用于比赛路径的两段小半径惯导弧。 */
-#define TRIANGLE_APPROACH_CM (ESC_ENABLED ? 39.5f : 37.5f) /* 从估计或校正后的 X 提前 4 cm 入弧 */
+/* 从估计或校正后的 X 到首弧起点。屏蔽 S9 后横臂可能到 X 后半段才被识别。 */
+#define TRIANGLE_APPROACH_CM (ESC_ENABLED ? 39.5f : (GRAY_MASK_DISABLED ? 38.5f : 38.0f))
+#define TRIANGLE_X_LATE_CM 1.5f
 #define TRIANGLE_RADIUS_CM (ESC_ENABLED ? 14.9f : 15.2f)
 #define TRIANGLE_HEADING_KP (ESC_ENABLED ? 26.0f : 20.0f)
 #define TRIANGLE_X_FROM_GAP_CM 144.4f
 #define TRIANGLE_SPEED_CM_S (ESC_ENABLED ? 90 : 71)
-/* 仅转弧时提速。弧间直线、捕线和实测入口门禁仍用原表速。 */
-#define TRIANGLE_TURN_SCALE 1.30f
 #ifndef ESC_FAST_ARC_THROTTLE
 #define ESC_FAST_ARC_THROTTLE ESC_MAX_THROTTLE /* 三角形及连续 KEEP 的后两段，沿用风扇斜坡 */
 #endif
@@ -1057,10 +1057,11 @@
 #define TRIANGLE_DIFF_SLEW_CM_S2 (ESC_ENABLED ? 600.0f : 220.0f)
 #define TRIANGLE_YAW_DAMPING (ESC_ENABLED ? 7.0f : 5.0f)
 #define TRIANGLE_SETTLE_RAD (ESC_ENABLED ? 0.9f : 0.65f)
-/* 按 120° 弧剩余名义弧长和目标速度差设置轴速斜坡。 */
-#define TRIANGLE_ARC_RISE_CM_S2 (ESC_ENABLED ? 500.0f : 600.0f)
+/* 减少离弧时的轮速余量，给弧间斜线纠偏和第二弧入口制动留出距离。 */
+#define TRIANGLE_ARC_RISE_CM_S2 (ESC_ENABLED ? 260.0f : 350.0f)
 #define TRIANGLE_ACCEL_START_RATIO (ESC_ENABLED ? 0.55f : 0.75f)
 #define TRIANGLE_LINK_CM (ESC_ENABLED ? 22.5f : 24.0f)
+#define TRIANGLE_LINK_TRIM_RAD (ESC_ENABLED ? 0.05f : 0.03f) /* 弧间斜线每单位位置的航向修正 */
 /* 三角形与八字出口只按半轮距内的横偏修正航向，偏差为零时直行。 */
 #define INS_EXIT_HALF_TRACK_CM (WHEEL_TRACK_CM * 0.5f)
 #define TRIANGLE_EXIT_OFFSET_CM 27.4f /* 出口与来线平行，偏移方向与首弧转向相反 */

@@ -704,8 +704,14 @@ int main(int argc, char **argv)
     if (field && ESC_ENABLED) return 2;
     full |= field;
     bool eight_exit = argc > 1 && !strcmp(argv[1], "eight_exit");
-    if (eight_exit) {
+    bool triangle = argc > 1 && !strcmp(argv[1], "triangle");
+    if (triangle || eight_exit) {
         test_triangle_exit_recovery();
+        if (triangle) {
+            printf("PASS triangle link and exit scheme=%d fan=%d ignore_s9=%d\n",
+                   ROUTE_SCHEME_SELECT, ESC_ENABLED, GRAY_IGNORE_S9);
+            return 0;
+        }
         Scores recovery = {0};
         for (int model = SCALED; model <= FRICTION; ++model)
             for (int w = 0; w < 3; ++w)

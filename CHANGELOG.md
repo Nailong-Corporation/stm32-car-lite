@@ -8,6 +8,10 @@
 
 ## 2026-12-18
 
+- [弧间控制](src/line_follow.c)在连续 3 帧可靠窄线后按质心纠偏，失线或见分支沿首弧出口轴行驶，走满段距进入第二弧。撤销两弧额外 30% 提速。屏蔽 S9 时限制 X 晚确认的后移量，并调整起点入弯基准和关扇前瞻。[惯导动作](src/route.c)在关闭自动停车时禁止 24 cm/s 接管，取消入口超速强制制动及超时、超距、错向、过转中断。保留段距、节点、角度、速度包络、堵转、人工 STOP 和末圈冲刺停车。偏航或失线可能持续行驶。
+- [三角形专项](test/test_triangle_sim.c) 32 组及[八方案路线回归](test/run_finals_routes_tests.sh)通过。屏蔽 S9、关闭自动停车的[摩擦联仿](test/run_triangle_friction.mjs)开关扇共 2112 次三角形、3168 次起点均通过，启扇和关扇弧间最大偏差分别为 2.54 和 3.85 cm。[全圈仿真](test/run_finals_lap_tests.sh) `LAP_FIRMWARE=1` 下 `smoke` 通过 134/144 圈，B138 开关扇共 18/18 圈。关扇 7 圈未通过第 28 步，启扇 3 圈虽完赛但虚线段偏差超限。[主机聚合](test/run_host_tests.sh)在 `smoke eight_exit` 未通过，涉及第 28、31、32 步，后续套件单独通过。未放宽轨迹断言。
+- 独立目录交叉构建默认及八方案开关扇均通过。默认 B138 启扇 BIN 64732 B，最大 B468 启扇 BIN 64912 B，各组 SysTick、HardFault 与 Default 入口地址独立。本轮未烧录、未做实车验证，未确认板上固件版本。README 两张 Mermaid 已更新，未渲染。
+
 - [八套路径](src/route_table.c)起点改为一次 90° 滚动圆弧。跨 U 捕线后[减速包络](src/line_follow.c)后移 12 cm，锐角弧速目标提高 30%，旁虚线后两段巡航和弯速提高 20%。[风扇上限](include/motion_config.h)及[单机测试上限](tools/esc_test.sh)为 40%。旧物理数据不用于本次定参，最终参数未构建、未测试、未烧录。
 
 - A138 启扇再次外冲。只读 DAP 后恢复运行并断开。读取时 ELF SHA-256 `36119756743463eea07090edd902a2df2c5e69c3d6c5554d6d23d2a968b52509`，导出 BIN 补 FF 与整片 Flash 一致，整片 SHA-256 `7ed7d9fecafdac6aa1c041442757f0e6be53bc009b91646deaaef734cecf717b`。第 31 步 7.56 cm 触发，投影 139.97 cm，提前量 5.63 cm，半径 23.20 cm。离弧后约 56.4 cm 扫描掩码始终为零，符合上一版 9 cm 后反向搜线条件。第 32 步 `LINE_STOP_LOST`，IMU 和灰度故障计数均为零。无黑匣子，实际横移未知。
